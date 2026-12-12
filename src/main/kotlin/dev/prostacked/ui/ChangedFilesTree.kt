@@ -6,10 +6,18 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.treeStructure.Tree
+import com.intellij.ui.render.RenderingHelper
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBUI
 import dev.prostacked.core.ChangedFile
+import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Component
+import java.awt.FlowLayout
+import javax.swing.JPanel
 import javax.swing.JTree
 import javax.swing.tree.DefaultMutableTreeNode
+import javax.swing.tree.TreeCellRenderer
 
 internal data class FileTreeEntry(val name: String, val path: String, val file: ChangedFile? = null) {
     override fun toString() = name
@@ -36,11 +44,40 @@ internal fun changedFilesTree(fileBackground: (String) -> Color? = { null }) = o
         (value as? FileTreeEntry)?.path?.takeIf(String::isNotEmpty)?.let(fileBackground)
 }.apply {
     isRootVisible = false; showsRootHandles = true
+    putClientProperty(RenderingHelper.SHRINK_LONG_RENDERER, true)
     selectionModel.selectionMode = javax.swing.tree.TreeSelectionModel.SINGLE_TREE_SELECTION
     cellRenderer = ChangedFilesRenderer()
 }
 
-internal class ChangedFilesRenderer : ColoredTreeCellRenderer() {
+/** The native tree supplies the full row width, independent of folder indentation. */
+internal class ChangedFilesRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
+    private val name = ChangedFileNameRenderer()
+    private val added = JBLabel().apply { foreground = JBColor(0x267A43, 0x83C795) }
+    private val removed = JBLabel().apply { foreground = JBColor(0xA6474E, 0xDA979C) }
+    private val counts = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+        isOpaque = false
+        add(added); add(removed)
+    }
+    init {
+        isOpaque = false
+        border = JBUI.Borders.emptyRight(8)
+        add(name, BorderLayout.CENTER)
+        add(counts, BorderLayout.EAST)
+    }
+    override fun getTreeCellRendererComponent(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): Component {
+        name.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
+        val file = ((value as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
+        counts.isVisible = file != null
+        added.font = tree.font; removed.font = tree.font
+        added.text = file?.let { "+${it.additions}" }.orEmpty()
+        removed.text = file?.let { "−${it.deletions}" }.orEmpty()
+        background = null
+        toolTipText = name.toolTipText
+        return this
+    }
+}
+
+private class ChangedFileNameRenderer : ColoredTreeCellRenderer() {
     init { isOpaque = false; isIconOpaque = false }
 
     override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean) {
@@ -54,7 +91,6 @@ internal class ChangedFilesRenderer : ColoredTreeCellRenderer() {
             else -> JBColor(0x2866A6, 0x6C9CFA)
         }
         append(entry.name, SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, color))
-        if (file != null) append("  +${file.additions} −${file.deletions}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
         toolTipText = file?.let { "${it.path} · ${it.status}${it.previousPath?.let { old -> " · previously $old" }.orEmpty()}" } ?: entry.path
     }
 }
