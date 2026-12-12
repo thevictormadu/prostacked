@@ -50,12 +50,11 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         }
         action("Back to stacks", "Return to the stack list.", AllIcons.Actions.Back, { true }) { service.backToStacks() }
         group.addSeparator()
-        action("New stack", "Choose a base and add existing or new branches in layer order.", AllIcons.General.Add) { actions.create() }
         action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push every active layer. Check out a layer of this stack first.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
         action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", AllIcons.Vcs.Merge, ::canOperate) { showRebase() }
-        action("Unstack…", "Remove stack tracking or grouping while retaining branches and PRs.", AllIcons.Actions.Close, ::canOperate) { showUnstack() }
+        action("Unstack…", "Remove stack tracking or grouping while retaining branches and PRs.", ProStackedIcons.Unstack, ::canOperate) { showUnstack() }
         action("More stack actions", "Create PRs, merge through a layer, or continue/abort a paused rebase.", AllIcons.Actions.MoreHorizontal) { showMore() }
         toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.Stack", group, true).apply { targetComponent = this@StackOverviewPanel }
         notice.add(note, BorderLayout.NORTH); notice.add(rebaseLink)

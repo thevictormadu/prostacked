@@ -70,12 +70,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                         isOpaque = false
                         detail?.additions?.let { add(JBLabel("+$it").apply { this.foreground = JBColor(0x267A43, 0x83C795); font = list.font.deriveFont(list.font.size2D - 1) }) }
                         detail?.deletions?.let { add(JBLabel("−$it").apply { this.foreground = JBColor(0xA6474E, 0xDA979C); font = list.font.deriveFont(list.font.size2D - 1) }) }
-                        if (detail?.layer?.pr != null) add(JBLabel(when(detail.checks.uppercase()) {
-                            "SUCCESS" -> "✓ Checks"; "FAILURE", "ERROR" -> "× Checks"; "PENDING", "EXPECTED" -> "◷ Checks"; else -> "— Checks"
-                        }).apply {
-                            font = list.font.deriveFont(list.font.size2D - 1)
-                            this.foreground = when(detail.checks.uppercase()) { "SUCCESS" -> JBColor(0x267A43, 0x83C795); "FAILURE", "ERROR" -> JBColor(0xA6474E, 0xDA979C); else -> JBColor.GRAY }
-                        })
+                        if (detail?.layer?.pr != null) add(StackChecksBadge(detail.checks, list.font))
                     }, BorderLayout.EAST)
                 })
             }
