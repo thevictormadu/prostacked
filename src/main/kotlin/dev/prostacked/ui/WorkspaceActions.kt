@@ -14,31 +14,73 @@ import javax.swing.*
 
 internal class WorkspaceActions(private val service: WorkspaceService) {
     private val project get() = service.project
-    fun publish(ids: Set<String> = emptySet()) {
+    private var reviewPopup: com.intellij.openapi.ui.popup.JBPopup? = null
+    private val reviewChoices = mutableMapOf<String, ReviewSubmissionChoice>()
+    fun publish(ids: Set<String> = emptySet(), includeUnpublished: Boolean = false, anchor: JComponent? = null) {
+        if (service.state.busy || service.state.offline) return
+        val repository = service.state.repository ?: return
+        val account = service.state.account
         val snapshot = service.state.snapshot ?: return
-        val candidates = service.drafts().filter { d -> if (ids.isEmpty()) d.state == DraftState.READY else d.id in ids }
-        if (candidates.any { it.state !in setOf(DraftState.READY, DraftState.FAILED, DraftState.PUBLISHING) }) { service.message("Mark selected drafts ready or recheck their locations first."); return }
+        val candidates = service.drafts().filter { d -> d.state != DraftState.PUBLISHED && when {
+            includeUnpublished -> true
+            ids.isEmpty() -> d.state == DraftState.READY
+            else -> d.id in ids
+        } }
+        val key = "${repository.root}:${repository.slug}:$account:${snapshot.pr.number}"
         val existingSummary = candidates.firstOrNull { it.kind == DraftKind.REVIEW }
-        val event = JComboBox(arrayOf("COMMENT", "APPROVE", "REQUEST_CHANGES")).apply { selectedItem = existingSummary?.reviewEvent ?: "COMMENT"; isEnabled = existingSummary == null }
-        val summary = prose(existingSummary?.body.orEmpty(), existingSummary == null).apply { rows = 5 }
-        val preview = prose(candidates.joinToString("\n\n────────\n\n") { "${it.kind} ${it.anchor?.let { a -> "${a.path}:${a.startLine}–${a.endLine}" }.orEmpty()}\n${it.body}" })
-        val form = JPanel(BorderLayout()).apply {
-            preferredSize = Dimension(780, 550)
-            add(column(prose("Publish to ${service.state.repository?.slug} #${snapshot.pr.number}. Only the items below will be sent. Replies and discussion comments publish independently; failures remain retryable."), row(JBLabel("Review outcome"), event), JBScrollPane(summary)), BorderLayout.NORTH)
-            add(JBScrollPane(preview))
-        }
-        if (!FormDialog(project, "Review and publish", form, "Publish ${candidates.size} item(s)").showAndGet()) return
-        if (service.demo) { service.message("Demo mode: publication is disabled. Drafts remain private."); return }
-        val selected = candidates.map { it.id }.toMutableSet()
-        if (existingSummary == null && (summary.text.isNotBlank() || event.selectedItem != "COMMENT")) {
-            val d = service.newDraft(DraftKind.REVIEW, summary.text.ifBlank { if (event.selectedItem == "APPROVE") "Approved." else "Changes requested." })
-                .copy(reviewEvent = event.selectedItem as String).ready()
-            service.save(d); selected.add(d.id)
-        }
-        if (selected.isEmpty()) { service.message("There are no ready comments or review summary to publish."); return }
-        service.guarded("Publishing review") { repo, snap, _ ->
-            PublishService(service.github(repo), service.store).publish(repo, snap.pr, service.state.account, selected)
-        }
+        val remembered = reviewChoices[key]
+        val initial = ReviewSubmissionChoice(
+            (remembered?.ids?.intersect(candidates.map { it.id }.toSet())
+                ?: candidates.filter(::reviewIncludedByDefault).map { it.id }.toSet()) + listOfNotNull(existingSummary?.id),
+            existingSummary?.body ?: remembered?.summary.orEmpty(),
+            existingSummary?.reviewEvent ?: remembered?.event ?: "COMMENT")
+        fun current() = !service.state.busy && !service.state.offline && service.state.repository == repository &&
+            service.state.account == account && service.state.snapshot?.pr == snapshot.pr
+        reviewPopup?.cancel()
+        lateinit var popup: com.intellij.openapi.ui.popup.JBPopup
+        val panel = ReviewSubmissionPanel(candidates, initial, snapshot.pr.author.equals(account, true), navigate = { draft ->
+            if (current()) {
+                popup.cancel()
+                val path = draft.anchor?.path ?: snapshot.threads.firstOrNull { it.id == draft.threadId }?.path
+                val file = snapshot.files.firstOrNull { it.path == path }
+                if (file != null) service.openDiff(file, focus = true) else service.openSummary()
+            }
+        }, remember = { reviewChoices[key] = it }, submit = { choice ->
+            val selectedDrafts = candidates.filter { it.id in choice.ids }
+            val problem = when {
+                !current() || selectedDrafts.any { candidate -> service.drafts().none { it == candidate } } ->
+                    "The PR or its comments changed. Close and reopen Submit review to see the latest version."
+                selectedDrafts.any { it.state == DraftState.NEEDS_RECHECK || it.anchor?.commit?.let { sha -> sha != snapshot.pr.headSha } == true } ->
+                    "Some selected comments refer to an older revision. Open them to recheck their locations."
+                selectedDrafts.any { it.body.isBlank() } -> "Edit or remove empty comments before submitting."
+                selectedDrafts.count { it.kind == DraftKind.REVIEW } > 1 -> "Keep one review summary before submitting."
+                snapshot.pr.author.equals(account, true) && choice.event != "COMMENT" -> "You can only leave a comment review on your own PR."
+                service.demo -> "Demo mode: submission is disabled. Your comments remain private."
+                else -> null
+            }
+            if (problem != null) problem else {
+                val selected = selectedDrafts.map { it.id }.toMutableSet()
+                selectedDrafts.filter { it.state == DraftState.DRAFT }.forEach { service.save(it.ready()) }
+                if (existingSummary == null && (choice.summary.isNotBlank() || choice.event != "COMMENT")) {
+                    val draft = service.newDraft(DraftKind.REVIEW, choice.summary.ifBlank { "Approved." })
+                        .copy(reviewEvent = choice.event).ready()
+                    service.save(draft); selected.add(draft.id)
+                }
+                if (selected.isEmpty()) "Add a summary or select a comment to submit." else {
+                    popup.cancel(); reviewChoices.remove(key)
+                    service.guarded("Publishing review") { repo, snap, _ ->
+                        PublishService(service.github(repo), service.store).publish(repo, snap.pr, service.state.account, selected)
+                    }
+                    null
+                }
+            }
+        }, close = { popup.cancel() })
+        popup = com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.summary)
+            .setRequestFocus(true).setFocusable(true).setResizable(true)
+            .setCancelOnClickOutside(true).setCancelKeyEnabled(true).createPopup()
+        com.intellij.openapi.util.Disposer.register(project, popup)
+        reviewPopup = popup
+        if (anchor?.isShowing == true) popup.showUnderneathOf(anchor) else popup.showInFocusCenter()
     }
     fun requestReview() {
         val users = JBTextField(); val teams = JBTextField()

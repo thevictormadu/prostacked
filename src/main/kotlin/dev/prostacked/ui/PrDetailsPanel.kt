@@ -35,6 +35,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val count = JBLabel()
     private val checks = JBLabel()
     private val draftCount = JBLabel()
+    private val publishReview = JButton("Submit review").apply {
+        addActionListener { actions.publish(includeUnpublished = true, anchor = this) }
+        cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+        putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
+        isOpaque = false
+        toolTipText = "Choose comments, add a summary, and submit your review to GitHub"
+    }
     private val tree = changedFilesTree { path ->
         val colors = FileColorManager.getInstance(service.project)
         if (!colors.isEnabled || !colors.isEnabledForProjectView) null else {
@@ -85,10 +92,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         group.addSeparator()
         action("Review unpublished comments", "Inspect, edit, or discard saved comments and AI suggestions. Mark comments ready to include them in the next publication; they stay local until you publish.",
             ProStackedIcons.ReviewComments) { DraftsDialog(service).show() }
-        action("Publish ready comments", "Preview the comments marked ready, choose a review outcome, and confirm sending them to GitHub. Other drafts remain unpublished.",
-            ProStackedIcons.PublishComments, { !it.busy && !it.offline }) { actions.publish() }
         group.add(actions.moreActions())
-        val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel }
+        val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel; setLayoutPolicy(ActionToolbar.AUTO_LAYOUT_POLICY) }
         toolbar = reviewToolbar
         val heading = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(8, 12)
@@ -101,7 +106,12 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             }, BorderLayout.NORTH)
             add(column(branches, ActionLink("View Summary & Activity").apply { addActionListener { service.openSummary() } }, count))
         }
-        add(JPanel(BorderLayout()).apply { add(reviewToolbar.component, BorderLayout.NORTH); add(heading) }, BorderLayout.NORTH)
+        val toolbarRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            border = JBUI.Borders.empty(0, 0, 0, 8)
+            add(reviewToolbar.component)
+            add(JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply { add(publishReview) }, BorderLayout.EAST)
+        }
+        add(JPanel(BorderLayout()).apply { add(toolbarRow, BorderLayout.NORTH); add(heading) }, BorderLayout.NORTH)
         add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() })
         add(column(checks, draftCount).apply { border = JBUI.Borders.empty(10, 12) }, BorderLayout.SOUTH)
         tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { service.openDiff(it) } }
@@ -155,6 +165,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val pending = s.checks.count { it.status !in setOf("completed", "success", "failure", "error") }
         checks.text = when { failed > 0 -> "$failed failing ${if (failed == 1) "check" else "checks"}"; pending > 0 -> "$pending checks pending"; s.checks.isEmpty() -> "No checks reported"; else -> "All reported checks passed" }
         checks.icon = if (failed > 0) AllIcons.General.Warning else if (pending > 0 || s.checks.isEmpty()) AllIcons.General.BalloonInformation else AllIcons.General.InspectionsOK
+        val publishing = state.busy && state.message == "Publishing review"
+        publishReview.text = if (publishing) "Publishing…" else "Submit review"
+        publishReview.icon = if (publishing) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
+        publishReview.disabledIcon = publishReview.icon
+        publishReview.isEnabled = !state.busy && !state.offline
         val drafts = allDrafts.filter { it.state != DraftState.PUBLISHED }
         draftCount.text = "${drafts.size} private drafts · ${drafts.count { it.state == DraftState.READY }} ready"
     }
