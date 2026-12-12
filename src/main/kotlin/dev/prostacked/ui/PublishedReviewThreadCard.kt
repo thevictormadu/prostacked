@@ -14,8 +14,9 @@ internal class PublishedReviewCommentCard(
     actions: List<JComponent>, editorBackground: () -> Color,
 ) : ReviewCommentCard(editorBackground) {
     init {
-        add(commentHeader(comment.author, null, aiGenerated,
-            listOf(timestamp(comment.createdAt), location(anchor)).filter(String::isNotBlank).joinToString(" · "), actions), BorderLayout.NORTH)
+        add(commentHeader(comment.author, null, aiGenerated || comment.isCopilotReview,
+            listOf(timestamp(comment.createdAt), location(anchor)).filter(String::isNotBlank).joinToString(" · "), actions,
+            severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
         add(inlineCommentBody(comment.body, original, anchor))
     }
 }
@@ -34,7 +35,7 @@ internal class PublishedReviewThreadCard(
         if (!expanded) {
             add(object : ReviewCommentCard(editorBackground) {
                 init {
-                    add(commentHeader("Resolved thread", "Resolved", knownAiComments.isNotEmpty(),
+                    add(commentHeader("Resolved thread", "Resolved", knownAiComments.isNotEmpty() || thread.comments.any { it.isCopilotReview },
                         "${thread.comments.size} comments · ${location(anchor)}", listOf(ActionLink("Expand").apply {
                             addActionListener { expanded = true; render() }
                         })))

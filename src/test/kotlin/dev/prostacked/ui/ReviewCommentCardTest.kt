@@ -61,6 +61,21 @@ class ReviewCommentCardTest {
             assertEquals(0, replies); assertEquals(0, analyses)
         }
     }
+
+    @Test fun `only supplied Copilot severity produces a read only badge`() {
+        SwingUtilities.invokeAndWait {
+            val copilot = comment("Check the null input").copy(author = "copilot-pull-request-reviewer[bot]",
+                isCopilotReview = true, copilotSeverity = CopilotSeverity.HIGH)
+            fun card(c: ReviewComment) = PublishedReviewCommentCard(c, anchor, "code", false, emptyList()) { Color.WHITE }
+            val rated = card(copilot)
+            assertTrue("High" in labels(rated))
+            assertTrue("AI-generated" in labels(rated))
+            assertFalse(descendants(rated).any { it is JComboBox<*> })
+            assertFalse("High" in labels(card(copilot.copy(isCopilotReview = false))))
+            assertFalse("High" in labels(card(copilot.copy(copilotSeverity = null))))
+            render(rated, "copilot-comment-severity")
+        }
+    }
     private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
     private fun labels(root: Container) = descendants(root).filterIsInstance<JLabel>().map { it.text }
     private fun render(card: JPanel, name: String) {

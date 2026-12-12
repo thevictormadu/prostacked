@@ -16,7 +16,11 @@ The composer places Suggest a change on the left and the blue Add comment / Save
 
 Amber is an origin cue, not a claim that a comment is wrong. An explicit text label makes the distinction available without relying on color. Code suggestions retain their red/green comparison colors.
 
-Editing an AI draft preserves its origin. Publishing does not add public AI attribution to the GitHub body; the small AI label on published comments is derived locally from the existing draft record, author, and durable publication marker. Imported comments without this evidence are not guessed to be AI-generated. Another computer without the local draft history may not show that label.
+Editing an AI draft preserves its origin. Publishing does not add public AI attribution to the GitHub body; the small AI label on our published comments is derived locally from the existing draft record, author, and durable publication marker. Another computer without the local draft history may not show that label. Imported Copilot comments can also establish AI origin through GitHub's `is_copilot_code_review` field; a bot username alone is not used as evidence.
+
+GitHub-supplied Copilot severity is shown as a read-only High (red), Medium (amber), or Low (blue) badge. It comes from `copilot_code_review_severity` and is displayed only when GitHub also identifies the comment as Copilot code review. Missing, null, unknown, or unavailable severity produces no badge. Human comments and local AI drafts have no severity selector or generated severity. REST comment metadata is joined to GraphQL threads by comment ID and cached with the review. Optional metadata failures do not hide conversations.
+
+API reference: [GitHub review comment schema](https://github.com/github/rest-api-description/blob/main/descriptions/api.github.com/api.github.com.json), `pull-request-review-comment`.
 
 Publication remains explicit. All generated comments remain private until the user publishes. This UI consolidation does not add GitHub comment edit/delete endpoints or infer permissions; only supported actions are exposed.
 

@@ -115,7 +115,12 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         } while (cursor != null)
         return values
     }
-    private fun comment(o: JsonObject) = ReviewComment(o.long("id"), o.str("node_id"), o.child("user").str("login"), o.str("body"), o.str("html_url"), o.str("created_at"))
+    private fun comment(o: JsonObject): ReviewComment {
+        val copilot = o.bool("is_copilot_code_review")
+        return ReviewComment(o.long("id"), o.str("node_id"), o.child("user").str("login"), o.str("body"), o.str("html_url"), o.str("created_at"),
+            isCopilotReview = copilot,
+            copilotSeverity = if (copilot) CopilotSeverity.fromGitHub(o.str("copilot_code_review_severity")) else null)
+    }
     open fun reviewComments(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/comments").map(::comment)
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
     fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
@@ -141,7 +146,14 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
             }
             cursor = connection.child("pageInfo").str("endCursor").takeIf { connection.child("pageInfo").bool("hasNextPage") }
         } while (cursor != null)
-        return result
+        if (result.isEmpty()) return result
+        // REST exposes Copilot provenance/severity; GraphQL supplies thread grouping and anchors.
+        // Optional metadata must never prevent the underlying review conversations from loading.
+        val metadata = runCatching { reviewComments(repo, number).associateBy { it.id } }.getOrDefault(emptyMap())
+        return result.map { thread -> thread.copy(comments = thread.comments.map { comment ->
+            val details = metadata[comment.id]
+            comment.copy(isCopilotReview = details?.isCopilotReview == true, copilotSeverity = details?.copilotSeverity)
+        }) }
     }
     fun checks(repo: Repository, pr: PullRequest): List<CheckResult> {
         val runs = pages("repos/${repo.slug}/commits/${pr.headSha}/check-runs", "check_runs").map {

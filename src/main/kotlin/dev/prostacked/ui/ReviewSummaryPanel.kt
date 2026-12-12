@@ -67,6 +67,11 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
                         addActionListener { if (current()) ThreadDialog(service, thread).show() }
                     }, BorderLayout.NORTH)
                     add(markdownView(thread.comments.lastOrNull()?.let { "**${it.author}**\n\n${it.body}" }.orEmpty()))
+                    thread.comments.lastOrNull()?.let { comment ->
+                        comment.copilotSeverity?.takeIf { comment.isCopilotReview }?.let {
+                            add(JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply { isOpaque = false; add(copilotSeverityBadge(it)) }, BorderLayout.EAST)
+                        }
+                    }
                 }
                 page.add(card)
             }

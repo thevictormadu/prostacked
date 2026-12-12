@@ -22,7 +22,14 @@ data class ChangedFile(val path: String, val previousPath: String?, val status: 
     override fun toString() = "$path  +$additions −$deletions"
 }
 data class ReviewComment(val id: Long, val nodeId: String, val author: String, val body: String,
-                         val url: String, val createdAt: String)
+                         val url: String, val createdAt: String,
+                         val isCopilotReview: Boolean = false, val copilotSeverity: CopilotSeverity? = null)
+enum class CopilotSeverity(val label: String) {
+    HIGH("High"), MEDIUM("Medium"), LOW("Low");
+    companion object {
+        fun fromGitHub(value: String): CopilotSeverity? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+    }
+}
 data class ReviewThread(val id: String, val path: String, val line: Int?, val startLine: Int?,
                         val side: DiffSide, val resolved: Boolean, val outdated: Boolean,
                         val comments: List<ReviewComment>)

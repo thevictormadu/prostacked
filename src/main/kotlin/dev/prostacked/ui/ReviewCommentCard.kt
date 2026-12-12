@@ -33,7 +33,7 @@ internal open class ReviewCommentCard(
     }
 
     protected fun commentHeader(author: String, status: String?, aiGenerated: Boolean, metadata: String?,
-                                actions: List<JComponent> = emptyList()): JComponent {
+                                actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null): JComponent {
         val identity = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
             isOpaque = false
             add(JBLabel(author).apply { font = font.deriveFont(java.awt.Font.BOLD) })
@@ -56,10 +56,14 @@ internal open class ReviewCommentCard(
                     isOpaque = false; actions.forEach(::add)
                 }, BorderLayout.EAST)
             }, BorderLayout.NORTH)
-            if (!metadata.isNullOrBlank()) add(JBLabel(metadata).apply {
-                foreground = JBColor.GRAY
-                font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
-                border = JBUI.Borders.emptyLeft(6)
+            if (!metadata.isNullOrBlank() || severity != null) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JBLabel(metadata.orEmpty()).apply {
+                    foreground = JBColor.GRAY
+                    font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
+                    border = JBUI.Borders.emptyLeft(6)
+                })
+                severity?.let { add(copilotSeverityBadge(it), BorderLayout.EAST) }
             }, BorderLayout.SOUTH)
         }
     }
@@ -72,6 +76,19 @@ internal open class ReviewCommentCard(
             DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
         }.getOrDefault(value)
     }
+}
+
+internal fun copilotSeverityBadge(severity: CopilotSeverity) = JBLabel(severity.label).apply {
+    val colors = when (severity) {
+        CopilotSeverity.HIGH -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xEEA0A6)
+        CopilotSeverity.MEDIUM -> JBColor(0xFFF2CE, 0x514225) to JBColor(0x806016, 0xE8C46D)
+        CopilotSeverity.LOW -> JBColor(0xE8F0FC, 0x293A50) to JBColor(0x2866A6, 0x8EB7F5)
+    }
+    isOpaque = true; background = colors.first; foreground = colors.second
+    border = JBUI.Borders.empty(1, 5)
+    font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
+    toolTipText = "GitHub Copilot severity: ${severity.label}. Reported by GitHub."
+    getAccessibleContext().accessibleName = "GitHub Copilot severity: ${severity.label}"
 }
 
 /** Only a local draft with the same account and durable publication marker proves AI origin. */

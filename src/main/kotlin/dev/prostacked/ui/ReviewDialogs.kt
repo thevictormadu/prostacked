@@ -57,7 +57,10 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
         }
     }
     override fun createCenterPanel(): JComponent {
-        val body = column(*thread.comments.map { prose("${it.author} · ${it.createdAt}\n${it.body}\n") }.toTypedArray(), assessment)
+        val body = column(*thread.comments.map { comment ->
+            column(row(*listOfNotNull<JComponent>(JBLabel("${comment.author} · ${comment.createdAt}"),
+                comment.copilotSeverity?.takeIf { comment.isCopilotReview }?.let(::copilotSeverityBadge)).toTypedArray()), prose(comment.body))
+        }.toTypedArray(), assessment)
         return JPanel(BorderLayout()).apply {
             preferredSize = Dimension(760, 520)
             add(JBScrollPane(body))
