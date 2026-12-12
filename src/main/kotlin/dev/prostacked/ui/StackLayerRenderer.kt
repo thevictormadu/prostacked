@@ -22,7 +22,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
         return JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
             isOpaque = true; background = if (selected) list.selectionBackground else list.background
             border = JBUI.Borders.empty(0, 4, 0, 10)
-            preferredSize = Dimension(0, JBUI.scale(if (value.base) 30 else 56))
+            preferredSize = Dimension(0, JBUI.scale(if (value.base) 28 else 48))
             add(object : JComponent() {
                 init { preferredSize = JBUI.size(15, 1) }
                 override fun paintComponent(g: Graphics) {
@@ -44,18 +44,22 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                 add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                     isOpaque = false
                     add(JBLabel(value.branch).apply { this.foreground = foreground; font = list.font.deriveFont(Font.BOLD); putClientProperty("html.disable", true) })
-                    add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(5), 0)).apply {
+                    add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
                         isOpaque = false
-                        detail?.layer?.pr?.let { add(JBLabel("#$it").apply { this.foreground = JBColor.GRAY; font = list.font }) }
+                        detail?.layer?.pr?.let { add(JBLabel("#$it").apply { this.foreground = JBColor.GRAY; font = list.font.deriveFont(Font.PLAIN, list.font.size2D - 2) }) }
                         add(PullRequestStateBadge().apply {
                             val state = when { value.base -> "base"; detail?.draft == true -> "draft"; else -> detail?.layer?.state ?: "local" }
                             setState(state, list.font)
+                            border = JBUI.Borders.empty(0, 4)
                             if (state == "open" && detail?.draft == false) text = "READY"
                         })
                         if (detail?.needsRebase == true) add(JBLabel("Needs rebase").apply {
                             this.foreground = JBColor(0xA55A16, 0xE5A04F); font = list.font.deriveFont(list.font.size2D - 2)
                         })
-                        if (value.head) add(PullRequestStateBadge().apply { setState("HEAD", list.font) })
+                        if (value.head) add(JBLabel("HEAD").apply {
+                            this.foreground = JBColor.GRAY
+                            font = list.font.deriveFont(Font.PLAIN, list.font.size2D - 3)
+                        })
                     }, BorderLayout.EAST)
                 }, BorderLayout.NORTH)
                 if (!value.base) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -63,13 +67,13 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     add(JBLabel(detail?.layer?.title.orEmpty().ifBlank {
                         if (detail?.layer?.pr == null) "Local branch · no pull request" else "Pull request #${detail.layer.pr}"
                     }).apply {
-                        this.foreground = JBColor.GRAY; font = list.font.deriveFont(list.font.size2D - 1)
+                        this.foreground = JBColor.GRAY; font = list.font.deriveFont(list.font.size2D - 2)
                         putClientProperty("html.disable", true)
                     })
-                    add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(5), 0)).apply {
+                    add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
                         isOpaque = false
-                        detail?.additions?.let { add(JBLabel("+$it").apply { this.foreground = JBColor(0x267A43, 0x83C795); font = list.font.deriveFont(list.font.size2D - 1) }) }
-                        detail?.deletions?.let { add(JBLabel("−$it").apply { this.foreground = JBColor(0xA6474E, 0xDA979C); font = list.font.deriveFont(list.font.size2D - 1) }) }
+                        detail?.additions?.let { add(JBLabel("+$it").apply { this.foreground = JBColor(0x267A43, 0x83C795); font = list.font.deriveFont(list.font.size2D - 2) }) }
+                        detail?.deletions?.let { add(JBLabel("−$it").apply { this.foreground = JBColor(0xA6474E, 0xDA979C); font = list.font.deriveFont(list.font.size2D - 2) }) }
                         if (detail?.layer?.pr != null) add(StackChecksBadge(detail.checks, list.font))
                     }, BorderLayout.EAST)
                 })

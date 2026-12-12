@@ -16,18 +16,15 @@ internal class StackChecksBadge(status: String, baseFont: Font) : JLabel() {
             else -> Triple("—", "Checks unavailable or not configured", JBColor(0xECEDEF, 0x36383D) to JBColor(0x6C7078, 0xA5A7AE))
         }
         text = "$symbol Checks"; toolTipText = description; getAccessibleContext().accessibleName = description
-        font = baseFont.deriveFont(Font.PLAIN, baseFont.size2D - 2)
+        font = baseFont.deriveFont(Font.PLAIN, baseFont.size2D - 3)
         fill = colors.first; foreground = colors.second
-        border = JBUI.Borders.empty(1, 6); isOpaque = false
+        border = JBUI.Borders.empty(0, 4); isOpaque = false
     }
     override fun paintComponent(g: Graphics) {
         val copy = g.create() as Graphics2D
         copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
         copy.color = fill
         copy.fillRoundRect(0, 0, width, height, height, height)
-        copy.color = Color(foreground.red, foreground.green, foreground.blue, 110)
-        copy.stroke = BasicStroke(JBUI.scale(1).toFloat())
-        copy.drawRoundRect(0, 0, width - 1, height - 1, height - 1, height - 1)
         copy.dispose()
         super.paintComponent(g)
     }
