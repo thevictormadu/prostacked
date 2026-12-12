@@ -64,8 +64,8 @@ data class CopilotOptions(var model: String = "", var timeoutMinutes: Int = 15,
     fun validate() {
         require(timeoutMinutes in 1..60) { "Copilot timeout must be 1–60 minutes." }
         require(maxFindings in 1..100) { "Maximum findings must be 1–100." }
-        require(maxFiles in 1..100) { "Maximum context files must be 1–100." }
-        require(maxFileCharacters in 1000..50000) { "Context characters per file must be 1,000–50,000." }
+        require(maxFiles in 1..100) { "Maximum files per review batch must be 1–100." }
+        require(maxFileCharacters in 1000..50000) { "Target source characters per batch must be 1,000–50,000." }
         require(model.length <= 100 && model.none { it.isISOControl() }) { "Enter a valid Copilot model identifier." }
     }
 }

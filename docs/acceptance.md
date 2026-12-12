@@ -57,4 +57,6 @@ Use a repository where you are authorized to post test comments and perform test
 No development automation executes these remote write scenarios on your behalf.
 
 - Start Review with AI: the purple sparkle rotates while the request runs and resets on success, failure or cancellation. Refresh and other background operations must not spin it. Demo mode simulates a short review.
-- AI-generated inline comments add a static purple sparkle before the changed-file counts. Its tooltip gives the AI comment count. Removing the final AI draft clears it unless a published AI comment remains. Switching PRs must not carry markers across files.
+- AI-generated inline comments add a static purple dot before the changed-file counts. Its tooltip gives the AI comment count. Removing the final AI draft clears it unless a published AI comment remains. Switching PRs must not carry markers across files.
+
+- Attach a task brief to one PR with the header paperclip. Verify that another PR has no attachment, and that replacing/removing the attachment never deletes the file. Review a PR with more files than the batch limit and check that all files appear in coverage.

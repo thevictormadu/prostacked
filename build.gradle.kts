@@ -57,6 +57,7 @@ tasks.register<JavaExec>("liveIntegration") {
     doFirst {
         args(providers.gradleProperty("liveRoot").get(), providers.gradleProperty("livePr").get(),
             layout.buildDirectory.dir("reports/live-integration").get().asFile.absolutePath)
+        providers.gradleProperty("liveContext").orNull?.let { args(it) }
     }
 }
 

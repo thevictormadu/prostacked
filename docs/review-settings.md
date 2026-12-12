@@ -8,7 +8,7 @@ Open **Settings → Tools → ProStacked**, or the gear beside Refresh in the to
 
 Preferences are included in review, feedback analysis and fix prompts. Apply affects subsequent operations; running operations retain their starting configuration. AI findings remain private drafts until explicitly published. These preferences do not change GitHub protections or act as measured CI gates.
 
-The model field accepts a model identifier supported by your installed Copilot CLI. Blank uses its default. Timeout, maximum findings and context size bound each review request. Omitted files and truncated source are identified in the context; a partial review is not evidence that omitted code is correct.
+The model field accepts a model identifier supported by your installed Copilot CLI. Blank uses its default. Timeout and maximum findings bound AI requests. Review batch limits split work across requests while preserving complete text files and covering every changed file. Binary/oversized files are identified as not inspected. See [whole-PR review and attachments](ai-review-context.md).
 
 ## Research basis
 

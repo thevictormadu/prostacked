@@ -6,7 +6,7 @@ import java.nio.file.Path
 /** Opt-in live check. Reads GitHub, invokes Copilot, and saves private drafts; never publishes comments. */
 object LiveIntegrationSmoke {
     @JvmStatic fun main(args: Array<String>) {
-        require(args.size == 3) { "Expected repository root, PR number, and private report directory" }
+        require(args.size in 3..4) { "Expected repository root, PR number, private report directory, and optional context file" }
         val root = Path.of(args[0]).toAbsolutePath().normalize()
         val number = args[1].toInt(); val output = Path.of(args[2]).toAbsolutePath()
         val runner = ProcessRunner(); val git = GitWorkspace(root, runner); git.ensureClean()
@@ -20,7 +20,7 @@ object LiveIntegrationSmoke {
         val policy = ReviewPreferences(architecture = "Feature-based / vertical slices",
             customInstructions = "This is a deliberately defective integration fixture. Review actual defects normally; explain arithmetic, input validation, and idempotency errors with concrete examples.")
         val drafts = CopilotRunner(root, runner, output.resolve("fix-receipt.json"), policy,
-            CopilotOptions(maxFindings = 8, timeoutMinutes = 5)).review(snapshot, account, repo, Cancellation()) { println(it) }
+            CopilotOptions(maxFindings = 8, timeoutMinutes = 5), attachment = args.getOrNull(3)?.let { ReviewAttachment.read(Path.of(it)) }).review(snapshot, account, repo, Cancellation()) { println(it) }
         git.ensureClean(); check(git.head() == pr.headSha)
         check(drafts.all { it.aiGenerated && it.state == DraftState.DRAFT })
         val store = ReviewStore(output.resolve("drafts"))

@@ -48,7 +48,9 @@ internal class WorkspaceService(val project: Project) : Disposable {
     private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
     fun copilot(repo: Repository = requireNotNull(state.repository)) = CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
         dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
-        dev.prostacked.settings.ProStackedToolSettings.get().state.copilot.copy())
+        dev.prostacked.settings.ProStackedToolSettings.get().state.copilot.copy(),
+        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).path(repo.slug, it.number) }
+            ?.let { ReviewAttachment.read(Path.of(it)) })
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
@@ -336,14 +338,19 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 // Simulate a short review so the preview demonstrates the running state and cancellation.
                 repeat(8) { token.check(); Thread.sleep(100) }
                 token.check()
-                listOf(ReviewDraft(account = account, repo = repo.slug, pr = snapshot.pr.number, kind = DraftKind.INLINE,
-                    body = "Consider rejecting a null request before reading Email.", aiGenerated = true,
-                    anchor = LineAnchor(snapshot.pr.headSha, "src/AuthService.cs", DiffSide.RIGHT, 8, 8)))
-            } else copilot(repo).review(snapshot, account, repo, token, ::message)
-        }) { drafts ->
-            drafts.forEach(::save); message("${drafts.size} private AI drafts added. Review them before marking ready.")
+                snapshot.files.mapNotNull { file ->
+                    val line = file.patch?.let { DiffAnchors.ranges(it).getValue(DiffSide.RIGHT).minOrNull() } ?: return@mapNotNull null
+                    ReviewDraft(account = account, repo = repo.slug, pr = snapshot.pr.number, kind = DraftKind.INLINE,
+                        body = "Demo AI review of ${file.path}: verify this change against the PR requirements and regression tests.", aiGenerated = true,
+                        anchor = LineAnchor(snapshot.pr.headSha, file.path, DiffSide.RIGHT, line, line))
+                } to "Demo review covered ${snapshot.files.size} sample files."
+            } else copilot(repo).let { ai -> ai.review(snapshot, account, repo, token, ::message) to ai.reviewCoverage }
+        }) { (drafts, coverage) ->
+            drafts.forEach(::save)
+            message("$coverage ${drafts.size} private AI drafts added. Review them before marking ready.")
         }
     }
+
     fun fix(thread: ReviewThread) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (demo) { message("Demo: a fix would edit the checked-out branch and remain uncommitted."); return }

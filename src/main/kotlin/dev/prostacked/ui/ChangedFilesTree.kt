@@ -53,7 +53,7 @@ internal fun changedFilesTree(fileBackground: (String) -> Color? = { null }) = o
 internal class ChangedFilesRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
     private val name = ChangedFileNameRenderer()
     var aiComments: Map<String, Int> = emptyMap()
-    private val ai = JBLabel(ProStackedIcons.ReviewAi).apply { accessibleContext.accessibleName = "AI comments" }
+    private val ai = JBLabel(AiReviewStyle.commentDot).apply { accessibleContext.accessibleName = "AI comments" }
     private val added = JBLabel().apply { foreground = JBColor(0x267A43, 0x83C795) }
     private val removed = JBLabel().apply { foreground = JBColor(0xA6474E, 0xDA979C) }
     private val counts = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {

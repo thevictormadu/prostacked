@@ -53,8 +53,8 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
                 }
                 row("", check); row("", connectionStatus)
                 row("Copilot model (blank = CLI default)", modelField)
-                row("Timeout (minutes)", timeout); row("Maximum findings per review", findings)
-                row("Maximum context files", files); row("Context characters per file", characters)
+                row("Timeout per AI request (minutes)", timeout); row("Maximum findings per review", findings)
+                row("Maximum files per review batch", files); row("Target source characters per batch", characters)
                 note("AI actions send code to Copilot. Reviews create private drafts. Publishing remains an explicit action. No access tokens are stored here.")
             })
             addTab("Review focus", form {

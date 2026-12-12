@@ -11,6 +11,19 @@ import javax.swing.Timer
 
 internal object AiReviewStyle {
     val purple = JBColor(0x7952B8, 0xB695F2)
+    val commentDot = object : Icon {
+        override fun getIconWidth() = com.intellij.util.ui.JBUI.scale(16)
+        override fun getIconHeight() = com.intellij.util.ui.JBUI.scale(16)
+        override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+            val graphics = g.create() as Graphics2D
+            try {
+                graphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
+                graphics.color = purple
+                val inset = com.intellij.util.ui.JBUI.scale(3)
+                graphics.fillOval(x + inset, y + inset, iconWidth - inset * 2, iconHeight - inset * 2)
+            } finally { graphics.dispose() }
+        }
+    }
 }
 
 /** One timer per toolbar, stopped on completion, failure, cancellation, or disposal. */

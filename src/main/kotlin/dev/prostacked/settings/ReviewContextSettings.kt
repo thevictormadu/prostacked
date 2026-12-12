@@ -1,0 +1,20 @@
+package dev.prostacked.settings
+
+import com.intellij.openapi.components.*
+import com.intellij.openapi.project.Project
+
+data class ReviewContextState(var files: MutableMap<String, String> = mutableMapOf())
+
+/** Absolute file paths stay in local workspace settings, scoped by repository and PR. */
+@Service(Service.Level.PROJECT)
+@State(name = "ProStackedReviewContext", storages = [Storage(StoragePathMacros.WORKSPACE_FILE)])
+class ReviewContextSettings : PersistentStateComponent<ReviewContextState> {
+    private var value = ReviewContextState()
+    override fun getState() = value
+    override fun loadState(state: ReviewContextState) { value = state }
+    fun path(repository: String, pr: Int) = value.files["$repository#$pr"]
+    fun set(repository: String, pr: Int, path: String?) {
+        if (path == null) value.files.remove("$repository#$pr") else value.files["$repository#$pr"] = path
+    }
+    companion object { fun get(project: Project) = project.service<ReviewContextSettings>() }
+}
