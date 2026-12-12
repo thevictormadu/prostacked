@@ -1,5 +1,6 @@
 package dev.prostacked.ui
 
+import com.intellij.collaboration.ui.codereview.diff.EditorComponentInlaysManager
 import com.intellij.diff.*
 import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
@@ -7,100 +8,221 @@ import com.intellij.diff.tools.util.base.DiffViewerBase
 import com.intellij.diff.tools.util.base.DiffViewerListener
 import com.intellij.diff.tools.util.side.TwosideTextDiffViewer
 import com.intellij.diff.util.Side
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.editor.*
-import com.intellij.openapi.editor.event.EditorMouseEvent
-import com.intellij.openapi.editor.event.EditorMouseListener
-import com.intellij.openapi.editor.markup.TextAttributes
+import com.intellij.openapi.editor.event.*
+import com.intellij.openapi.editor.impl.EditorImpl
+import com.intellij.openapi.editor.markup.*
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
-import com.intellij.ui.JBColor
+import com.intellij.ui.components.*
+import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
-import java.awt.Graphics
-import java.awt.Rectangle
-import javax.swing.SwingUtilities
+import java.awt.BorderLayout
+import javax.swing.*
 
 internal data class DiffReviewContext(val service: WorkspaceService, val file: ChangedFile, val snapshot: ReviewSnapshot,
-                                      val comment: (LineAnchor, String) -> Unit, val thread: (ReviewThread) -> Unit,
-                                      val draft: (ReviewDraft) -> Unit) {
+                                      val current: () -> Boolean, val thread: (ReviewThread) -> Unit) {
     companion object { val KEY = Key.create<DiffReviewContext>("prostacked.review") }
 }
 class ReviewDiffExtension : DiffExtension() {
     override fun onViewerCreated(viewer: FrameDiffTool.DiffViewer, context: DiffContext, request: DiffRequest) {
         val review = request.getUserData(DiffReviewContext.KEY) ?: return
-        val inserted = mutableListOf<Inlay<*>>()
-        fun editor(side: DiffSide): Editor? = when (viewer) {
-            is TwosideTextDiffViewer -> if (side == DiffSide.LEFT) viewer.editor1 else viewer.editor2
-            is UnifiedDiffViewer -> viewer.editor
-            else -> null
-        }
-        fun displayLine(side: DiffSide, line: Int): Int = when (viewer) {
-            is UnifiedDiffViewer -> viewer.transferLineToOnesideStrict(if (side == DiffSide.LEFT) Side.LEFT else Side.RIGHT, line - 1)
-            else -> line - 1
-        }
-        fun install() {
-            inserted.forEach { Disposer.dispose(it) }; inserted.clear()
-            fun card(side: DiffSide, line: Int, text: String, action: () -> Unit) {
-                val e = editor(side) ?: return
-                val position = displayLine(side, line)
-                if (e.isDisposed || position !in 0 until e.document.lineCount) return
-                val inlay = e.inlayModel.addBlockElement(e.document.getLineEndOffset(position), true, false, 1, CommentRenderer(text, action))
-                if (inlay != null) inserted.add(inlay)
-            }
-            review.snapshot.threads.filter { it.path == review.file.path && !it.outdated && !it.resolved && it.line != null }.forEach { thread ->
-                val last = thread.comments.lastOrNull()
-                card(thread.side, thread.line!!, "${last?.author.orEmpty()} · ${thread.comments.size} comment(s)\n${last?.body.orEmpty()}\nReply · Analyze · Fix — click to open thread") { review.thread(thread) }
-            }
-            review.service.drafts().filter { it.kind == DraftKind.INLINE && it.anchor?.path == review.file.path && it.state != DraftState.PUBLISHED && it.anchor.commit == review.snapshot.pr.headSha }.forEach { draft ->
-                val a = draft.anchor!!
-                card(a.side, a.endLine, "PRIVATE ${draft.state} ${if (draft.aiGenerated) "· Copilot" else ""}\n${draft.body}\nClick to edit or mark ready") { review.draft(draft) }
-            }
-        }
-        if (viewer is DiffViewerBase) viewer.addListener(object : DiffViewerListener() { override fun onAfterRediff() { install() } })
-        SwingUtilities.invokeLater { install() }
-        val editors = listOfNotNull(editor(DiffSide.LEFT), editor(DiffSide.RIGHT)).distinct()
-        editors.forEach { e ->
-            e.addEditorMouseListener(object : EditorMouseListener {
-                override fun mouseClicked(event: EditorMouseEvent) {
-                    val hit = inserted.firstOrNull { it.editor == e && it.bounds?.contains(event.mouseEvent.point) == true }
-                    (hit?.renderer as? CommentRenderer)?.let { it.action(); event.consume() }
-                }
-                override fun mouseReleased(event: EditorMouseEvent) {
-                    if (!event.mouseEvent.isPopupTrigger) return
-                    val selection = e.selectionModel
-                    val first = e.document.getLineNumber(if (selection.hasSelection()) selection.selectionStart else e.caretModel.offset)
-                    val last = e.document.getLineNumber(if (selection.hasSelection()) (selection.selectionEnd - 1).coerceAtLeast(selection.selectionStart) else e.caretModel.offset)
-                    var side = if (viewer is TwosideTextDiffViewer && e == viewer.editor1) DiffSide.LEFT else DiffSide.RIGHT
-                    var start = first + 1; var end = last + 1
-                    if (viewer is UnifiedDiffViewer) {
-                        val map = viewer.transferLineFromOnesideStrict(first) ?: return
-                        side = if (map.second == Side.LEFT) DiffSide.LEFT else DiffSide.RIGHT
-                        val nativeSide = if (side == DiffSide.LEFT) Side.LEFT else Side.RIGHT
-                        val mapped = (first..last).map { viewer.transferLineFromOnesideStrict(nativeSide, it) }
-                        if (mapped.any { it < 0 } || mapped.zipWithNext().any { (a,b) -> b != a + 1 }) return
-                        start = mapped.first() + 1; end = mapped.last() + 1
-                    }
-                    val anchor = LineAnchor(review.snapshot.pr.headSha, review.file.path, side, start, end)
-                    if (runCatching { DiffAnchors.validate(anchor, review.file) }.isFailure) return
-                    val selected = e.document.charsSequence.subSequence(e.document.getLineStartOffset(first), e.document.getLineEndOffset(last)).toString()
-                    val group = DefaultActionGroup()
-                    group.add(object : AnAction("Add comment on lines $start–$end") { override fun actionPerformed(event: AnActionEvent) { review.comment(anchor, "") } })
-                    if (side == DiffSide.RIGHT) group.add(object : AnAction("Suggest change") { override fun actionPerformed(event: AnActionEvent) { review.comment(anchor, "```suggestion\n$selected\n```") } })
-                    ActionManager.getInstance().createActionPopupMenu("ProStacked.Diff", group).component.show(e.contentComponent, event.mouseEvent.x, event.mouseEvent.y)
-                    event.consume()
-                }
-            }, viewer)
-        }
-        Disposer.register(viewer) { inserted.forEach { if (it.isValid) Disposer.dispose(it) }; inserted.clear() }
+        val controller = InlineReviewController(viewer, review)
+        Disposer.register(viewer, controller)
+        if (viewer is DiffViewerBase) viewer.addListener(object : DiffViewerListener() {
+            override fun onAfterRediff() = controller.reinstall()
+        })
+        SwingUtilities.invokeLater { controller.reinstall() }
     }
 }
-private class CommentRenderer(text: String, val action: () -> Unit) : EditorCustomElementRenderer {
-    private val lines = text.lines().flatMap { it.chunked(86).ifEmpty { listOf("") } }.take(12)
-    override fun calcWidthInPixels(inlay: Inlay<*>): Int = 640
-    override fun calcHeightInPixels(inlay: Inlay<*>): Int = inlay.editor.lineHeight * (lines.size + 1) + 12
-    override fun paint(inlay: Inlay<*>, g: Graphics, targetRegion: Rectangle, textAttributes: TextAttributes) {
-        g.color = JBColor(0xEDF3FE, 0x293345); g.fillRoundRect(targetRegion.x + 4, targetRegion.y + 4, targetRegion.width - 12, targetRegion.height - 8, 10, 10)
-        g.color = JBColor.foreground(); g.font = inlay.editor.contentComponent.font
-        lines.forEachIndexed { i, line -> g.drawString(line, targetRegion.x + 14, targetRegion.y + inlay.editor.lineHeight * (i + 1) + 5) }
+
+private data class CommentTarget(val anchor: LineAnchor, val code: String)
+private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewer, private val review: DiffReviewContext) : Disposable {
+    private data class Mount(val panel: InlineCommentCard, var anchor: LineAnchor, var inlay: Inlay<*>? = null)
+    private val cards = linkedMapOf<String, Mount>()
+    private val unsaved = mutableSetOf<String>()
+    private val threads = mutableListOf<Inlay<*>>()
+    private var shownThreads: List<ReviewThread>? = null
+    private val gutters = mutableMapOf<Editor, Pair<CommentTarget, RangeHighlighter>>()
+    private var disposed = false
+    private fun editor(side: DiffSide): Editor? = when (viewer) {
+        is TwosideTextDiffViewer -> if (side == DiffSide.LEFT) viewer.editor1 else viewer.editor2
+        is UnifiedDiffViewer -> viewer.editor
+        else -> null
+    }
+    private val editors = listOfNotNull(editor(DiffSide.LEFT), editor(DiffSide.RIGHT)).distinct()
+    private val managers = editors.filterIsInstance<EditorImpl>().associateWith { EditorComponentInlaysManager(it).also { manager -> Disposer.register(this, manager) } }
+    private val unsubscribe: () -> Unit
+    init {
+        editors.forEach(::installMouseActions)
+        unsubscribe = review.service.listen { synchronize() }
+    }
+    private fun active() = !disposed && review.current()
+    private fun displayLine(side: DiffSide, line: Int): Int = when (viewer) {
+        is UnifiedDiffViewer -> viewer.transferLineToOnesideStrict(if (side == DiffSide.LEFT) Side.LEFT else Side.RIGHT, line - 1)
+        else -> line - 1
+    }
+    private fun attach(anchor: LineAnchor, panel: JComponent): Inlay<*>? {
+        val e = editor(anchor.side) as? EditorImpl ?: return null
+        val line = displayLine(anchor.side, anchor.endLine)
+        if (e.isDisposed || line !in 0 until e.document.lineCount) return null
+        return managers[e]?.insertAfter(line, panel, 1, null)
+    }
+    fun reinstall() {
+        if (disposed) return
+        cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose); it.inlay = null }
+        threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); shownThreads = null
+        gutters.keys.toList().forEach(::clearGutter)
+        synchronize()
+    }
+    private fun synchronize() {
+        if (!active()) return
+        val service = review.service
+        val snapshot = service.state.snapshot ?: return
+        val published = snapshot.threads.filter { it.path == review.file.path && !it.outdated && !it.resolved && it.line != null }
+        if (shownThreads != published) {
+            threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); shownThreads = published
+            published.forEach { thread ->
+                val anchor = LineAnchor(snapshot.pr.headSha, thread.path, thread.side, thread.startLine ?: thread.line!!, thread.line!!)
+                val body = column(*thread.comments.flatMap { listOf(JBLabel(it.author), markdownView(it.body)) }.toTypedArray(),
+                    row(ActionLink("Reply").apply { addActionListener {
+                        if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
+                    } }, ActionLink("Analyze / fix feedback").apply { addActionListener { if (active()) review.thread(thread) } }))
+                body.border = BorderFactory.createCompoundBorder(JBUI.Borders.customLine(com.intellij.ui.JBColor.border()), JBUI.Borders.empty(10))
+                attach(anchor, body)?.let(threads::add)
+            }
+        }
+        val stored = service.drafts().filter { draft ->
+            draft.state != DraftState.PUBLISHED && when (draft.kind) {
+                DraftKind.INLINE -> draft.anchor?.let { it.path == review.file.path && it.commit == snapshot.pr.headSha } == true
+                DraftKind.REPLY -> published.any { it.id == draft.threadId }
+                else -> false
+            }
+        }
+        val ids = stored.map { it.id }.toSet()
+        cards.keys.filter { it !in ids && it !in unsaved }.toList().forEach(::removeCard)
+        stored.forEach { draft ->
+            val anchor = draft.anchor ?: published.firstOrNull { it.id == draft.threadId }?.let {
+                LineAnchor(snapshot.pr.headSha, it.path, it.side, it.startLine ?: it.line!!, it.line!!)
+            } ?: return@forEach
+            if (cards[draft.id] == null) createCard(draft, anchor, false)
+            val mount = cards[draft.id] ?: return@forEach
+            if (mount.anchor != anchor) { mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose); mount.inlay = null; mount.anchor = anchor }
+            mount.panel.update(draft, active() && !service.state.busy && draft.state != DraftState.PUBLISHING,
+                active() && !service.state.busy && !service.state.offline)
+        }
+        cards.values.forEach { if (it.inlay?.isValid != true) it.inlay = attach(it.anchor, it.panel) }
+    }
+    private fun source(anchor: LineAnchor): String? {
+        if (anchor.side != DiffSide.RIGHT) return null
+        val e = editor(anchor.side) ?: return null
+        val first = displayLine(anchor.side, anchor.startLine); val last = displayLine(anchor.side, anchor.endLine)
+        if (first < 0 || last < first || last >= e.document.lineCount) return null
+        // Unified selections must still represent contiguous right-side lines, not deleted rows.
+        if (viewer is UnifiedDiffViewer && (first..last).any { viewer.transferLineFromOnesideStrict(Side.RIGHT, it) < 0 }) return null
+        return e.document.charsSequence.subSequence(e.document.getLineStartOffset(first), e.document.getLineEndOffset(last)).toString()
+    }
+    private fun createCard(draft: ReviewDraft, anchor: LineAnchor, fresh: Boolean) {
+        if (!active()) return
+        if (fresh) unsaved.add(draft.id)
+        val panel = InlineCommentCard(draft, { source(cards[draft.id]?.anchor ?: anchor) }, fresh,
+            save = { value -> check(active()) { "Reopen this PR before saving a comment." }; review.service.save(value); unsaved.remove(value.id) },
+            remove = { value -> check(active()); review.service.remove(value) },
+            publish = { value ->
+                check(active())
+                if (review.service.demo) "Demo mode: the comment remains unpublished."
+                else { review.service.publishSingleComment(value.id); null }
+            }, cancelNew = { removeCard(draft.id) })
+        val mount = Mount(panel, anchor)
+        cards[draft.id] = mount
+        panel.resized = { SwingUtilities.invokeLater { if (!disposed) mount.inlay?.takeIf { it.isValid }?.update() } }
+        mount.inlay = attach(anchor, panel)
+        if (fresh) panel.focusEditor()
+    }
+    private fun removeCard(id: String) {
+        unsaved.remove(id)
+        cards.remove(id)?.inlay?.takeIf { it.isValid }?.let(Disposer::dispose)
+    }
+    private fun compose(target: CommentTarget, suggestion: Boolean = false) {
+        if (!active()) return
+        cards.entries.firstOrNull { it.key in unsaved && it.value.anchor == target.anchor }?.value?.let { it.panel.focusEditor(); return }
+        val body = if (suggestion) suggestionMarkdown(target.code) else ""
+        createCard(review.service.newDraft(DraftKind.INLINE, body, target.anchor), target.anchor, true)
+    }
+    private fun target(e: Editor, hoverLine: Int): CommentTarget? {
+        if (!active() || e.isDisposed || e.caretModel.caretCount > 1) return null
+        val selection = e.selectionModel
+        val range = if (selection.hasSelection()) selectedLineRange(selection.selectionStart, selection.selectionEnd, e.document::getLineNumber)
+            else hoverLine..hoverLine
+        if (range.first < 0 || range.last >= e.document.lineCount) return null
+        var side = if (viewer is TwosideTextDiffViewer && e == viewer.editor1) DiffSide.LEFT else DiffSide.RIGHT
+        var start = range.first + 1; var end = range.last + 1
+        if (viewer is UnifiedDiffViewer) {
+            val first = viewer.transferLineFromOnesideStrict(range.first) ?: return null
+            side = if (first.second == Side.LEFT) DiffSide.LEFT else DiffSide.RIGHT
+            val nativeSide = if (side == DiffSide.LEFT) Side.LEFT else Side.RIGHT
+            val mapped = range.map { viewer.transferLineFromOnesideStrict(nativeSide, it) }
+            if (mapped.any { it < 0 } || mapped.zipWithNext().any { (a, b) -> b != a + 1 }) return null
+            start = mapped.first() + 1; end = mapped.last() + 1
+        }
+        val anchor = LineAnchor(review.snapshot.pr.headSha, review.file.path, side, start, end)
+        if (runCatching { DiffAnchors.validate(anchor, review.file) }.isFailure) return null
+        val code = e.document.charsSequence.subSequence(e.document.getLineStartOffset(range.first), e.document.getLineEndOffset(range.last)).toString()
+        return CommentTarget(anchor, code)
+    }
+    private fun clearGutter(e: Editor) { gutters.remove(e)?.second?.takeIf { it.isValid }?.let { e.markupModel.removeHighlighter(it) } }
+    private fun showGutter(e: Editor, hoverLine: Int) {
+        val target = target(e, hoverLine)
+        if (gutters[e]?.first == target) return
+        clearGutter(e)
+        if (target == null) return
+        val line = displayLine(target.anchor.side, target.anchor.endLine)
+        if (line !in 0 until e.document.lineCount) return
+        val highlighter = e.markupModel.addLineHighlighter(line, HighlighterLayer.ADDITIONAL_SYNTAX, null)
+        highlighter.gutterIconRenderer = object : GutterIconRenderer() {
+            override fun getIcon() = ProStackedIcons.AddComment
+            override fun getTooltipText() = if (target.anchor.startLine == target.anchor.endLine) "Comment on line ${target.anchor.endLine}" else "Comment on lines ${target.anchor.startLine}–${target.anchor.endLine}"
+            override fun isNavigateAction() = true
+            override fun getClickAction() = object : DumbAwareAction() { override fun actionPerformed(event: AnActionEvent) { compose(target) } }
+            override fun equals(other: Any?) = other === this
+            override fun hashCode() = System.identityHashCode(this)
+        }
+        gutters[e] = target to highlighter
+    }
+    private fun installMouseActions(e: Editor) {
+        e.addEditorMouseMotionListener(object : EditorMouseMotionListener {
+            override fun mouseMoved(event: EditorMouseEvent) { if (event.inlay == null) showGutter(e, event.logicalPosition.line) }
+            override fun mouseDragged(event: EditorMouseEvent) = showGutter(e, event.logicalPosition.line)
+        }, this)
+        e.selectionModel.addSelectionListener(object : SelectionListener {
+            override fun selectionChanged(event: SelectionEvent) { showGutter(e, e.caretModel.logicalPosition.line) }
+        }, this)
+        val leaveTimer = Timer(80) {
+            if (!disposed && !e.isDisposed && !e.selectionModel.hasSelection() && e.contentComponent.mousePosition == null && (e.gutter as? JComponent)?.mousePosition == null) clearGutter(e)
+        }.apply { isRepeats = false }
+        Disposer.register(this) { leaveTimer.stop() }
+        e.addEditorMouseListener(object : EditorMouseListener {
+            override fun mouseExited(event: EditorMouseEvent) { leaveTimer.restart() }
+            override fun mousePressed(event: EditorMouseEvent) { popup(event) }
+            override fun mouseReleased(event: EditorMouseEvent) { popup(event) }
+            private fun popup(event: EditorMouseEvent) {
+                if (!event.mouseEvent.isPopupTrigger || event.inlay != null) return
+                val selected = target(e, event.logicalPosition.line) ?: return
+                val group = DefaultActionGroup()
+                group.add(object : DumbAwareAction("Add comment") { override fun actionPerformed(event: AnActionEvent) { compose(selected) } })
+                if (selected.anchor.side == DiffSide.RIGHT) group.add(object : DumbAwareAction("Suggest a change") { override fun actionPerformed(event: AnActionEvent) { compose(selected, true) } })
+                ActionManager.getInstance().createActionPopupMenu("ProStacked.Diff", group).component.show(e.contentComponent, event.mouseEvent.x, event.mouseEvent.y)
+                event.consume()
+            }
+        }, this)
+    }
+    override fun dispose() {
+        disposed = true; unsubscribe()
+        gutters.keys.toList().forEach(::clearGutter)
+        cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose) }; cards.clear()
+        threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear()
     }
 }

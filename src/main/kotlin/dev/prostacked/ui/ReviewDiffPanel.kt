@@ -34,14 +34,12 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
     private var job: Job? = null
     private var generation = 0
     private var renderedKey = ""
-    private var lastRevision = -1
-    private var contents: Pair<String, String>? = null
     private val unsubscribe: () -> Unit
     init {
         diff.putContextHints(DiffUserDataKeys.CONTEXT_ACTIONS, navigationActions())
         add(row(mode, viewed, filename), BorderLayout.NORTH)
         add(diff.component)
-        add(JBLabel("Select lines → right-click to comment or suggest a change").apply {
+        add(JBLabel("Hover a line or select several → click + to comment or suggest a change").apply {
             border = com.intellij.util.ui.JBUI.Borders.empty(5, 10)
         }, BorderLayout.SOUTH)
         mode.addActionListener {
@@ -130,7 +128,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         }
         viewed.isEnabled = snapshot != null && file?.viewed != null && mode.selectedIndex == 0 && !state.busy && !state.offline
         if (snapshot == null || file == null) {
-            job?.cancel(); generation++; renderedKey = ""; contents = null; filename.text = ""
+            job?.cancel(); generation++; renderedKey = ""; filename.text = ""
             diff.setRequest(MessageDiffRequest("PR #${tab.key.pr}", if (snapshot == null)
                 "This PR is no longer the active checkout. Reopen it from Pull Requests to review."
                 else "Select a changed file in the ProStacked panel."))
@@ -139,17 +137,14 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         val local = mode.selectedIndex == 1
         val key = "${snapshot.pr.baseSha}:${snapshot.pr.headSha}:${file.path}:$local${if (local) ":${state.revision}" else ""}"
         filename.text = file.path
-        if (key == renderedKey) {
-            if (lastRevision != state.revision) contents?.let { display(snapshot, file, it, local) }
-            lastRevision = state.revision
-            return
-        }
-        renderedKey = key; lastRevision = state.revision; contents = null
+        // Draft updates must not recreate the viewer and interrupt inline editing.
+        if (key == renderedKey) return
+        renderedKey = key
         job?.cancel(); val requestGeneration = ++generation
         diff.setRequest(MessageDiffRequest(file.path, "Loading ${file.path}…"))
         job = service.loadDiff(snapshot, file, local) { result ->
             if (disposed || generation != requestGeneration || service.state.snapshotFor(tab.key)?.pr?.headSha != snapshot.pr.headSha || service.state.selectedDiffPath != file.path) return@loadDiff
-            result.onSuccess { contents = it; display(snapshot, file, it, local) }
+            result.onSuccess { display(snapshot, file, it, local) }
                 .onFailure { renderedKey = ""; diff.setRequest(MessageDiffRequest(file.path, it.message ?: "Could not load this diff. Select the file again to retry.")) }
         }
     }
@@ -161,10 +156,8 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
             if (local) "Local HEAD" else "PR base", if (local) "Working tree" else "Published PR")
         request.putUserData(DiffUserDataKeys.FORCE_READ_ONLY, true)
         fun current() = service.state.snapshotFor(tab.key)?.pr?.headSha == snapshot.pr.headSha
-        if (!local) request.putUserData(DiffReviewContext.KEY, DiffReviewContext(service, file, snapshot,
-            { anchor, body -> if (current()) ComposeDialog(service, service.newDraft(DraftKind.INLINE, body, anchor)).show() },
-            { thread -> if (current()) ThreadDialog(service, thread).show() },
-            { draft -> if (current()) ComposeDialog(service, draft).show() }))
+        if (!local) request.putUserData(DiffReviewContext.KEY, DiffReviewContext(service, file, snapshot, ::current,
+            { thread -> if (current()) ThreadDialog(service, thread).show() }))
         diff.setRequest(request)
     }
     override fun dispose() { disposed = true; generation++; job?.cancel(); unsubscribe() }

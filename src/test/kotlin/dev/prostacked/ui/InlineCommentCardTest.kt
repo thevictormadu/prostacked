@@ -1,0 +1,86 @@
+package dev.prostacked.ui
+
+import dev.prostacked.core.*
+import org.junit.jupiter.api.Test
+import java.awt.Component
+import java.awt.Container
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import javax.swing.*
+import kotlin.test.*
+
+class InlineCommentCardTest {
+    private fun draft() = ReviewDraft(account = "me", repo = "acme/app", pr = 7, kind = DraftKind.INLINE,
+        anchor = LineAnchor("head", "Auth.cs", DiffSide.RIGHT, 4, 6), body = "")
+
+    @Test fun `inline editor saves a pending range comment and publishes only after inline confirmation`() {
+        SwingUtilities.invokeAndWait {
+            val saves = mutableListOf<ReviewDraft>(); val published = mutableListOf<String>()
+            val code = "    first();\n    second();\n    third();"
+            val card = InlineCommentCard(draft(), { code }, true, saves::add, {}, { published.add(it.id); null }, {})
+            button(card, "Suggest a change").doClick()
+            val text = descendants(card).filterIsInstance<JTextArea>().single()
+            assertEquals(suggestionMarkdown(code) + "\n", text.text)
+            button(card, "Add comment").doClick()
+            assertEquals(DraftState.DRAFT, saves.single().state)
+            assertEquals(4, saves.single().anchor?.startLine)
+            assertEquals(6, saves.single().anchor?.endLine)
+            assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Pending" })
+            assertFalse(descendants(card).any { it is JTextArea })
+            button(card, "Publish").doClick()
+            assertTrue(published.isEmpty())
+            button(card, "Publish comment").doClick()
+            assertEquals(listOf(saves.single().id), published)
+            render(card, "inline-pending-comment")
+        }
+    }
+
+    @Test fun `ordinary updates preserve editing text and cancel restores the saved comment`() {
+        SwingUtilities.invokeAndWait {
+            val saved = draft().copy(body = "Saved comment")
+            val writes = mutableListOf<ReviewDraft>()
+            val card = InlineCommentCard(saved, { "    code();" }, false, writes::add, {}, { null }, {})
+            button(card, "Edit").doClick()
+            val text = descendants(card).filterIsInstance<JTextArea>().single()
+            text.text = "Still typing"
+            card.update(saved, false, false)
+            card.update(saved, true, true)
+            assertEquals("Still typing", text.text)
+            render(card, "inline-comment-editor")
+            button(card, "Cancel").doClick()
+            assertTrue(writes.isEmpty())
+            button(card, "Edit").doClick()
+            assertEquals("Saved comment", descendants(card).filterIsInstance<JTextArea>().single().text)
+        }
+    }
+
+    @Test fun `delete confirmation and cancelling a new composer do not publish`() {
+        SwingUtilities.invokeAndWait {
+            var removed = 0; var cancelled = 0
+            val saved = draft().copy(body = "Pending")
+            val card = InlineCommentCard(saved, { null }, false, {}, { removed++ }, { error("Must not publish") }, {})
+            button(card, "Delete").doClick()
+            assertEquals(0, removed)
+            descendants(card).filterIsInstance<JButton>().last { it.text == "Delete" }.doClick()
+            assertEquals(1, removed)
+            val fresh = InlineCommentCard(draft(), { null }, true, { error("Must not save") }, {}, { null }, { cancelled++ })
+            assertFalse(button(fresh, "Suggest a change").isEnabled)
+            assertFalse(button(fresh, "Add comment").isEnabled)
+            button(fresh, "Cancel").doClick()
+            assertEquals(1, cancelled)
+        }
+    }
+    private fun button(root: Container, text: String) = descendants(root).filterIsInstance<JButton>().first { it.text == text }
+    private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
+    private fun render(card: JPanel, name: String) {
+        card.setSize(640, 240)
+        fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
+        layout(card)
+        val image = BufferedImage(640, 240, BufferedImage.TYPE_INT_RGB)
+        val g = image.createGraphics(); card.paint(g); g.dispose()
+        val output = Path.of("build/reports/ui/$name.png"); Files.createDirectories(output.parent)
+        ImageIO.write(image, "png", output.toFile())
+    }
+}

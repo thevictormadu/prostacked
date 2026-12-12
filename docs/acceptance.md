@@ -5,9 +5,9 @@
 1. Close any previous sandbox, then run `./scripts/preview.sh`; confirm sample PR #142 opens Summary & Activity in the main editor, while changed files appear in the ProStacked panel. No diff should open until you select a file.
 2. Open Stacks → Stack #12. Double-click the database layer. Confirm the checked-out label changes and no PR review opens.
 3. Open Pull Requests → #141. Confirm its summary opens. Click Back to Pull Requests and open #142. Confirm the filters and search survive back navigation.
-4. Select src/AuthService.cs in the changed-file tree. Confirm a separate Diff for Pull Request #142 tab opens at full editor width, with no inner file-list column. Select two diff lines, right-click, and add a comment. Close/reopen the draft drawer; confirm the text is preserved.
-5. Edit the draft, preview Markdown, and mark it ready. Confirm no publication occurs.
-6. Click the inline thread → Analyze; inspect the sample assessment and generate a private reply.
+4. Select src/AuthService.cs in the changed-file tree. Confirm a separate Diff for Pull Request #142 tab opens at full editor width, with no inner file-list column. Hover a commentable line and click its blue gutter +. Confirm an inline composer opens without a modal. Cancel it. Select two consecutive right-side lines, including by dragging upward: the + must sit on the bottom line and its tooltip must name the range. Click it, use Suggest a change, and confirm both complete lines and their indentation appear inside the suggestion fence. Add comment; verify a Pending card appears inline.
+5. Edit that card inline, cancel to restore the saved text, then edit and Save. Navigate to another file and back; the saved comment must remain. Refresh while editing and confirm the input survives when the file revision is unchanged. Delete must ask inline before removing the draft. Publish must ask inline and explain that demo mode leaves it unpublished. Also check right-click Add comment, deleted-side comments (Suggest a change disabled), and rejection of ranges spanning diff hunks or both sides of a unified diff.
+6. Use Reply on an inline thread and confirm the reply composer is inline. Use Analyze / fix feedback; inspect the sample assessment and generate a private reply. In Review unpublished comments, preview Markdown and mark a draft ready; confirm no publication occurs.
 7. Switch the native diff between side-by-side and unified views. Check comment locations.
 8. Resize the window and exercise keyboard list navigation and Enter to open/check out.
 9. In the diff toolbar, navigate Previous/Next file and use the `1/N files` picker; confirm the sidebar selection follows, first/last arrows disable at the boundaries, and typing in the picker finds paths. The native previous/next difference arrows should still navigate changes within a file. Refresh the PR and confirm the selected file remains selected; in Local changes mode, edit a file and refresh to reload its working-tree diff. Switch checkout and confirm navigation and refresh disable in the old tab.
@@ -43,7 +43,7 @@ Use a repository where you are authorized to post test comments and perform test
 3. Make an unrelated uncommitted edit and attempt checkout. Confirm the plugin asks you to commit/shelve and leaves the edit intact.
 4. Switch branches externally. Confirm the old review becomes inactive.
 5. Add single-line, multiline, deleted-line, general, reply, and suggestion drafts. Restart Rider and confirm drafts persist.
-6. Mark selected drafts ready and publish a Comment review. Verify their GitHub anchors and that unselected drafts remain private.
+6. Publish a single inline card and verify only that comment appears on GitHub with the correct line range. Cancel another card's publication and confirm nothing is posted. Mark selected drafts ready and publish a Comment review from the drawer. Verify their GitHub anchors and that unselected drafts remain private.
 7. Start a pending review in GitHub's browser UI. Verify ProStacked refuses to submit it accidentally.
 8. Change the PR head. Verify stale inline drafts require re-anchoring before publication.
 9. Interrupt a publication response, then retry. Verify accepted comments are reconciled by their durable markers.

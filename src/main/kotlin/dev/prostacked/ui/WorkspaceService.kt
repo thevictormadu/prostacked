@@ -279,6 +279,19 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         task(label, { token -> git(repo).exclusive { git(repo).ensureBranch(snapshot.pr); check(github(repo).account() == state.account) { "GitHub account changed. Reconnect first." }; action(repo, snapshot, token) } }) { refresh() }
     }
+    /** Called only after the inline card's explicit single-comment publication confirmation. */
+    fun publishSingleComment(id: String) {
+        if (state.busy || state.offline || demo) return
+        val snapshot = state.snapshot ?: return
+        val draft = drafts().firstOrNull { it.id == id } ?: return
+        require(draft.kind == DraftKind.INLINE || draft.kind == DraftKind.REPLY)
+        require(draft.state !in setOf(DraftState.PUBLISHED, DraftState.PUBLISHING, DraftState.NEEDS_RECHECK))
+        require(draft.anchor == null || draft.anchor.commit == snapshot.pr.headSha) { "Refresh and recheck this comment's location before publishing." }
+        if (draft.state == DraftState.DRAFT) save(draft.ready())
+        guarded("Publishing comment") { repo, current, _ ->
+            PublishService(github(repo), store).publish(repo, current.pr, state.account, setOf(id))
+        }
+    }
     fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (demo) {
