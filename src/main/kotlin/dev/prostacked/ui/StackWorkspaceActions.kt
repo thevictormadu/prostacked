@@ -136,7 +136,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             "unstack" -> "Remove the stack grouping locally and on GitHub. Branches and pull requests are kept. GitHub may retain merged or queued PRs in their stack."
             else -> "Remove local stack tracking only. Branches, commits and the GitHub stack are kept."
         }
-        if (action != "sync" && !confirm(service.project, title, "${stack.layers.joinToString("\n") { it.branch }}\n\n$description", title)) return
+        if (action !in setOf("sync", "rebase") && !confirm(service.project, title, "${stack.layers.joinToString("\n") { it.branch }}\n\n$description", title)) return
         if (service.state.repository != repo || service.state.busy) return
         com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
         service.stackTask(title, { token ->
