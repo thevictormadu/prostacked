@@ -8,7 +8,7 @@ Open **Settings → Tools → ProStacked**, or the gear beside Refresh in the to
 
 Preferences are included in review, feedback analysis and fix prompts. Apply affects subsequent operations; running operations retain their starting configuration. AI findings remain private drafts until explicitly published. These preferences do not change GitHub protections or act as measured CI gates.
 
-The model field accepts a model identifier supported by your installed Copilot CLI. Blank uses its default. Timeout and maximum findings bound AI requests. Review batch limits split work across requests while preserving complete text files and covering every changed file. Binary/oversized files are identified as not inspected. See [whole-PR review and attachments](ai-review-context.md).
+The model field accepts a model identifier supported by your selected Copilot or Codex CLI. Blank uses its default. Timeout and maximum findings bound AI requests. Review batch limits split work across requests while preserving complete text files and covering every changed file. Binary/oversized files are identified as not inspected. See [whole-PR review and attachments](ai-review-context.md).
 
 ## Research basis
 
@@ -16,4 +16,4 @@ The model field accepts a model identifier supported by your installed Copilot C
 
 [CodeScene's PR integration profiles](https://docs.enterprise.codescene.io/latest/guides/pr-integration/integrate-into-ci-cd.html) distinguish a minimum safety net, broader quality preservation and explicit improvement goals. ProStacked starts with new/worsened issues, supports broader changed-file review, and accepts targeted goals in custom guidance. It does not implement CodeScene's proprietary measurements or claim to pass their quality gates.
 
-[Copilot's programmatic reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) documents model selection, piped prompts, JSONL output and tool restrictions. ProStacked retains read-only tools, disables interactive questions and automatic updates for each invocation, and never enables unrestricted tool access. The plugin validates returned edit paths and applies requested fixes itself.
+[Copilot's programmatic reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) documents model selection, piped prompts, JSONL output and tool restrictions. ProStacked retains read-only tools, disables interactive questions and automatic updates for each invocation, and never enables unrestricted tool access. Interactive Fix actions instead open the selected CLI in the IDE terminal. Inspect its local edits and permission prompts there; these sessions are not applied or undone by the plugin.

@@ -2,7 +2,7 @@
   <id>dev.prostacked</id>
   <name>ProStacked</name>
   <vendor>ProStacked</vendor>
-  <description><![CDATA[GitHub pull requests, native stacks, private review drafts and Copilot-assisted feedback in a checkout-bound Rider workspace. Requires GitHub CLI; stack and AI capabilities use gh-stack and Copilot CLI.]]></description>
+  <description><![CDATA[GitHub pull requests, native stacks, private review drafts, and AI-assisted feedback for IntelliJ-based IDEs. Supports GitHub Copilot CLI and OpenAI Codex CLI. Requires GitHub CLI; stack operations use gh-stack. <a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a>.]]></description>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.vcs</depends>
   <depends optional="true" config-file="vcs-plugin.xml">com.intellij.platform.vcs</depends>
