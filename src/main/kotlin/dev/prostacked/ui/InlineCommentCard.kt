@@ -31,6 +31,7 @@ internal class InlineCommentCard(
         emptyText.text = initial.anchor?.let { "Comment on ${ReviewCommentCard.location(it)}…" } ?: "Write a reply…"
         border = JBUI.Borders.empty(4)
         isOpaque = false
+        cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.TEXT_CURSOR)
         getAccessibleContext().accessibleName = emptyText.text
     }
     private var saveButton: JButton? = null
@@ -70,7 +71,8 @@ internal class InlineCommentCard(
         setAiEmphasis(draft.aiGenerated && draft.state != DraftState.PUBLISHED)
         if (editing) {
             val close = commentCardButton("").apply {
-                icon = AllIcons.Actions.Close
+                icon = com.intellij.util.IconUtil.scale(AllIcons.Actions.Close, null, 1.5f)
+                preferredSize = JBUI.size(28, 28)
                 toolTipText = "Cancel editing (Esc)"
                 getAccessibleContext().accessibleName = "Cancel editing"
                 border = JBUI.Borders.empty(3)
@@ -86,7 +88,7 @@ internal class InlineCommentCard(
                     save(updated); draft = updated; saved = true; editing = false; notice = null; render()
                 } }
             }
-            val suggest = commentCardButton("Suggest a change").apply {
+            val suggest = ActionLink("Suggest a change").apply {
                 isEnabled = active && code() != null
                 toolTipText = if (code() == null) "Suggestions require lines on the published right-hand side." else "Insert a suggestion block containing the selected code."
                 addActionListener {

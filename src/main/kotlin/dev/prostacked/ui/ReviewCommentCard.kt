@@ -24,6 +24,7 @@ internal open class ReviewCommentCard(
             fun lift(channel: Int) = (channel + (target - channel) * if (dark) 0.055 else 0.025).toInt()
             Color(lift(base.red), lift(base.green), lift(base.blue))
         }
+        cursor = java.awt.Cursor.getDefaultCursor()
         setAiEmphasis(false)
     }
 

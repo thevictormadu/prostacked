@@ -5,9 +5,11 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import javax.swing.BorderFactory
 import javax.swing.JButton
+import java.awt.Cursor
 
 /** Transparent corners and no native shadow against the raised card surface. */
 internal fun commentCardButton(caption: String, primary: Boolean = false) = JButton(caption).apply {
+    cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
     isOpaque = false
     putClientProperty("JButton.paintShadow", false)
     if (primary) putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)

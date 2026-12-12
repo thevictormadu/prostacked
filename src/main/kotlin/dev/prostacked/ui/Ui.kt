@@ -10,7 +10,7 @@ import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.*
 
-internal fun button(text: String, action: () -> Unit) = JButton(text).apply { addActionListener { runCatching(action).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") } } }
+internal fun button(text: String, action: () -> Unit) = JButton(text).apply { cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR); addActionListener { runCatching(action).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") } } }
 internal fun row(vararg components: java.awt.Component) = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply { components.forEach(::add) }
 internal fun column(vararg components: java.awt.Component) = JPanel().apply {
     layout = BoxLayout(this, BoxLayout.Y_AXIS); components.forEach { if (it is JComponent) it.alignmentX = 0f; add(it) }
