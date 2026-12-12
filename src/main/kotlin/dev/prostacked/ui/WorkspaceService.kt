@@ -29,7 +29,7 @@ internal data class WorkspaceState(
 @Service(Service.Level.PROJECT)
 internal class WorkspaceService(val project: Project) : Disposable {
     val demo = java.lang.Boolean.getBoolean("prostacked.demo")
-    val runner = ProcessRunner()
+    val runner = ProcessRunner { dev.prostacked.settings.ProStackedToolSettings.get().state.overrides() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArrayList<(WorkspaceState) -> Unit>()
     private var cancellation = Cancellation()
@@ -44,7 +44,9 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
     fun stackGateway(repo: Repository = requireNotNull(state.repository)) = StackGateway(repo, runner, github(repo))
     private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
-    fun copilot(repo: Repository = requireNotNull(state.repository)) = CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"))
+    fun copilot(repo: Repository = requireNotNull(state.repository)) = CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
+        dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
+        dev.prostacked.settings.ProStackedToolSettings.get().state.copilot.copy())
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }

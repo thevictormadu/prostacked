@@ -44,6 +44,11 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.setContentUiType(ToolWindowContentUiType.TABBED, null)
         toolWindow.setTitleActions(listOf(
             browser.refreshAction(),
+            object : DumbAwareAction("ProStacked Settings", "Configure CLI paths and project review preferences", AllIcons.General.Settings) {
+                override fun actionPerformed(event: AnActionEvent) {
+                    com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.ProStackedConfigurable::class.java)
+                }
+            },
         ))
     }
 }

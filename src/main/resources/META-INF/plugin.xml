@@ -8,6 +8,7 @@
   <depends optional="true" config-file="vcs-plugin.xml">com.intellij.platform.vcs</depends>
   <depends>Git4Idea</depends>
   <extensions defaultExtensionNs="com.intellij">
+    <projectConfigurable parentId="tools" id="dev.prostacked.settings" displayName="ProStacked" instance="dev.prostacked.settings.ProStackedConfigurable"/>
     <toolWindow id="ProStacked" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
     <fileEditorProvider implementation="dev.prostacked.ui.ReviewEditorProvider"/>
     <diff.DiffExtension implementation="dev.prostacked.ui.ReviewDiffExtension"/>

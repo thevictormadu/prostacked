@@ -17,9 +17,18 @@ data class CommandResult(val code: Int, val stdout: String, val stderr: String) 
         return stdout
     }
 }
-open class ProcessRunner {
+open class ProcessRunner(private val executableOverrides: () -> Map<String, String> = { emptyMap() }) {
     private val extraPaths = listOf("/opt/homebrew/bin", "/usr/local/bin", "${System.getProperty("user.home")}/.local/bin", "/usr/bin", "/bin")
     fun executable(name: String): String {
+        val override = executableOverrides()[name]?.trim().orEmpty()
+        if (override.isNotBlank()) {
+            val expanded = if (override.startsWith("~/")) System.getProperty("user.home") + override.drop(1) else override
+            val path = Path.of(expanded)
+            require(path.isAbsolute && Files.isRegularFile(path) && Files.isExecutable(path)) {
+                "Configured $name path is not an executable file. Update Settings > Tools > ProStacked."
+            }
+            return path.toString()
+        }
         if (name.contains('/')) return name
         val paths = System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator) + extraPaths
         return paths.asSequence().map { Path.of(it, name) }.firstOrNull { Files.isExecutable(it) }?.toString()

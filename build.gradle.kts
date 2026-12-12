@@ -43,7 +43,19 @@ intellijPlatform {
 
 tasks.runIde {
     systemProperty("prostacked.demo", providers.gradleProperty("demo").getOrElse("false"))
+    providers.gradleProperty("liveRoot").orNull?.let { args(it) }
     if (providers.gradleProperty("demo").getOrElse("false").toBoolean()) {
         args(project.layout.projectDirectory.dir("demo-project").asFile.absolutePath)
+    }
+}
+
+// Explicit opt-in: uses real credentials and a Copilot request. Never part of test/check.
+tasks.register<JavaExec>("liveIntegration") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.prostacked.core.LiveIntegrationSmoke")
+    doFirst {
+        args(providers.gradleProperty("liveRoot").get(), providers.gradleProperty("livePr").get(),
+            layout.buildDirectory.dir("reports/live-integration").get().asFile.absolutePath)
     }
 }
