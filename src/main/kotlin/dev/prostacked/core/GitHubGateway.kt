@@ -49,7 +49,17 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         o.str("html_url"), o.str("node_id"), o.child("head").child("repo").str("full_name"), o.str("mergeable_state"),
         createdAt = o.str("created_at"), updatedAt = o.str("updated_at"),
         labels = o.items("labels").map { it.str("name") }, assignees = o.items("assignees").map { it.str("login") })
-    open fun pull(repo: Repository, number: Int) = pr(api("repos/${repo.slug}/pulls/$number").obj())
+    open fun pull(repo: Repository, number: Int): PullRequest {
+        val pull = pr(api("repos/${repo.slug}/pulls/$number").obj())
+        val summary = runCatching {
+            graphql("query(\$owner:String!,\$name:String!,\$number:Int!){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){headRefOid mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}",
+                objectOf("owner" to repo.owner, "name" to repo.name, "number" to number)).child("repository").child("pullRequest")
+        }.getOrNull()
+        // A query failure or intervening push must not leave a previously enabled Merge button.
+        if (summary == null || summary.str("headRefOid") != pull.headSha) return pull.copy(mergeable = "unknown")
+        return pull.copy(mergeable = summary.str("mergeStateStatus").lowercase(), reviewDecision = summary.str("reviewDecision"),
+            checksStatus = summary.child("commits").items("nodes").firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty())
+    }
     fun pulls(repo: Repository, state: String = "open"): List<PullRequest> {
         val rows = pages("repos/${repo.slug}/pulls?state=$state&sort=updated&direction=desc")
         val summaries = runCatching { summaries(repo, state) }.getOrDefault(emptyMap())
@@ -136,6 +146,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         require(method in setOf("merge", "squash", "rebase"))
         val current = pull(repo, pr.number)
         check(current.headSha == pr.headSha) { "The PR changed. Refresh and review it before merging." }
+        current.mergeBlockedReason()?.let { error("Cannot merge: $it") }
         return runner.run(root, listOf("gh", "pr", "merge", pr.number.toString(), "--repo", repo.slug, "--$method", "--match-head-commit", pr.headSha))
             .checked("Merge PR #${pr.number}")
     }

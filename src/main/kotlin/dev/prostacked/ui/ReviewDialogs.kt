@@ -83,7 +83,7 @@ internal class DraftsDialog(private val service: WorkspaceService) : DialogWrapp
     private val preview = prose("")
     private val unsubscribe: () -> Unit
     init {
-        title = "Private review drafts"; setOKButtonText("Done")
+        title = "Unpublished review comments"; setOKButtonText("Done")
         list.selectionMode = ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
         list.cellRenderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(l: JList<*>?, value: Any?, i: Int, selected: Boolean, focus: Boolean): java.awt.Component {
@@ -101,6 +101,7 @@ internal class DraftsDialog(private val service: WorkspaceService) : DialogWrapp
     }
     override fun createCenterPanel(): JComponent = JPanel(BorderLayout()).apply {
         preferredSize = Dimension(920, 520)
+        add(prose("These comments and AI suggestions are saved locally. Edit them, then mark the ones you want to send ready. Nothing is sent to GitHub until you confirm Publish."), BorderLayout.NORTH)
         add(JSplitPane(JSplitPane.VERTICAL_SPLIT, JBScrollPane(list), JBScrollPane(preview)).apply { resizeWeight = 0.5 })
         add(column(row(button("Edit selected") { list.selectedValue?.let { ComposeDialog(service, it).show() } },
             button("Mark selected ready") { list.selectedValuesList.forEach { d -> runCatching { service.save(d.ready()) }.onFailure { service.message(it.message.orEmpty()) } } },

@@ -6,6 +6,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.FileColorManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
@@ -46,26 +47,40 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val unsubscribe: () -> Unit
     init {
         val group = DefaultActionGroup()
-        fun action(text: String, icon: Icon, available: (WorkspaceState) -> Boolean = { true }, run: () -> Unit) {
-            group.add(object : DumbAwareAction(text, text, icon) {
+        fun action(text: String, description: String, icon: Icon, available: (WorkspaceState) -> Boolean = { true },
+                   disabledReason: (WorkspaceState) -> String? = { null }, run: () -> Unit) {
+            group.add(object : DumbAwareAction(text, description, icon), TooltipDescriptionProvider {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) {
                     val state = service.state
-                    e.presentation.isEnabled = state.snapshot != null && available(state)
+                    val reason = disabledReason(state)
+                    e.presentation.isEnabled = state.snapshot != null && available(state) && reason == null
+                    e.presentation.description = description + (reason?.let { "<br><br>Unavailable: $it" } ?: "")
                 }
-                override fun actionPerformed(e: AnActionEvent) = run()
+                override fun actionPerformed(e: AnActionEvent) {
+                    val state = service.state
+                    if (state.snapshot != null && available(state) && disabledReason(state) == null) run()
+                }
             })
         }
-        action("Back to Pull Requests", AllIcons.Actions.Back) { service.backToPullRequests() }
+        action("Back to Pull Requests", "Return to the PR list, keeping your search, filters, and current checkout.", AllIcons.Actions.Back) { service.backToPullRequests() }
         group.addSeparator()
-        action("Review with Copilot", AllIcons.Actions.AiIntentionBulb, { !it.busy && !it.offline }) { service.reviewWithCopilot() }
-        action("Analyze feedback", AllIcons.Actions.Find, { !it.busy && !it.offline }) { service.state.snapshot?.let { service.analyze(it.threads.filterNot(ReviewThread::resolved)) } }
-        action("Request review", AllIcons.General.User, { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" }) { actions.requestReview() }
-        action("Merge pull request", AllIcons.Vcs.Merge, { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && it.snapshot.pr.draft.not() }) { actions.merge() }
+        action("Review with Copilot", "Ask Copilot to review the PR changes and save suggested comments locally. Inspect them in Review unpublished comments before publishing.",
+            AllIcons.Actions.AiIntentionBulb, { !it.busy && !it.offline }) { service.reviewWithCopilot() }
+        action("Analyze feedback", "Ask Copilot to assess unresolved review comments, explain whether the feedback applies, and suggest replies. Open a conversation to see its assessment; this does not edit code or publish replies.",
+            AllIcons.Actions.Find, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> !thread.resolved } == true }) {
+            service.state.snapshot?.let { service.analyze(it.threads.filterNot(ReviewThread::resolved)) }
+        }
+        action("Request review", "Choose GitHub users or teams and send them a request to review this pull request.",
+            AllIcons.General.User, { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && !it.snapshot.pr.draft }) { actions.requestReview() }
+        action("Merge pull request", "Choose a merge method and confirm merging or queueing the PR. For a stack PR, preview the layers to merge. GitHub merge requirements are checked again before proceeding.",
+            AllIcons.Vcs.Merge, disabledReason = { it.mergeActionBlockedReason() }) { actions.merge() }
         group.addSeparator()
-        action("Review private drafts", AllIcons.Actions.Edit) { DraftsDialog(service).show() }
-        action("Publish ready comments", AllIcons.Actions.Upload, { !it.busy && !it.offline }) { actions.publish() }
-        action("More pull request actions", AllIcons.Actions.MoreHorizontal, { !it.busy }) { actions.more() }
+        action("Review unpublished comments", "Inspect, edit, or discard saved comments and AI suggestions. Mark comments ready to include them in the next publication; they stay local until you publish.",
+            AllIcons.Actions.Edit) { DraftsDialog(service).show() }
+        action("Publish ready comments", "Preview the comments marked ready, choose a review outcome, and confirm sending them to GitHub. Other drafts remain unpublished.",
+            AllIcons.Actions.Upload, { !it.busy && !it.offline }) { actions.publish() }
+        group.add(actions.moreActions())
         val toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel }
         val heading = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(8, 12)

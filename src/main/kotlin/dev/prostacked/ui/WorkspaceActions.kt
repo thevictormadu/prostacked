@@ -1,6 +1,10 @@
 package dev.prostacked.ui
 
 import com.intellij.ide.BrowserUtil
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.ui.components.*
 import dev.prostacked.core.*
@@ -45,6 +49,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         }
     }
     fun merge() {
+        service.state.mergeActionBlockedReason()?.let { service.message(it); return }
         val snapshot = service.state.snapshot ?: return
         val stack = service.state.stacks.firstOrNull { it.layers.any { l -> l.pr == snapshot.pr.number } }
         if (stack != null) { mergeStack(stack, snapshot.pr.number); return }
@@ -52,25 +57,63 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         if (FormDialog(project, "Merge PR #${snapshot.pr.number}", column(prose("Merge ${snapshot.pr.title}? Repository protections apply. A required merge queue may enqueue the PR instead."), method), "Merge").showAndGet())
             service.guarded("Merging PR") { repo, s, _ -> service.github(repo).merge(repo, s.pr, method.selectedItem as String) }
     }
-    fun more() {
-        val snapshot = service.state.snapshot ?: return
-        val options = JComboBox(arrayOf("Open on GitHub", "Mark PR ready for review", "Close PR", "Reopen PR", "Undo Copilot fix session", "Show local changes", "Draft replies to analyzed threads"))
-        if (!FormDialog(project, "PR actions", options).showAndGet()) return
-        when (options.selectedIndex) {
-            0 -> BrowserUtil.browse(snapshot.pr.url)
-            1 -> service.guarded("Marking PR ready") { _, s, _ -> service.github().markReady(s.pr) }
-            2, 3 -> if (confirm(project, options.selectedItem as String, "${options.selectedItem} #${snapshot.pr.number}?", options.selectedItem as String))
-                service.guarded("Updating PR") { repo, s, _ -> service.github(repo).state(repo, s.pr.number, options.selectedIndex == 3) }
-            4 -> if (confirm(project, "Undo Copilot session", "Restore files changed by this fix session? Undo is refused if you edited those files afterward.", "Undo session")) service.undoFix()
-            5 -> if (service.demo) showText(project, "Local changes", "Demo mode: no real files were edited.") else service.task("Reading local changes", { _ ->
+    fun moreActions(): DefaultActionGroup {
+        val group = object : DefaultActionGroup("More pull request actions", true), TooltipDescriptionProvider {
+            init {
+                templatePresentation.icon = AllIcons.Actions.MoreHorizontal
+                templatePresentation.description = "Open GitHub, change the PR state, inspect local changes, or create replies from Copilot assessments."
+            }
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.state.snapshot != null }
+        }
+        fun item(text: String, description: String, icon: Icon? = null,
+                 visible: (WorkspaceState) -> Boolean = { true }, available: (WorkspaceState) -> Boolean = { !it.busy },
+                 run: (ReviewSnapshot) -> Unit) {
+            group.add(object : DumbAwareAction(text, description, icon), TooltipDescriptionProvider {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun update(e: AnActionEvent) {
+                    val state = service.state
+                    e.presentation.isVisible = state.snapshot != null && visible(state)
+                    e.presentation.isEnabled = state.snapshot != null && available(state)
+                }
+                override fun actionPerformed(e: AnActionEvent) {
+                    val state = service.state
+                    if (visible(state) && available(state)) state.snapshot?.let(run)
+                }
+            })
+        }
+        item("Open on GitHub", "View this pull request in your browser.", AllIcons.Vcs.Vendors.Github,
+            available = { it.snapshot?.pr?.url?.isNotBlank() == true }) { BrowserUtil.browse(it.pr.url) }
+        group.addSeparator()
+        item("Mark PR ready for review", "Take the pull request out of draft mode so reviewers can review it.",
+            visible = { it.snapshot?.pr?.let { pr -> pr.state == "open" && pr.draft } == true }, available = { !it.busy && !it.offline }) {
+            service.guarded("Marking PR ready") { _, s, _ -> service.github().markReady(s.pr) }
+        }
+        item("Close PR…", "Close the pull request without merging it.", visible = { it.snapshot?.pr?.state == "open" }, available = { !it.busy && !it.offline }) { snapshot ->
+            if (confirm(project, "Close PR", "Close PR #${snapshot.pr.number} without merging?", "Close PR"))
+                service.guarded("Closing PR") { repo, s, _ -> service.github(repo).state(repo, s.pr.number, false) }
+        }
+        item("Reopen PR…", "Reopen a previously closed, unmerged pull request.", visible = { it.snapshot?.pr?.state == "closed" }, available = { !it.busy && !it.offline }) { snapshot ->
+            if (confirm(project, "Reopen PR", "Reopen PR #${snapshot.pr.number}?", "Reopen PR"))
+                service.guarded("Reopening PR") { repo, s, _ -> service.github(repo).state(repo, s.pr.number, true) }
+        }
+        group.addSeparator()
+        item("Show local changes", "Inspect uncommitted edits and untracked files in your current checkout.", AllIcons.Actions.Diff) {
+            if (service.demo) showText(project, "Local changes", "Demo mode: no real files were edited.") else service.task("Reading local changes", { _ ->
                 val git = service.git(); git.git("diff", "HEAD") + "\n\nUntracked files:\n" + git.git("ls-files", "--others", "--exclude-standard")
             }) { showText(project, "Local changes · not published", it) }
-            6 -> {
-                val selected = snapshot.threads.filter { service.state.assessments[it.id]?.suggestedReply?.isNotBlank() == true }
-                if (confirm(project, "Generate private replies", selected.joinToString("\n\n") { "${it.path}\n${service.state.assessments.getValue(it.id).suggestedReply}" }, "Create ${selected.size} drafts"))
-                    selected.forEach { t -> service.save(service.newDraft(DraftKind.REPLY, service.state.assessments.getValue(t.id).suggestedReply, thread = t, ai = true)) }
-            }
         }
+        item("Undo Copilot fix session…", "Restore files changed by the current Copilot fix session. Later manual edits are protected.", available = { !it.busy && !it.offline }) {
+            if (confirm(project, "Undo Copilot session", "Restore files changed by this fix session? Undo is refused if you edited those files afterward.", "Undo session")) service.undoFix()
+        }
+        group.addSeparator()
+        item("Draft replies to analyzed threads…", "Preview Copilot's suggested replies and save them as unpublished comments.",
+            available = { state -> !state.busy && state.snapshot?.threads?.any { state.assessments[it.id]?.suggestedReply?.isNotBlank() == true } == true }) { snapshot ->
+            val selected = snapshot.threads.filter { service.state.assessments[it.id]?.suggestedReply?.isNotBlank() == true }
+            if (confirm(project, "Generate unpublished replies", selected.joinToString("\n\n") { "${it.path}\n${service.state.assessments.getValue(it.id).suggestedReply}" }, "Create ${selected.size} drafts"))
+                selected.forEach { t -> service.save(service.newDraft(DraftKind.REPLY, service.state.assessments.getValue(t.id).suggestedReply, thread = t, ai = true)) }
+        }
+        return group
     }
     fun createPr() {
         val repo = service.state.repository ?: return

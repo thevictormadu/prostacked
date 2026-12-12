@@ -44,6 +44,12 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
     }
     fun mergeThrough(stack: PrStack, through: Int, cancel: Cancellation, method: String = "squash"): String = git.exclusive {
         require(stack.layers.any { it.pr == through })
+        stack.layers.takeWhile { it.pr != through }.plus(stack.layers.first { it.pr == through })
+            .filter { it.state != "merged" }.forEach { layer ->
+                val number = requireNotNull(layer.pr) { "Publish every stack layer before merging." }
+                val current = github.pull(repo, number)
+                if (current.state != "merged") current.mergeBlockedReason()?.let { error("Cannot merge PR #$number: $it") }
+            }
         // Use GitHub's stack-aware merge, never iterate individual force merges.
         runner.run(repo.root, listOf("gh", "stack", "merge", through.toString(), "--merge-method", method, "--yes"), cancellation = cancel,
             timeout = Duration.ofMinutes(5)).checked("Merge stack through PR #$through")

@@ -34,6 +34,8 @@ Open **View → Tool Windows → ProStacked** if the tool window is hidden. Demo
 - A review becomes inactive when the checkout changes. Comments always target the published PR commit, with local edits displayed separately.
 - Select lines in a published diff and right-click to add a multiline comment or code suggestion. Click an inline conversation to reply, analyze, fix, or draft a response.
 - Comments autosave privately. **Mark ready** does not contact GitHub. **Publish ready** shows the exact publication preview first.
+- **Action help:** toolbar tooltips explain each action. Review with Copilot reviews the PR changes and saves suggested comments; Analyze feedback evaluates existing unresolved review threads. Review unpublished comments opens your locally saved drafts for editing and marking ready. The three-dot button opens a native flyout with applicable PR actions.
+- **Merge readiness:** Merge stays disabled until GitHub reports the PR ready, with no outstanding reviews, failing/pending checks, or blocked protections. Its tooltip explains the blocker. Unknown readiness and offline state keep Merge disabled; refresh to check again. Readiness is checked again before executing a merge, including each affected stack layer.
 
 ## Run against a real repository
 
