@@ -30,12 +30,12 @@ class InlineCommentCardTest {
             assertEquals(6, saves.single().anchor?.endLine)
             assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Pending" })
             assertFalse(descendants(card).any { it is JTextArea })
+            val popup = TestCommentConfirmation(); card.confirmation = popup.show
             button(card, "Publish").doClick()
             assertTrue(published.isEmpty())
-            render(card, "inline-publish-confirmation")
-            button(card, "Cancel").doClick()
+            assertNotNull(popup.panel)
+            popup.click("Cancel")
             assertTrue(published.isEmpty())
-            val popup = TestCommentConfirmation(); card.confirmation = popup.show
             button(card, "Publish").doClick()
             popup.click("Publish comment")
             assertEquals(listOf(saves.single().id), published)

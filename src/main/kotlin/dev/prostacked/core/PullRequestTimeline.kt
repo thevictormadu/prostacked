@@ -36,6 +36,7 @@ object PullRequestTimeline {
             else -> kind.replace('_', ' ').replace('-', ' ')
         }
         PullRequestActivity(event.str("id").ifBlank { "$kind:$sha:$index" }, kind, actor, date, title,
-            if (kind in setOf("commented", "reviewed")) event.str("body") else "", event.str("html_url"))
+            if (kind in setOf("commented", "reviewed")) event.str("body") else "", event.str("html_url"),
+            reviewState = event.str("state").takeIf { kind == "reviewed" }?.lowercase())
     }.sortedWith(compareBy<PullRequestActivity> { it.createdAt.isBlank() }.thenBy { it.createdAt })
 }

@@ -1,8 +1,12 @@
 <idea-plugin>
   <id>dev.prostacked</id>
   <name>ProStacked</name>
-  <vendor>ProStacked</vendor>
+  <vendor email="thevictormadu@gmail.com" url="https://github.com/thevictormadu/prostacked">ProStacked</vendor>
   <description><![CDATA[GitHub pull requests, native stacks, private review drafts, and AI-assisted feedback for IntelliJ-based IDEs. Supports GitHub Copilot CLI and OpenAI Codex CLI. Requires GitHub CLI; stack operations use gh-stack. <a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a>.]]></description>
+  <change-notes><![CDATA[
+    <p>Initial release: GitHub pull requests and stacked branches, inline review drafts and suggestions,
+    review submission, and optional AI reviews and feedback analysis using Copilot or Codex CLI.</p>
+  ]]></change-notes>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.vcs</depends>
   <depends optional="true" config-file="vcs-plugin.xml">com.intellij.platform.vcs</depends>

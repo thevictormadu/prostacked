@@ -19,7 +19,8 @@ import dev.prostacked.core.ChangedFile
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
-import java.awt.FlowLayout
+import java.awt.GridBagLayout
+import java.awt.GridBagConstraints
 import javax.swing.JPanel
 import javax.swing.JTree
 import javax.swing.tree.DefaultMutableTreeNode
@@ -60,13 +61,20 @@ internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Pa
 internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallbackFileIcon) : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
     private val name = ChangedFileNameRenderer(fileIcon)
     var comments: Map<String, FileCommentIndicators> = emptyMap()
-    private val published = JBLabel().apply { icon = AllIcons.General.Balloon; iconTextGap = JBUI.scale(4) }
+    private val published = JBLabel().apply { icon = IconUtil.scale(AllIcons.General.Balloon, null, 0.75f); iconTextGap = JBUI.scale(3) }
     private val drafts = JBLabel()
     private val added = JBLabel().apply { foreground = JBColor(0x267A43, 0x83C795) }
     private val removed = JBLabel().apply { foreground = JBColor(0xA6474E, 0xDA979C) }
-    private val counts = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+    private val counts = JPanel(GridBagLayout()).apply {
         isOpaque = false
-        add(published); add(drafts); add(added); add(removed)
+        // Center within the full tree row, including native row padding at any UI scale.
+        listOf(published, drafts, added, removed).forEach { label ->
+            add(label, GridBagConstraints().apply {
+                gridy = 0; weighty = 1.0
+                anchor = GridBagConstraints.CENTER
+                insets = JBUI.insets(0, 3)
+            })
+        }
     }
     init {
         isOpaque = false
@@ -81,14 +89,15 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
         val indicators = file?.path?.let { comments[it] } ?: FileCommentIndicators()
         published.isVisible = indicators.published > 0
         published.text = indicators.published.toString()
-        published.font = tree.font; published.foreground = tree.foreground
+        val indicatorFont = tree.font.deriveFont(tree.font.size2D * 0.85f)
+        published.font = indicatorFont; published.foreground = tree.foreground
         published.toolTipText = indicators.publishedDescription
         published.accessibleContext.accessibleName = published.toolTipText
         drafts.isVisible = indicators.drafts > 0
         drafts.icon = if (indicators.aiDrafts > 0) DraftCommentIcons.ai else DraftCommentIcons.human
         drafts.toolTipText = indicators.draftDescription
         drafts.accessibleContext.accessibleName = drafts.toolTipText
-        added.font = tree.font; removed.font = tree.font
+        added.font = indicatorFont; removed.font = indicatorFont
         added.text = file?.let { "+${it.additions}" }.orEmpty()
         removed.text = file?.let { "−${it.deletions}" }.orEmpty()
         background = null

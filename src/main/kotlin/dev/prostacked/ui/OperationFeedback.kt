@@ -34,8 +34,12 @@ internal fun operationCompletionTitle(label: String): String? = when (label) {
 
 internal data class AiReviewCompletion(val title: String, val detail: String)
 
-internal fun aiReviewCompletion(repository: String, number: Int, findings: Int): AiReviewCompletion {
+internal fun aiReviewCompletion(repository: String, number: Int, findings: Int, incomplete: Boolean = false): AiReviewCompletion {
     require(findings >= 0)
+    if (incomplete) return AiReviewCompletion("AI review incomplete",
+        "$repository #$number · Some changed files could not be reviewed. " +
+            if (findings == 0) "No draft comments were added; this is not a clean review of the entire PR."
+            else "Saved $findings draft comments from the inspected files. Nothing has been published to GitHub.")
     return if (findings == 0) AiReviewCompletion("AI review complete — no issues found",
         "$repository #$number · No new issues were reported in the reviewed changes. No draft comments were added.")
     else AiReviewCompletion("AI review complete — $findings ${if (findings == 1) "finding" else "findings"}",

@@ -32,7 +32,7 @@ class PullRequestCellRendererTest {
                     if (state == "draft") "open" else state, state == "draft", "", "", "acme/app",
                     createdAt = "2026-12-10T10:00:00Z", commentCount = 4)
                 val cell = renderer.getListCellRendererComponent(list, pr, index, index == 1, false) as JPanel
-                assertTrue(cell.accessibleContext.accessibleName.contains("4 comments"))
+                assertTrue(cell.accessibleContext.accessibleName.contains("4 total PR comments"))
                 cell.setSize(520, 52)
                 layoutTree(cell)
                 val labels = descendants(cell).filterIsInstance<JLabel>()

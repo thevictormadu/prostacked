@@ -23,7 +23,7 @@ class GitAndFixTest {
     private fun ai(output:String)=object:ProcessRunner(){
         override fun run(root:Path,arguments:List<String>,input:String?,cancellation:Cancellation,timeout:Duration,onLine:(String)->Unit):CommandResult {
             if(arguments.first()=="copilot") {
-                assertEquals("read",arguments[arguments.indexOf("--available-tools")+1])
+                assertEquals("view,grep,glob,bash",arguments[arguments.indexOf("--available-tools")+1])
                 return CommandResult(0,output,"")
             }
             return super.run(root,arguments,input,cancellation,timeout,onLine)
@@ -35,8 +35,8 @@ class GitAndFixTest {
         val repo = Repository(temp, "acme", "app")
         fun review(output: String) = CopilotRunner(temp, ai(output), temp.resolve(".git/receipt.json"))
             .review(snapshot(git), "me", repo, Cancellation()) {}
-        assertTrue(review("{\"findings\":[]}").isEmpty())
-        for (invalid in listOf("{}", "{\"findings\":null}", "{\"findings\":\"none\"}")) assertFails { review(invalid) }
+        assertTrue(review("{\"inspectedFiles\":[\"a.txt\"],\"findings\":[]}").isEmpty())
+        for (invalid in listOf("{}", "{\"inspectedFiles\":[\"a.txt\"],\"findings\":null}", "{\"inspectedFiles\":[\"a.txt\"],\"findings\":\"none\"}")) assertFails { review(invalid) }
     }
     @Test fun `stack dependency order is validated`() {
         val git=repository();git.git("branch","first");git.git("branch","second")

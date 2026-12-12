@@ -90,8 +90,14 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     fun jobLog(url: String): String {
         val match = Regex("https://github\\.com/([^/]+/[^/]+)/actions/runs/\\d+/job/(\\d+).*").matchEntire(url)
             ?: error("This check uses an external provider. Open Details for its full output.")
-        return runner.run(root, listOf("gh", "api", "--hostname", "github.com", "repos/${match.groupValues[1]}/actions/jobs/${match.groupValues[2]}/logs"))
-            .checked("Fetch job log")
+        val args = listOf("gh", "api", "--hostname", "github.com", "repos/${match.groupValues[1]}/actions/jobs/${match.groupValues[2]}/logs")
+        var result = runner.run(root, args)
+        // Newer gh versions reject terminal sequences; older versions lack this flag.
+        if (result.code != 0 && result.stderr.contains("terminal escape sequences") &&
+            result.stderr.contains("--allow-escape-sequences")) {
+            result = runner.run(root, args + "--allow-escape-sequences")
+        }
+        return plainJobLog(result.checked("Fetch job log"))
     }
 
     fun files(repo: Repository, number: Int, expectedHead: String? = null): List<ChangedFile> {

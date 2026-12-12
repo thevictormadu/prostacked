@@ -161,7 +161,7 @@ class PullRequestCreationTest {
         val fake = object : ProcessRunner() {
             override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
                 if (arguments.first() == "codex") {
-                    assertTrue(arguments.contains("read-only")); assertTrue(input!!.contains("Add the feature")); assertTrue(input.contains("Testing"))
+                    assertTrue(arguments.contains("read-only")); assertTrue(input!!.contains("Inspect the committed comparison")); assertFalse(input.contains("Add the feature")); assertTrue(input.contains("Testing"))
                     return CommandResult(0, "{\"description\":\"## Summary\\nAdd the feature.\\n## Testing\\nNot verified.\"}", "")
                 }
                 return super.run(root, arguments, input, cancellation, timeout, onLine)

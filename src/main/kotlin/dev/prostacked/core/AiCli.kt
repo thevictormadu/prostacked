@@ -11,7 +11,8 @@ enum class AiProvider(val label: String, val executable: String, val installUrl:
 }
 
 internal class AiCli(private val provider: AiProvider, private val runner: ProcessRunner, private val root: Path,
-                     private val options: CopilotOptions, private val attachment: ReviewAttachment?) {
+                     private val options: CopilotOptions, private val attachment: ReviewAttachment?,
+                     private val referencePaths: List<Path> = emptyList()) {
     var usedContextRecovery = false; private set
     fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject {
         options.validate()
@@ -20,7 +21,12 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
         }
         val args = when (provider) {
             AiProvider.COPILOT -> listOf("copilot", "--output-format", "json", "--no-ask-user", "--no-auto-update",
-                "--no-custom-instructions", "--available-tools", "view,grep,glob", "--allow-tool", "read") +
+                "--no-custom-instructions", "--available-tools", "view,grep,glob,bash", "--allow-tool", "read") +
+                listOf("status", "diff", "show", "log", "rev-parse", "ls-files", "merge-base").flatMap {
+                    listOf("--allow-tool", "shell(git $it)")
+                } + listOf("--deny-tool", "write") +
+                (referencePaths + listOfNotNull(attachment?.path)).mapNotNull { it.toAbsolutePath().parent }.distinct()
+                    .flatMap { listOf("--add-dir", it.toString()) } +
                 (attachment?.takeIf { it.text == null }?.let { listOf("--attachment", it.path.toString()) } ?: emptyList())
             AiProvider.CODEX -> listOf("codex", "-a", "never", "exec", "--sandbox", "read-only", "--json", "--ephemeral",
                 "-c", "project_doc_max_bytes=0") + codexImageArguments(attachment)
@@ -33,12 +39,12 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
         var result = execute(args, prompt)
         if (provider == AiProvider.COPILOT && (result.code != 0 || aiStreamError(result.stdout) != null) && isAiContextLimit(result.stdout + "\n" + result.stderr)) {
             cancel.check()
-            progress("Copilot context limit reached; retrying once using supplied evidence without repository searches…")
+            progress("Copilot context limit reached; retrying once with a fresh, targeted inspection session…")
             usedContextRecovery = true
-            result = execute(args + listOf("--excluded-tools", "view,grep,glob"),
-                prompt + "\nCONTEXT RECOVERY: Repository tools are unavailable for this attempt. " +
-                    "Use only the supplied evidence. Do not emit tool calls. Return the requested JSON. " +
-                    "Do not invent missing context; omit unsupported findings or use Needs context for an assessment.")
+            result = execute(args,
+                prompt + "\nCONTEXT RECOVERY: Start a fresh targeted inspection. Use filename-only searches first, " +
+                    "read at most 100 lines per tool call and inspect only directly relevant code. Never dump whole directories or the complete PR diff. " +
+                    "If you cannot gather sufficient evidence within this session, report missing context explicitly. Return the requested JSON.")
         }
         if (result.code != 0) error("${provider.label} failed (exit ${result.code}).\n" +
             (aiStreamError(result.stdout) ?: result.stderr.ifBlank { result.stdout }).take(2000))

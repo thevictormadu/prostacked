@@ -13,6 +13,27 @@ import javax.swing.tree.DefaultMutableTreeNode
 import kotlin.test.*
 
 class ChangedFilesRendererTest {
+    @Test fun `compact indicators remain vertically centered in tall rows`() {
+        SwingUtilities.invokeAndWait {
+            val renderer = ChangedFilesRenderer { com.intellij.icons.AllIcons.FileTypes.Any_type }
+            val tree = JTree().apply { font = Font(Font.DIALOG, Font.PLAIN, 16) }
+            val file = dev.prostacked.core.ChangedFile("file.java", null, "modified", 104, 29, null)
+            renderer.comments = mapOf(file.path to FileCommentIndicators(1, 1, 2))
+            val node = DefaultMutableTreeNode(FileTreeEntry(file.path, file.path, file))
+            renderer.getTreeCellRendererComponent(tree, node, true, false, true, 0, false)
+            val indicators = renderer.components.last() as javax.swing.JPanel
+            for (height in listOf(24, 36, 48)) {
+                renderer.setSize(600, height); renderer.doLayout(); indicators.doLayout()
+                indicators.components.forEach { label ->
+                    assertTrue(kotlin.math.abs(label.y + label.height / 2.0 - indicators.height / 2.0) <= 1)
+                }
+            }
+            indicators.components.filterIsInstance<javax.swing.JLabel>().filter { !it.text.isNullOrBlank() }.forEach {
+                assertTrue(it.font.size2D < tree.font.size2D)
+            }
+            assertEquals(com.intellij.util.ui.JBUI.scale(12), DraftCommentIcons.ai.iconWidth)
+        }
+    }
     @Test fun `unselected rows preserve dark light and scope backgrounds after selection`() {
         SwingUtilities.invokeAndWait {
             val renderer = ChangedFilesRenderer()

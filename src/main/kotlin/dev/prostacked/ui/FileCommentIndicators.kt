@@ -45,17 +45,17 @@ internal object DraftCommentIcons {
     val human: Icon = dot(false)
     val ai: Icon = dot(true)
     private fun dot(ai: Boolean) = object : Icon {
-        override fun getIconWidth() = JBUI.scale(16)
-        override fun getIconHeight() = JBUI.scale(16)
+        override fun getIconWidth() = JBUI.scale(12)
+        override fun getIconHeight() = JBUI.scale(12)
         override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
             val graphics = g.create() as Graphics2D
             try {
                 graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                val outer = JBUI.scale(2)
+                val outer = JBUI.scale(1)
                 graphics.color = if (ai) AiReviewStyle.purple else amber
                 graphics.fillOval(x + outer, y + outer, iconWidth - outer * 2, iconHeight - outer * 2)
                 if (ai) {
-                    val inner = JBUI.scale(4)
+                    val inner = JBUI.scale(3)
                     graphics.color = amber
                     graphics.fillOval(x + inner, y + inner, iconWidth - inner * 2, iconHeight - inner * 2)
                 }

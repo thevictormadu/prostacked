@@ -75,4 +75,5 @@ data class ReviewSnapshot(val pr: PullRequest, val files: List<ChangedFile>,
                           val checks: List<CheckResult>, val localHead: String,
                           val activity: List<PullRequestActivity>? = null, val activityError: String? = null)
 data class PullRequestActivity(val id: String, val kind: String, val author: String, val createdAt: String,
-                               val title: String, val body: String = "", val url: String = "")
+                               val title: String, val body: String = "", val url: String = "",
+                               val reviewState: String? = null)

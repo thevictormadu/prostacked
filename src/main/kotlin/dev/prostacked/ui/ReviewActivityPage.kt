@@ -61,12 +61,7 @@ private fun summaryActivityItem(event: PullRequestActivity) = JPanel(BorderLayou
     isOpaque = false; border = JBUI.Borders.empty(4, 0, 8, 0)
     add(JPanel(BorderLayout()).apply {
         isOpaque = false; preferredSize = JBUI.size(24, 24)
-        add(JBLabel(when (event.kind) {
-            "committed" -> AllIcons.Vcs.CommitNode
-            "merged" -> AllIcons.Vcs.Merge
-            "reviewed" -> AllIcons.Actions.Checked
-            else -> AllIcons.General.Balloon
-        }).apply { horizontalAlignment = SwingConstants.CENTER }, BorderLayout.NORTH)
+        add(JBLabel(summaryActivityIcon(event)).apply { horizontalAlignment = SwingConstants.CENTER }, BorderLayout.NORTH)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false; border = JBUI.Borders.empty(6, 11, 0, 11)
             add(JSeparator(SwingConstants.VERTICAL))
@@ -105,4 +100,20 @@ private fun summarySection(title: String, count: Int? = null) = JPanel(BorderLay
         add(JBLabel(title).apply { font = font.deriveFont(Font.BOLD, font.size2D + 2) })
         count?.let { add(summaryMuted(it.toString()), BorderLayout.EAST) }
     })
+}
+
+/** Older cached timelines lack reviewState; their exact generated titles preserve the distinction. */
+internal fun summaryActivityIcon(event: PullRequestActivity): Icon = when (event.kind) {
+    "committed" -> AllIcons.Vcs.CommitNode
+    "merged" -> AllIcons.Vcs.Merge
+    "reviewed" -> when (event.reviewState?.lowercase() ?: when (event.title) {
+        "approved these changes" -> "approved"
+        "requested changes" -> "changes_requested"
+        else -> "commented"
+    }) {
+        "approved" -> AllIcons.General.InspectionsOK
+        "changes_requested" -> AllIcons.General.Warning
+        else -> AllIcons.Actions.Edit
+    }
+    else -> AllIcons.General.Balloon
 }

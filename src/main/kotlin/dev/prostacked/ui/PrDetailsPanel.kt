@@ -134,9 +134,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         group.add(ReviewContextAction(service) { toolbar?.component })
         action("Review with AI", "Ask AI to review the PR changes and save suggested comments locally. Inspect them in the diff before publishing your review.",
             aiAnimation.icon, { !it.busy && !it.offline }) { service.reviewWithAi() }
-        action("Analyze feedback", "Use AI to analyze all published review conversations against the PR and relevant codebase, explain whether feedback applies, and save editable reply drafts. Local drafts are not analyzed; nothing is published or fixed automatically.",
-            analyzeAnimation.icon, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> thread.comments.isNotEmpty() } == true }) {
-            service.state.snapshot?.let { service.analyze(it.threads) }
+        action("Analyze feedback", "Use AI to analyze current published review conversations against the PR and relevant codebase, explain whether feedback applies, and save editable reply drafts. Outdated comments and local drafts are skipped; nothing is published or fixed automatically.",
+            analyzeAnimation.icon, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> thread.eligibleForBulkAnalysis } == true }) {
+            service.state.snapshot?.let { service.analyze(it.threads, excludeOutdated = true) }
         }
         action("Request review", "Choose GitHub users or teams and send them a request to review this pull request.",
             AllIcons.General.User, { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && !it.snapshot.pr.draft }) { event ->

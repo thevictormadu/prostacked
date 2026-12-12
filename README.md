@@ -4,7 +4,7 @@ GitHub pull requests, stacked branches, and AI-assisted code review inside Intel
 
 ProStacked brings PR browsing, published diffs, review conversations, private drafts, and native GitHub stacks into one tool window. AI features support **GitHub Copilot CLI** and **OpenAI Codex CLI**, selected in the plugin settings.
 
-**[User guide](docs/user-guide.md)** · [Review settings](docs/review-settings.md) · [AI review context](docs/ai-review-context.md) · [Acceptance checklist](docs/acceptance.md)
+**[User guide](docs/user-guide.md)** · [Review settings](docs/review-settings.md) · [AI review context](docs/ai-review-context.md) · [Acceptance checklist](docs/acceptance.md) · [Marketplace publishing](docs/marketplace-release.md)
 
 ## What you can do
 
@@ -21,9 +21,10 @@ AI-generated comments remain private drafts until you publish them. AI is option
 
 ProStacked targets the **IntelliJ Platform**, including IntelliJ IDEA and Rider; it is not designed as a Rider-only plugin. An IDE must provide the required Platform/VCS, Git (`Git4Idea`), and Terminal plugins and compatible APIs.
 
-The current descriptor declares a minimum platform build of **261.26222.60**. Development and verification so far have primarily used Rider. The current local Rider SDK is newer than that declared minimum, and the project configuration check reports platform/Java/Kotlin baseline warnings. Verification against the minimum supported IDE and other target products remains release work. This is **not a claim that every IntelliJ-based product or every newer version has been tested**. Verify each target IDE before publishing a compatibility matrix. See JetBrains' [product compatibility guidance](https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html).
+The current descriptor declares a minimum platform build of **261.26222.60**. The December 12, 2026 release checks passed all 244 tests and the Plugin Verifier reported binary compatibility with **IntelliJ IDEA 2026.3.1 (263.8311.190)** and **Rider 2026.3.1 (263.8311.205)**. The verifier reported deprecated, scheduled-for-removal, and experimental API usages; these need maintenance as the platform evolves.
 
-This repository is under active development. Documentation describes the current working implementation; check the documentation for the specific release/commit you install. A Marketplace release is not yet documented here.
+The declared older minimum is still unverified, and configuration checks flag the mismatch between that minimum and the newer SDK used for this build (including Java/Kotlin baseline warnings). Before Marketplace submission, verify the older baseline or narrow the declared compatibility range. This is not a claim that every IntelliJ-based product or every newer version has been tested. See [Marketplace publishing](docs/marketplace-release.md).
+
 
 ## Install and connect
 
@@ -77,3 +78,7 @@ Private state lives under the IDE system directory in `prostacked/`; the develop
 ## Documentation
 
 Start with the **[user guide](docs/user-guide.md)** for setup, reviews, AI, stack operations, and troubleshooting. More detailed notes live in [`docs/`](docs/). Keep the guide updated alongside UI changes so documentation and plugin releases stay aligned.
+
+## License and support
+
+[MIT License](LICENSE). Report issues on [GitHub](https://github.com/thevictormadu/prostacked/issues) or email [thevictormadu@gmail.com](mailto:thevictormadu@gmail.com).

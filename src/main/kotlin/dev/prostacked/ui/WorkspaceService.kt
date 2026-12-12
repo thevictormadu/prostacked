@@ -627,12 +627,12 @@ internal class WorkspaceService(val project: Project) : Disposable {
             done(result)
         }
     }
-    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}) {
+    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}, excludeOutdated: Boolean = false) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (state.busy || state.offline) return
         val account = state.account
-        val published = snapshot.threads.filter { candidate -> candidate.comments.isNotEmpty() && threads.any { it.id == candidate.id } }
-        if (published.isEmpty()) { message("There are no published review conversations to analyze."); return }
+        val published = snapshot.threads.filter { candidate -> candidate.comments.isNotEmpty() && (!excludeOutdated || candidate.eligibleForBulkAnalysis) && threads.any { it.id == candidate.id } }
+        if (published.isEmpty()) { message(if (excludeOutdated) "There are no current published review conversations to analyze. Outdated comments are skipped." else "There are no published review conversations to analyze."); return }
         task("Analyzing ${published.size} review conversations with AI", { cancel ->
             val provider = if (demo) null else feedbackAi(repo)
             val errors = mutableListOf<String>()
@@ -704,10 +704,10 @@ internal class WorkspaceService(val project: Project) : Disposable {
             } else copilot(repo).let { ai -> ai.review(snapshot, account, repo, token, ::message) to ai.reviewCoverage }
         }) { (drafts, coverage) ->
             drafts.forEach(::save)
-            val completion = aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size)
+            val incomplete = coverage.contains("Not inspected")
+            val completion = aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size, incomplete)
             val detail = "$coverage\n${completion.detail}"
             message(detail)
-            val incomplete = coverage.contains("Not inspected")
             val title = if (incomplete) "AI review incomplete — ${drafts.size} findings" else completion.title
             notify(if (demo) "Demo: $title" else title, detail, if (incomplete) NotificationType.WARNING else NotificationType.INFORMATION,
                 actionTitle = "Review comments".takeIf { drafts.isNotEmpty() }, action = {

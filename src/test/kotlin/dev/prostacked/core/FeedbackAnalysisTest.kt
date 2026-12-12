@@ -29,13 +29,14 @@ class FeedbackAnalysisTest {
             return super.run(root, arguments, input, cancellation, timeout, onLine)
         }
     }
-    @Test fun `analysis uses complete PR published and local sources plus repository index regardless of file limit`() {
+    @Test fun `analysis sends review feedback and revision pointers without embedding repository sources`() {
         val snapshot = fixture(); Files.writeString(root.resolve("a.kt"), "LOCAL_ONLY_FIX")
         var calls = 0
         val provider: AiFeedbackProvider = CopilotRunner(root, runner(inspect = { prompt ->
             calls++
-            listOf("PUBLISHED_FIRST", "PUBLISHED_SECOND_", "_FULL_END", "LOCAL_ONLY_FIX", "tests/RelatedTest.kt", "Please check the tests as well.", "Apply percentage discounts").forEach { assertContains(prompt, it) }
-            assertContains(prompt, "read tool"); assertContains(prompt, "Do not edit files")
+            listOf("PUBLISHED_FIRST", "PUBLISHED_SECOND_", "_FULL_END", "LOCAL_ONLY_FIX").forEach { assertFalse(prompt.contains(it)) }
+            listOf(snapshot.pr.headSha, snapshot.pr.baseSha, "Please check the tests as well.", "Apply percentage discounts", "git show").forEach { assertContains(prompt, it) }
+             assertContains(prompt, "Do not edit files")
         }), root.resolve("receipt.json"), options = CopilotOptions(maxFiles = 1, maxFileCharacters = 1000))
         val assessment = provider.analyze(snapshot, snapshot.threads.single(), Cancellation()) {}
         assertEquals("Recommended fix", assessment.verdict); assertEquals(1, calls)

@@ -38,10 +38,10 @@ class ReviewPreferencesTest {
                 assertContains(input!!, "Architecture: Layered")
                 assertContains(input, "Do not log invoice content")
                 assertEquals("configured-model", arguments[arguments.indexOf("--model") + 1])
-                assertEquals("read", arguments[arguments.indexOf("--available-tools") + 1])
+                assertEquals("view,grep,glob,bash", arguments[arguments.indexOf("--available-tools") + 1])
                 assertEquals(Duration.ofMinutes(7), timeout)
                 assertFalse(arguments.contains("--allow-all"))
-                return CommandResult(0, """{"findings":[]}""", "")
+                return CommandResult(0, """{"inspectedFiles":["a.txt"],"findings":[]}""", "")
             }
         }
         val pr = PullRequest(1, "Test", "", "me", "main", "main", git.head(), git.head(), "open", false, "", "ID", "acme/app")

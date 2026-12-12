@@ -21,13 +21,13 @@ class AiCliTest {
         assertContains(failure.message.orEmpty(), "Nothing was sent")
     }
     @TempDir lateinit var root: Path
-    @Test fun `context exhaustion retries once with repository tools disabled`() {
+    @Test fun `context exhaustion retries once with targeted repository inspection`() {
         var calls = 0
         val runner = object : ProcessRunner() {
             override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
                 calls++
                 if (calls == 1) return CommandResult(1, "", "Request exceeds the model's prompt budget after reserving output")
-                assertEquals("view,grep,glob", arguments[arguments.indexOf("--excluded-tools") + 1])
+                assertFalse(arguments.contains("--excluded-tools"))
                 assertContains(input!!, "CONTEXT RECOVERY")
                 return CommandResult(0, "{\"findings\":[]}", "")
             }
@@ -66,7 +66,7 @@ class AiCliTest {
                         assertContains(arguments, "never"); assertContains(arguments, "project_doc_max_bytes=0")
                     } else {
                         assertContains(arguments, "--no-custom-instructions")
-                        assertEquals("view,grep,glob", arguments[arguments.indexOf("--available-tools") + 1])
+                        assertEquals("view,grep,glob,bash", arguments[arguments.indexOf("--available-tools") + 1])
                         assertEquals("read", arguments[arguments.indexOf("--allow-tool") + 1])
                         assertFalse(arguments.contains("--allow-all-tools"))
                     }

@@ -81,3 +81,6 @@ tasks.register<JavaExec>("liveFeedbackIntegration") {
     doFirst { args(providers.gradleProperty("liveRoot").get(), providers.gradleProperty("livePr").get(),
         layout.buildDirectory.dir("reports/live-feedback").get().asFile.absolutePath) }
 }
+
+// Include the project license in the distributed plugin JAR.
+tasks.processResources { from("LICENSE") { into("META-INF") } }
