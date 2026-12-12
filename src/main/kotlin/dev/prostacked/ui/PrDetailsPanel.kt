@@ -1,6 +1,9 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.BrowserUtil
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.ui.FileColorManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.project.DumbAwareAction
@@ -9,6 +12,7 @@ import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.Font
+import java.awt.FlowLayout
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.*
@@ -19,12 +23,23 @@ import javax.swing.tree.TreePath
 internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
     private val actions = WorkspaceActions(service)
     private val title = JBLabel().apply { putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD, 16f) }
-    private val stateLabel = JBLabel()
+    private val numberLink = ActionLink("").apply {
+        toolTipText = "View in browser"
+        addActionListener { service.state.snapshot?.pr?.url?.takeIf(String::isNotBlank)?.let(BrowserUtil::browse) }
+    }
+    private val stateLabel = PullRequestStateBadge()
     private val branches = JBLabel().apply { putClientProperty("html.disable", true) }
     private val count = JBLabel()
     private val checks = JBLabel()
     private val draftCount = JBLabel()
-    private val tree = changedFilesTree()
+    private val tree = changedFilesTree { path ->
+        val colors = FileColorManager.getInstance(service.project)
+        if (!colors.isEnabled || !colors.isEnabledForProjectView) null else {
+            val root = service.state.repository?.root
+            val file = root?.resolve(path)?.let { LocalFileSystem.getInstance().findFileByNioFile(it) }
+            file?.let(colors::getFileColor)
+        }
+    }
     private var renderedFiles: List<ChangedFile>? = null
     private var renderedPr: Int? = null
     private var updatingTree = false
@@ -54,7 +69,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel }
         val heading = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(8, 12)
-            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply { add(title); add(stateLabel, BorderLayout.EAST) }, BorderLayout.NORTH)
+            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                add(JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+                    add(title)
+                    add(numberLink, BorderLayout.EAST)
+                })
+                add(JPanel(FlowLayout(FlowLayout.RIGHT, 0, JBUI.scale(3))).apply { add(stateLabel) }, BorderLayout.EAST)
+            }, BorderLayout.NORTH)
             add(column(branches, ActionLink("View Summary & Activity").apply { addActionListener { service.openSummary() } }, count))
         }
         add(JPanel(BorderLayout()).apply { add(toolbar.component, BorderLayout.NORTH); add(heading) }, BorderLayout.NORTH)
@@ -76,8 +97,10 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private fun selectedFile() = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
     private fun render(state: WorkspaceState) {
         val s = state.snapshot ?: return
-        title.text = "${s.pr.title} #${s.pr.number}"; title.toolTipText = title.text
-        stateLabel.text = if (s.pr.state == "open" && s.pr.draft) "DRAFT" else s.pr.state.uppercase()
+        title.text = s.pr.title; title.toolTipText = title.text
+        numberLink.text = "#${s.pr.number}"; numberLink.isEnabled = s.pr.url.isNotBlank()
+        numberLink.accessibleContext.accessibleName = "Pull request #${s.pr.number}, view in browser"
+        stateLabel.setPullRequest(s.pr)
         branches.text = "${s.pr.head} → ${s.pr.base}"; branches.toolTipText = branches.text
         count.text = "${s.files.size} changed ${if (s.files.size == 1) "file" else "files"}"
         if (renderedPr != s.pr.number || renderedFiles != s.files) {

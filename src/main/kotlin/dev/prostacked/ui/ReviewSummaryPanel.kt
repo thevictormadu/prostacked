@@ -41,8 +41,10 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
             putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD, 22f)
             border = JBUI.Borders.emptyBottom(8)
         })
-        page.add(JBLabel("${if (s.pr.draft && s.pr.state == "open") "DRAFT" else s.pr.state.uppercase()} · ${s.pr.head} → ${s.pr.base}").apply {
+        page.add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
             border = JBUI.Borders.emptyBottom(8)
+            add(PullRequestStateBadge().apply { setPullRequest(s.pr) })
+            add(JBLabel("  ${s.pr.head} → ${s.pr.base}").apply { putClientProperty("html.disable", true) })
         })
         page.add(JBLabel("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()}"))
         if (s.localHead != s.pr.headSha) page.add(prose("Local HEAD differs from GitHub. Comments target the published PR; use Local changes in the diff to inspect your edits."))

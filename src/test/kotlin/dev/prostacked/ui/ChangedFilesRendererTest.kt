@@ -1,0 +1,43 @@
+package dev.prostacked.ui
+
+import org.junit.jupiter.api.Test
+import java.awt.Color
+import java.awt.Font
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import javax.swing.JTree
+import javax.swing.SwingUtilities
+import javax.swing.tree.DefaultMutableTreeNode
+import kotlin.test.*
+
+class ChangedFilesRendererTest {
+    @Test fun `unselected rows preserve dark light and scope backgrounds after selection`() {
+        SwingUtilities.invokeAndWait {
+            val renderer = ChangedFilesRenderer()
+            val tree = JTree().apply { font = Font(Font.DIALOG, Font.PLAIN, 13) }
+            val image = BufferedImage(360, 90, BufferedImage.TYPE_INT_RGB)
+            val graphics = image.createGraphics()
+            listOf(Color(0x191A1C), Color(0xFFFFFF), Color(0x302420)).forEachIndexed { index, backdrop ->
+                tree.background = backdrop
+                tree.foreground = if (index == 1) Color.BLACK else Color(0xDADCE0)
+                val node = DefaultMutableTreeNode(FileTreeEntry("src/authentication", "src/authentication"))
+                // The renderer is reused: a selected row must not leak its fill into the next row.
+                renderer.getTreeCellRendererComponent(tree, node, true, true, false, index, true)
+                val cell = renderer.getTreeCellRendererComponent(tree, node, false, true, false, index, false)
+                assertEquals("src/authentication", renderer.toolTipText)
+                assertNull(cell.background, "Normal rows must let the tree paint its own background")
+                cell.setSize(360, 30)
+                val rowGraphics = graphics.create(0, index * 30, 360, 30)
+                rowGraphics.color = backdrop; rowGraphics.fillRect(0, 0, 360, 30)
+                cell.paint(rowGraphics); rowGraphics.dispose()
+                assertEquals(backdrop.rgb, image.getRGB(350, index * 30 + 15))
+            }
+            graphics.dispose()
+            val output = Path.of("build/reports/ui/changed-files-backgrounds.png")
+            Files.createDirectories(output.parent)
+            ImageIO.write(image, "png", output.toFile())
+        }
+    }
+}

@@ -15,7 +15,7 @@ import javax.swing.*
 internal class PullRequestCellRenderer : JPanel(BorderLayout(0, JBUI.scale(3))), ListCellRenderer<PullRequest> {
     private val title = JBLabel().apply { putClientProperty("html.disable", true) }
     private val metadata = JBLabel().apply { putClientProperty("html.disable", true) }
-    private val badge = StateBadge()
+    private val badge = PullRequestStateBadge()
     private val comments = JBLabel().apply { icon = AllIcons.General.Balloon; iconTextGap = JBUI.scale(4) }
     private val top = JPanel(BorderLayout(JBUI.scale(10), 0)).apply { isOpaque = false }
     private val trailing = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(7), 0)).apply { isOpaque = false }
@@ -48,29 +48,5 @@ internal class PullRequestCellRenderer : JPanel(BorderLayout(0, JBUI.scale(3))),
         getAccessibleContext().accessibleName = "${pr.title}, ${metadata.text}, ${badge.text}, $count"
         toolTipText = "${pr.title} · ${pr.head} → ${pr.base} · $count"
         return this
-    }
-}
-
-private class StateBadge : JLabel() {
-    private var fill: Color = Color.GRAY
-    init { border = JBUI.Borders.empty(1, 5); isOpaque = false }
-    fun setState(state: String, baseFont: Font) {
-        text = state.uppercase()
-        font = baseFont.deriveFont(Font.PLAIN, baseFont.size2D - 3)
-        val colors = when (state) {
-            "open" -> JBColor(0xE6F4EA, 0x253A2D) to JBColor(0x267A43, 0x83C795)
-            "merged" -> JBColor(0xEEE8F8, 0x373044) to JBColor(0x7655A0, 0xB7A0D4)
-            "closed" -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xDA979C)
-            else -> JBColor(0xECEDEF, 0x36383D) to JBColor(0x6C7078, 0xA5A7AE)
-        }
-        fill = colors.first; foreground = colors.second
-    }
-    override fun paintComponent(g: Graphics) {
-        val graphics = g.create() as Graphics2D
-        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        graphics.color = fill
-        graphics.fillRoundRect(0, 0, width, height, JBUI.scale(5), JBUI.scale(5))
-        graphics.dispose()
-        super.paintComponent(g)
     }
 }

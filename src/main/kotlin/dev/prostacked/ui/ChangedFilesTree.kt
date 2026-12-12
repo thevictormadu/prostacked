@@ -3,12 +3,13 @@ package dev.prostacked.ui
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.ui.JBColor
+import com.intellij.ui.ColoredTreeCellRenderer
+import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.treeStructure.Tree
 import dev.prostacked.core.ChangedFile
-import java.awt.Component
+import java.awt.Color
 import javax.swing.JTree
 import javax.swing.tree.DefaultMutableTreeNode
-import javax.swing.tree.DefaultTreeCellRenderer
 
 internal data class FileTreeEntry(val name: String, val path: String, val file: ChangedFile? = null) {
     override fun toString() = name
@@ -28,24 +29,32 @@ internal fun changedFilesRoot(files: List<ChangedFile>): DefaultMutableTreeNode 
     }
     return root
 }
-internal fun changedFilesTree() = Tree().apply {
+/** Let the native tree paint selections and configured scope backgrounds across the row. */
+internal fun changedFilesTree(fileBackground: (String) -> Color? = { null }) = object : Tree() {
+    override fun isFileColorsEnabled() = true
+    override fun getFileColorFor(value: Any): Color? =
+        (value as? FileTreeEntry)?.path?.takeIf(String::isNotEmpty)?.let(fileBackground)
+}.apply {
     isRootVisible = false; showsRootHandles = true
     selectionModel.selectionMode = javax.swing.tree.TreeSelectionModel.SINGLE_TREE_SELECTION
-    cellRenderer = object : DefaultTreeCellRenderer() {
-        override fun getTreeCellRendererComponent(tree: JTree, value: Any, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): Component {
-            super.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
-            putClientProperty("html.disable", true)
-            val entry = (value as DefaultMutableTreeNode).userObject as FileTreeEntry
-            val file = entry.file
-            text = if (file == null) entry.name else "${entry.name}  +${file.additions} −${file.deletions}"
-            icon = if (file == null) AllIcons.Nodes.Folder else FileTypeManager.getInstance().getFileTypeByFileName(file.path).icon
-            if (!selected && file != null) foreground = when (file.status) {
-                "added" -> JBColor(0x267A43, 0x83C795)
-                "removed" -> JBColor(0xA6474E, 0xDA979C)
-                else -> JBColor(0x2866A6, 0x6C9CFA)
-            }
-            toolTipText = file?.let { "${it.path} · ${it.status}${it.previousPath?.let { old -> " · previously $old" }.orEmpty()}" } ?: entry.path
-            return this
+    cellRenderer = ChangedFilesRenderer()
+}
+
+internal class ChangedFilesRenderer : ColoredTreeCellRenderer() {
+    init { isOpaque = false; isIconOpaque = false }
+
+    override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean) {
+        val entry = ((value as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry) ?: return
+        val file = entry.file
+        icon = if (file == null) AllIcons.Nodes.Folder else FileTypeManager.getInstance().getFileTypeByFileName(file.path).icon
+        val color = when (file?.status) {
+            null -> tree.foreground
+            "added" -> JBColor(0x267A43, 0x83C795)
+            "removed" -> JBColor(0xA6474E, 0xDA979C)
+            else -> JBColor(0x2866A6, 0x6C9CFA)
         }
+        append(entry.name, SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, color))
+        if (file != null) append("  +${file.additions} −${file.deletions}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        toolTipText = file?.let { "${it.path} · ${it.status}${it.previousPath?.let { old -> " · previously $old" }.orEmpty()}" } ?: entry.path
     }
 }
