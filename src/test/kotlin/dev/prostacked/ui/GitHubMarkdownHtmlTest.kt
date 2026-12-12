@@ -4,6 +4,32 @@ import org.junit.jupiter.api.Test
 import kotlin.test.*
 
 class GitHubMarkdownHtmlTest {
+    @Test fun `Copilot review expands details renders severity and parses tables`() {
+        val html = githubMarkdownHtml("""
+            <details open><summary>4 open issues</summary>
+
+            - <picture><source media="dark" srcset="https://example.com/high.svg"><img src="https://example.com/high.png" alt="High severity" width="62"></picture> [Fix configuration](https://github.com/acme/app/pull/1) · New
+
+            </details><details><summary>What changed in this PR</summary>
+
+            | File | Description |
+            | --- | --- |
+            | `app.yml` | Fix configuration |
+
+            </details>
+        """.trimIndent())
+        assertContains(html, "<strong>4 open issues</strong>")
+        assertContains(html, "High severity</b>")
+        assertContains(html, "<table>"); assertContains(html, "<th>File</th>")
+        assertContains(html, "<code>app.yml</code>")
+        assertContains(html, "href=\"https://github.com/acme/app/pull/1\"")
+        for (raw in listOf("&lt;details", "&lt;summary", "&lt;picture", "srcset", "<img")) assertFalse(raw in html, raw)
+    }
+    @Test fun `incomplete disclosure markup cannot recurse and code examples remain literal`() {
+        assertContains(githubMarkdownHtml("<summary>Unclosed\n\nBody"), "Unclosed")
+        val code = githubMarkdownHtml("```html\n<details><summary>Example</summary></details>\n```")
+        assertContains(code, "&lt;details&gt;")
+    }
     @Test fun `stack footer renders subscript and browser links instead of raw markup`() {
         val html = githubMarkdownHtml("<sub>Stack created with <a href=\"https://github.com/github/gh-stack\">GitHub Stacks CLI</a> • <a href=\"https://gh.io/stacks-feedback\">Give Feedback 💬</a></sub>")
         assertContains(html, "<sub>Stack created")

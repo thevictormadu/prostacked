@@ -10,16 +10,24 @@ import java.net.URI
 
 /** GitHub descriptions may contain small HTML fragments, such as the Stacks CLI's subscript footer. */
 internal fun githubMarkdownHtml(markdown: String): String = HtmlRenderer.builder()
+    .extensions(listOf(org.commonmark.ext.gfm.tables.TablesExtension.create()))
     .escapeHtml(true).sanitizeUrls(true)
     .nodeRendererFactory { context ->
         object : NodeRenderer {
             override fun getNodeTypes(): Set<Class<out Node>> = setOf(HtmlInline::class.java, HtmlBlock::class.java)
             override fun render(node: Node) {
                 val literal = when (node) { is HtmlInline -> node.literal; is HtmlBlock -> node.literal; else -> return }
-                context.writer.raw(safeGitHubHtml(literal))
+                if (node is HtmlBlock && Regex("</?(?:details|summary)\\b", RegexOption.IGNORE_CASE).containsMatchIn(literal)) {
+                    // Swing HTML has no disclosure widget. Expand sections and reparse their Markdown,
+                    // which CommonMark otherwise treats as one opaque HTML block.
+                    val expanded = literal.replace(Regex("<summary\\b[^>]*>([\\s\\S]*?)</summary\\s*>", RegexOption.IGNORE_CASE)) {
+                        "\n\n" + it.groupValues[1].trim().let { title -> if (title.startsWith("**")) title else "**$title**" } + "\n\n"
+                    }.replace(Regex("</?details\\b[^>]*>", RegexOption.IGNORE_CASE), "\n\n")
+                    context.writer.raw(if (expanded != literal) githubMarkdownHtml(expanded) else safeGitHubHtml(literal))
+                } else context.writer.raw(safeGitHubHtml(literal))
             }
         }
-    }.build().render(org.commonmark.parser.Parser.builder().build().parse(markdown))
+    }.build().render(org.commonmark.parser.Parser.builder().extensions(listOf(org.commonmark.ext.gfm.tables.TablesExtension.create())).build().parse(markdown))
     .replace(Regex("<img[^>]*>"), "[image]")
 
 /** Emit only formatting tags and absolute HTTP(S) links. All other markup remains escaped text. */
@@ -36,6 +44,21 @@ internal fun safeGitHubHtml(fragment: String): String {
             val link = anchor.matchEntire(tag)
             when {
                 tag.startsWith("<!--") -> Unit
+                Regex("</?(?:picture|source|details)\\b[^>]*>", RegexOption.IGNORE_CASE).matches(tag) -> Unit
+                Regex("<summary\\b[^>]*>", RegexOption.IGNORE_CASE).matches(tag) -> append("<b>")
+                tag.equals("</summary>", true) -> append("</b><br>")
+                Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE).matches(tag) -> {
+                    val alt = Regex("\\balt\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE).find(tag)
+                        ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }.orEmpty()
+                    val label = StringUtil.unescapeXmlEntities(alt).ifBlank { "Image" }
+                    val color = when (label.lowercase()) {
+                        "high severity", "critical severity" -> "#da979c"
+                        "medium severity" -> "#e5ba73"
+                        "low severity" -> "#83c795"
+                        else -> null
+                    }
+                    append(if (color == null) "[${escape(label)}]" else "<font color=\"$color\"><b>${escape(label)}</b></font>")
+                }
                 formatting.matches(tag) -> append(tag.lowercase())
                 tag.equals("</a>", true) -> append("</a>")
                 link != null -> {
