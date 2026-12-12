@@ -24,6 +24,7 @@ import javax.swing.tree.TreePath
 internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
     private val actions = WorkspaceActions(service)
     private val aiAnimation = AiReviewAnimation { repaint() }
+    private val analyzeAnimation = AiReviewAnimation(ProStackedIcons.AnalyzeAi) { repaint() }
     private var toolbar: ActionToolbar? = null
     private val title = JBLabel().apply { putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD, 16f) }
     private val numberLink = ActionLink("").apply {
@@ -64,9 +65,10 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
                     val state = service.state
                     val reason = disabledReason(state)
                     e.presentation.isEnabled = state.snapshot != null && available(state) && reason == null
-                    if (icon === aiAnimation.icon) {
-                        e.presentation.disabledIcon = if (state.aiReviewRunning) aiAnimation.icon else null
-                        e.presentation.text = if (state.aiReviewRunning) "Reviewing with AI…" else text
+                    if (icon === aiAnimation.icon || icon === analyzeAnimation.icon) {
+                        val running = if (icon === aiAnimation.icon) state.aiReviewRunning else state.analyzingThread != null
+                        e.presentation.disabledIcon = if (running) icon else null
+                        e.presentation.text = if (running) { if (icon === aiAnimation.icon) "Reviewing with AI…" else "Analyzing feedback…" } else text
                     }
                     e.presentation.description = (if (icon === aiAnimation.icon && state.aiReviewRunning)
                         "AI is reviewing this pull request. Comments will appear as private drafts. Use Cancel to stop the review." else description) + (reason?.let { "<br><br>Unavailable: $it" } ?: "")
@@ -82,7 +84,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         action("Review with AI", "Ask AI to review the PR changes and save suggested comments locally. Inspect them in Review unpublished comments before publishing.",
             aiAnimation.icon, { !it.busy && !it.offline }) { service.reviewWithAi() }
         action("Analyze feedback", "Use AI to analyze all published review conversations against the PR and relevant codebase, explain whether feedback applies, and save editable reply drafts. Local drafts are not analyzed; nothing is published or fixed automatically.",
-            ProStackedIcons.ReviewAi, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> thread.comments.isNotEmpty() } == true }) {
+            analyzeAnimation.icon, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> thread.comments.isNotEmpty() } == true }) {
             service.state.snapshot?.let { service.analyze(it.threads) }
         }
         action("Request review", "Choose GitHub users or teams and send them a request to review this pull request.",
@@ -129,8 +131,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     private fun selectedFile() = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
     private fun render(state: WorkspaceState) {
-        val animationChanged = aiAnimation.isRunning != state.aiReviewRunning
+        val animationChanged = aiAnimation.isRunning != state.aiReviewRunning || analyzeAnimation.isRunning != (state.analyzingThread != null)
         aiAnimation.update(state.aiReviewRunning)
+        analyzeAnimation.update(state.analyzingThread != null)
         if (animationChanged) toolbar?.updateActionsImmediately()
         val s = state.snapshot ?: return
         val allDrafts = service.drafts()
@@ -173,5 +176,5 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val drafts = allDrafts.filter { it.state != DraftState.PUBLISHED }
         draftCount.text = "${drafts.size} private drafts · ${drafts.count { it.state == DraftState.READY }} ready"
     }
-    override fun dispose() { aiAnimation.dispose(); unsubscribe() }
+    override fun dispose() { aiAnimation.dispose(); analyzeAnimation.dispose(); unsubscribe() }
 }

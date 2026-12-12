@@ -3,8 +3,10 @@ package dev.prostacked.core
 /** UI feedback actions depend on this contract, not a particular CLI/provider. */
 interface AiFeedbackProvider {
     fun analyze(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation, progress: (String) -> Unit): Assessment
-    fun fixFeedback(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation, progress: (String) -> Unit): List<String>
+    fun prepareTerminalFix(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation): AiTerminalCommand
 }
+
+data class AiTerminalCommand(val directory: java.nio.file.Path, val title: String, val arguments: List<String>)
 
 /** Re-analysis must never overwrite an edited reply or add duplicate pending AI replies. */
 fun feedbackReplyDraft(account: String, repo: String, pr: Int, thread: ReviewThread, assessment: Assessment,

@@ -95,7 +95,8 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     reply = {
                         if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
                     }, analyze = { if (active()) service.analyze(listOf(thread)) },
-                    fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) })
+                    fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
+                    dismiss = { if (active()) service.dismissAssessment(thread.id) })
                 threadPanels[thread.id] = body
                 attach(anchor, body)?.let { inlay ->
                     threads.add(inlay)

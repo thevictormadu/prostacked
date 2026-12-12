@@ -13,6 +13,7 @@ dependencies {
         val platformPath = providers.gradleProperty("localPlatform").orNull
         if (platformPath != null) local(platformPath) else rider("2026.1.4")
         bundledPlugin("Git4Idea")
+        bundledPlugin("org.jetbrains.plugins.terminal")
         pluginVerifier()
     }
     implementation("com.google.code.gson:gson:2.13.2")

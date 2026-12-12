@@ -29,18 +29,26 @@ internal class PublishedReviewThreadCard(
     private val thread: ReviewThread, private val anchor: LineAnchor, private val original: () -> String?,
     private val knownAiComments: Set<Long>, private val editorBackground: () -> Color,
     private val reply: () -> Unit, private val analyze: () -> Unit,
-    private val fix: () -> Unit = {}, private val resolve: () -> Unit = {},
+    private val fix: () -> Unit = {}, private val resolve: () -> Unit = {}, private val dismiss: () -> Unit = {},
 ) : JPanel(VerticalLayout(JBUI.scale(8))) {
     private var expanded = !thread.resolved
+    private var confirmDismiss = false
+    private val analyzeAnimation = AiReviewAnimation(ProStackedIcons.AnalyzeAi) { repaint() }
     private data class Presentation(val assessment: Assessment? = null, val busy: Boolean = false, val offline: Boolean = false,
         val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false)
     private var presentation = Presentation()
     fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false) {
         val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo)
-        if (presentation != next) { presentation = next; if (analyzing || fixing) expanded = true; render() }
+        if (presentation != next) {
+            if (presentation.assessment != assessment) confirmDismiss = false
+            presentation = next
+            analyzeAnimation.update(analyzing && isDisplayable)
+            if (analyzing || fixing) expanded = true
+            render()
+        }
     }
-    private fun action(text: String, ai: Boolean = false, running: Boolean = false, enabled: Boolean = true, description: String, run: () -> Unit) = ActionLink(text).apply {
-        icon = if (running) com.intellij.ui.AnimatedIcon.Default.INSTANCE else if (ai) ProStackedIcons.ReviewAi else null
+    private fun action(text: String, ai: Boolean = false, running: Boolean = false, enabled: Boolean = true, aiIcon: javax.swing.Icon = ProStackedIcons.AnalyzeAi, description: String, run: () -> Unit) = ActionLink(text).apply {
+        icon = if (running && aiIcon === ProStackedIcons.AnalyzeAi) analyzeAnimation.icon else if (ai) aiIcon else null
         if (ai) foreground = AiReviewStyle.purple
         disabledIcon = if (running) icon else null
         isEnabled = enabled && !presentation.busy && !presentation.offline
@@ -49,6 +57,8 @@ internal class PublishedReviewThreadCard(
     }
     var resized: () -> Unit = {}
     init { isOpaque = false; render() }
+    override fun addNotify() { super.addNotify(); analyzeAnimation.update(presentation.analyzing) }
+    override fun removeNotify() { analyzeAnimation.update(false); super.removeNotify() }
     private fun render() {
         removeAll()
         if (!expanded) {
@@ -66,8 +76,8 @@ internal class PublishedReviewThreadCard(
                 val actions = if (index != 0) emptyList() else listOf(
                     action(if (presentation.analyzing) "Analyzing…" else "Analyze", ai = true, running = presentation.analyzing,
                         description = "Analyze this published conversation with AI and save an editable reply draft.", run = analyze),
-                    action(if (presentation.fixing) "Fixing…" else "Fix", ai = true, running = presentation.fixing, enabled = !thread.resolved,
-                        description = "Use AI to fix this feedback in your local checkout. Inspect and test changes before committing; nothing is pushed or resolved.", run = fix),
+                    action(if (presentation.fixing) "Opening terminal…" else "Fix", ai = true, running = presentation.fixing, enabled = !thread.resolved, aiIcon = ProStackedIcons.FixAi,
+                        description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in Rider’s Changes view.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,
                         description = if (canResolve) "${if (thread.resolved) "Reopen" else "Resolve"} this conversation on GitHub. Draft replies are not published."
@@ -79,9 +89,19 @@ internal class PublishedReviewThreadCard(
                 add(object : ReviewCommentCard(editorBackground) {
                     init {
                         setAiEmphasis(true)
-                        add(commentHeader("AI assessment", result.verdict, true, "Reply saved as a private draft"), BorderLayout.NORTH)
+                        add(commentHeader("AI assessment", result.verdict, true, "Reply saved as a private draft", listOf(
+                            ActionLink("Dismiss").apply {
+                                icon = com.intellij.icons.AllIcons.Actions.Close
+                                toolTipText = "Dismiss this assessment after confirmation; your reply draft is kept"
+                                isEnabled = !presentation.busy
+                                addActionListener { confirmDismiss = true; render() }
+                            }
+                        )), BorderLayout.NORTH)
                         add(prose(result.explanation + (if (result.evidence.isEmpty()) "" else "\n\nEvidence: " + result.evidence.joinToString()) +
                             (presentation.fixStatus?.let { "\n\n$it" } ?: "")))
+                        if (confirmDismiss) add(column(prose("Dismiss this assessment? Your reply draft and local edits will be kept."),
+                            row(commentCardButton("Cancel").apply { addActionListener { confirmDismiss = false; render() } },
+                                commentCardButton("Dismiss assessment").apply { addActionListener { dismiss() } }).apply { isOpaque = false }).apply { isOpaque = false }, BorderLayout.SOUTH)
                     }
                 })
             }

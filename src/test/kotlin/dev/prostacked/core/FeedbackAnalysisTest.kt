@@ -23,7 +23,7 @@ class FeedbackAnalysisTest {
         return ReviewSnapshot(PullRequest(1, "Pricing PR", "Apply percentage discounts", "author", "feature", "main", head, head, "open", false, "", "id", "acme/app"),
             listOf("a.kt", "b.kt").map { ChangedFile(it, null, "modified", 1, 1, "@@ -1 +1 @@\n-old\n+new") }, listOf(thread), emptyList(), emptyList(), head)
     }
-    private fun runner(answer: String = response, inspect: (String) -> Unit = {}) = object : ProcessRunner() {
+    private fun runner(answer: String = response, inspect: (String) -> Unit = {}) = object : ProcessRunner({ mapOf("copilot" to Path.of(System.getProperty("java.home"), "bin", "java").toString()) }) {
         override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
             if (arguments.first() == "copilot") { inspect(input!!); return CommandResult(0, answer, "") }
             return super.run(root, arguments, input, cancellation, timeout, onLine)
@@ -54,13 +54,30 @@ class FeedbackAnalysisTest {
         assertFailsWith<IllegalStateException> { provider.analyze(snapshot, snapshot.threads.single(), Cancellation()) {} }
         assertEquals("User edited during analysis", Files.readString(root.resolve("a.kt")))
     }
-    @Test fun `provider fix contract applies local edits without committing`() {
+    @Test fun `fix prepares an interactive CLI with context while preserving dirty and staged work`() {
         val snapshot = fixture()
-        val answer = """{"edits":[{"path":"a.kt","before":"PUBLISHED_FIRST\n","after":"Fixed locally\n"}]}"""
-        val provider: AiFeedbackProvider = CopilotRunner(root, runner(answer), root.resolve("receipt.json"))
-        assertEquals(listOf("a.kt"), provider.fixFeedback(snapshot, snapshot.threads.single(), Cancellation()) {})
-        assertEquals("Fixed locally\n", Files.readString(root.resolve("a.kt")))
-        assertEquals(snapshot.localHead, GitWorkspace(root, ProcessRunner()).head())
+        Files.writeString(root.resolve("a.kt"), "My existing local edit")
+        val git = GitWorkspace(root, ProcessRunner()); git.git("add", "a.kt")
+        val staged = git.git("diff", "--cached")
+        val attachmentFile = root.resolve("reference image.png"); Files.write(attachmentFile, byteArrayOf(1, 2, 3))
+        val provider: AiFeedbackProvider = CopilotRunner(root, runner(), root.resolve(".git/sessions/receipt.json"),
+            attachment = ReviewAttachment(attachmentFile, "Reference", null))
+        val command = provider.prepareTerminalFix(snapshot, snapshot.threads.single(), Cancellation())
+        assertEquals(root, command.directory)
+        assertContains(command.arguments, "--interactive")
+        assertFalse(command.arguments.contains("--attachment"))
+        assertContains(command.arguments, "shell(git push)"); assertContains(command.arguments, "shell(git commit)")
+        assertContains(command.arguments, "write"); assertFalse(command.arguments.contains("--no-ask-user"))
+        val prompt = command.arguments[command.arguments.indexOf("--interactive") + 1]
+        assertContains(prompt, "directly in this repository"); assertContains(prompt, "Preserve existing staged")
+        val context = Files.walk(root.resolve(".git/sessions/terminal-context")).use { paths -> paths.filter { it.fileName.toString() == "review-context.json" }.findFirst().get() }
+        val text = Files.readString(context)
+        assertContains(text, "b.kt"); assertContains(text, "Please check the tests as well."); assertEquals(1, com.google.gson.JsonParser.parseString(text).asJsonObject["publishedThread"].asJsonObject["line"].asInt)
+        val reference = Path.of(com.google.gson.JsonParser.parseString(text).asJsonObject["attachedReference"].asJsonObject["path"].asString)
+        assertContentEquals(Files.readAllBytes(attachmentFile), Files.readAllBytes(reference))
+        assertContains(prompt, "@${reference.toAbsolutePath()}")
+        assertEquals("My existing local edit", Files.readString(root.resolve("a.kt")))
+        assertEquals(staged, git.git("diff", "--cached")); assertEquals(snapshot.localHead, git.head())
     }
     @Test fun `reply drafts stay private and reanalysis preserves edited drafts without duplication`() {
         val snapshot = fixture(); val thread = snapshot.threads.single()

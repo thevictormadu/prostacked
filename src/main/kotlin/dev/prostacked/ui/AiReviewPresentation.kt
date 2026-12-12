@@ -27,17 +27,17 @@ internal object AiReviewStyle {
 }
 
 /** One timer per toolbar, stopped on completion, failure, cancellation, or disposal. */
-internal class AiReviewAnimation(private val repaint: () -> Unit) : Disposable {
+internal class AiReviewAnimation(private val baseIcon: Icon = ProStackedIcons.ReviewAi, private val repaint: () -> Unit) : Disposable {
     private var phase = 0.0
     private var disposed = false
     val icon = object : Icon {
-        override fun getIconWidth() = ProStackedIcons.ReviewAi.iconWidth
-        override fun getIconHeight() = ProStackedIcons.ReviewAi.iconHeight
+        override fun getIconWidth() = baseIcon.iconWidth
+        override fun getIconHeight() = baseIcon.iconHeight
         override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
             val copy = g.create() as Graphics2D
             try {
                 copy.rotate(phase, x + iconWidth / 2.0, y + iconHeight / 2.0)
-                ProStackedIcons.ReviewAi.paintIcon(c, copy, x, y)
+                baseIcon.paintIcon(c, copy, x, y)
             } finally { copy.dispose() }
         }
     }

@@ -49,5 +49,20 @@ class FeedbackActionsTest {
             assertTrue(children(view).filterIsInstance<JButton>().all { !it.isEnabled })
         }
     }
+    @Test fun `dismissing an assessment requires confirmation and cancel preserves it`() {
+        SwingUtilities.invokeAndWait {
+            var dismissed = 0
+            val thread = ReviewThread("thread", "a.kt", 1, null, DiffSide.RIGHT, false, false,
+                listOf(ReviewComment(1, "comment", "reviewer", "Feedback", "", "")))
+            val view = PublishedReviewThreadCard(thread, LineAnchor("head", "a.kt", DiffSide.RIGHT, 1, 1), { "code" }, emptySet(), { Color.WHITE }, {}, {}, dismiss = { dismissed++ })
+            view.update(Assessment("thread", "Needs context", "Need more information", emptyList(), "Could you clarify?"), false, false, false, false, null)
+            fun click(text: String) = children(view).filterIsInstance<JButton>().single { it.text == text }.doClick()
+            click("Dismiss"); assertEquals(0, dismissed)
+            assertTrue(children(view).filterIsInstance<JTextArea>().any { it.text.contains("reply draft and local edits will be kept") })
+            click("Cancel"); assertEquals(0, dismissed)
+            assertFalse(children(view).filterIsInstance<JButton>().any { it.text == "Dismiss assessment" })
+            click("Dismiss"); click("Dismiss assessment"); assertEquals(1, dismissed)
+        }
+    }
     private fun children(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) children(it) else emptyList() }
 }

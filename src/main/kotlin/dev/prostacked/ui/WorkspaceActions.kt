@@ -102,7 +102,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val group = object : DefaultActionGroup("More pull request actions", true), TooltipDescriptionProvider {
             init {
                 templatePresentation.icon = AllIcons.Actions.MoreHorizontal
-                templatePresentation.description = "Open GitHub, change the PR state, inspect local changes, or undo an AI fix session."
+                templatePresentation.description = "Open GitHub, change the PR state, or inspect local changes."
             }
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.state.snapshot != null }
@@ -143,9 +143,6 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             if (service.demo) showText(project, "Local changes", "Demo mode: no real files were edited.") else service.task("Reading local changes", { _ ->
                 val git = service.git(); git.git("diff", "HEAD") + "\n\nUntracked files:\n" + git.git("ls-files", "--others", "--exclude-standard")
             }) { showText(project, "Local changes · not published", it) }
-        }
-        item("Undo AI fix session…", "Restore files changed by the current AI fix session. Later manual edits are protected.", available = { !it.busy && !it.offline }) {
-            if (confirm(project, "Undo AI fix session", "Restore files changed by this fix session? Undo is refused if you edited those files afterward.", "Undo session")) service.undoFix()
         }
         group.addSeparator()
         return group

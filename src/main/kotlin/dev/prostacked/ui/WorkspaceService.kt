@@ -402,21 +402,21 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (state.busy || state.offline) return
         val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
-        if (demo) { message("Demo: an AI fix would edit the checked-out branch and remain uncommitted."); return }
+        if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in Rider's Changes view."); return }
         WriteIntentReadAction.run { FileDocumentManager.getInstance().saveAllDocuments() }
-        task("Fixing feedback with AI", { token ->
+        task("Opening AI fix terminal", { token ->
             change { it.copy(fixingThread = current.id) }
-            feedbackAi(repo).fixFeedback(snapshot, current, token, ::message)
-        }) { paths ->
-            val status = "Changed ${paths.size} files locally. Inspect and test before committing. Not pushed; no tests were run."
-            change { if (it.repository == repo && it.snapshot?.pr?.headSha == snapshot.pr.headSha)
-                it.copy(revision = it.revision + 1, feedbackFixStatus = it.feedbackFixStatus + (current.id to status), message = status) else it }
+            feedbackAi(repo).prepareTerminalFix(snapshot, current, token)
+        }) { command ->
+            if (state.repository != repo || state.snapshot?.pr?.number != snapshot.pr.number || state.branch != snapshot.pr.head) {
+                message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@task
+            }
+            AiFixTerminal.open(project, command)
+            val status = "AI terminal opened. Follow progress and continue there; inspect local edits in Rider's Changes view."
+            change { it.copy(feedbackFixStatus = it.feedbackFixStatus + (current.id to status), message = status) }
         }
     }
-    fun undoFix() {
-        if (demo) return
-        task("Undoing AI fix session", { _ -> copilot().undo() }) { change { it.copy(revision = it.revision + 1) } }
-    }
+    fun dismissAssessment(threadId: String) { change { it.copy(assessments = it.assessments - threadId) } }
     override fun dispose() { cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
     companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
 }

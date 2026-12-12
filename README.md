@@ -55,7 +55,7 @@ gh extension install github/gh-stack
 
 Open your repository in that sandboxed IDE, then open ProStacked. It uses the project's Git root automatically (the first root when the project contains multiple repositories). For a different installation, pass `-PlocalPlatform=/path/to/Rider` (on macOS the `Contents` directory), or set `RIDER_HOME` when using the preview script.
 
-The plugin uses `gh api` for GitHub REST/GraphQL and `gh stack` for native stack operations. Copilot reads context and proposes structured file edits; ProStacked validates paths and exact pre-edit contents before applying changes to the current checkout. It does not let the model commit, push, publish, or execute shell commands. A new fix session requires a clean checkout; subsequent fixes can build on that session. Use Rider to inspect, test, and commit the changes. Undo refuses to erase edits you made afterward.
+The plugin uses `gh api` for GitHub REST/GraphQL and `gh stack` for native stack operations. Fix opens an interactive AI CLI session in the IDE terminal with the review feedback and repository context. Follow its progress and permission prompts there, then inspect local edits in Rider’s Changes view. The launch denies staging, commits, pushes, destructive Git operations, branch switching, and GitHub CLI use. The prompt asks the agent to preserve existing local work. Changes are not managed by a plugin undo session; review, test, and commit them using the IDE.
 
 ## Build and test
 
@@ -80,6 +80,6 @@ This is the first local implementation, not a published Marketplace release. Aut
 - Private drafts and previously opened review content remain available from the local cache when reconnecting offline. Uncached files require a connection.
 - Activity history uses GitHub timeline events. If history cannot be loaded, the summary explicitly shows the error and falls back to discussion comments; offline reviews created by older versions may not contain timeline data.
 - Remote Development, GitHub Enterprise Server, other Git forges, and cross-fork stacks are outside this release. Ordinary fork PR checkout uses GitHub CLI.
-- Copilot fixes do not automatically run tests. The UI explicitly reports this.
+- Fix sessions are interactive. Check the terminal for which tests actually ran; opening the terminal is not a claim that a fix or validation has completed.
 
 Private state is stored under the IDE system directory in `prostacked/`, outside your repository. The sandbox lives under `.intellijPlatform/sandbox/`. No telemetry or hosted ProStacked backend is used. GitHub and Copilot retain their own authentication and account policies.
