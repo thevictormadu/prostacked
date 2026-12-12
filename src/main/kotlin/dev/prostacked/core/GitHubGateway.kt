@@ -121,11 +121,23 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
             isCopilotReview = copilot,
             copilotSeverity = if (copilot) CopilotSeverity.fromGitHub(o.str("copilot_code_review_severity")) else null)
     }
+    fun reviewComment(repo: Repository, id: Long): ReviewComment {
+        require(id > 0)
+        return comment(api("repos/${repo.slug}/pulls/comments/$id").obj())
+    }
+    fun updateReviewComment(repo: Repository, id: Long, body: String): ReviewComment {
+        require(id > 0 && body.isNotBlank())
+        return comment(api("repos/${repo.slug}/pulls/comments/$id", "PATCH", objectOf("body" to body)).obj())
+    }
+    fun deleteReviewComment(repo: Repository, id: Long) {
+        require(id > 0)
+        api("repos/${repo.slug}/pulls/comments/$id", "DELETE")
+    }
     open fun reviewComments(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/comments").map(::comment)
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
     fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
     open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
-    private val commentFields = "nodes { databaseId id author { login } body url createdAt pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
+    private val commentFields = "nodes { databaseId id author { login } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
     fun threads(repo: Repository, number: Int): List<ReviewThread> {
         val result = mutableListOf<ReviewThread>(); var cursor: String? = null
         do {
@@ -136,7 +148,9 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
                 var comments = t.child("comments")
                 val values = mutableListOf<ReviewComment>()
                 while (true) {
-                    values.addAll(comments.items("nodes").filter { it.child("pullRequestReview").str("state") != "PENDING" }.map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt")) })
+                    values.addAll(comments.items("nodes").filter { it.child("pullRequestReview").str("state") != "PENDING" }.map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt"),
+                        viewerCanUpdate = c.get("viewerCanUpdate")?.takeUnless { it.isJsonNull }?.asBoolean,
+                        viewerCanDelete = c.get("viewerCanDelete")?.takeUnless { it.isJsonNull }?.asBoolean) })
                     if (!comments.child("pageInfo").bool("hasNextPage")) break
                     comments = graphql("query(\$id:ID!,\$cursor:String){node(id:\$id){... on PullRequestReviewThread{comments(first:100,after:\$cursor){$commentFields}}}}",
                         objectOf("id" to t.str("id"), "cursor" to comments.child("pageInfo").str("endCursor"))).child("node").child("comments")

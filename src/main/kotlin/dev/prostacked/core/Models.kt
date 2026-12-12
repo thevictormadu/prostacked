@@ -23,7 +23,8 @@ data class ChangedFile(val path: String, val previousPath: String?, val status: 
 }
 data class ReviewComment(val id: Long, val nodeId: String, val author: String, val body: String,
                          val url: String, val createdAt: String,
-                         val isCopilotReview: Boolean = false, val copilotSeverity: CopilotSeverity? = null)
+                         val isCopilotReview: Boolean = false, val copilotSeverity: CopilotSeverity? = null,
+                         val viewerCanUpdate: Boolean? = null, val viewerCanDelete: Boolean? = null)
 enum class CopilotSeverity(val label: String) {
     HIGH("High"), MEDIUM("Medium"), LOW("Low");
     companion object {

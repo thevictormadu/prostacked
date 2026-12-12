@@ -9,30 +9,18 @@ import java.awt.Color
 import javax.swing.JComponent
 import javax.swing.JPanel
 
-internal class PublishedReviewCommentCard(
-    comment: ReviewComment, anchor: LineAnchor, original: String?, aiGenerated: Boolean,
-    actions: List<JComponent>, editorBackground: () -> Color,
-) : ReviewCommentCard(editorBackground) {
-    init {
-        add(commentHeader(comment.author, null, aiGenerated || comment.isCopilotReview,
-            listOf(timestamp(comment.createdAt), location(anchor)).filter(String::isNotBlank).joinToString(" · "), emptyList(),
-            severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
-        add(inlineCommentBody(comment.body, original, anchor))
-        if (actions.isNotEmpty()) add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, JBUI.scale(10), 0)).apply {
-            isOpaque = false; actions.forEach(::add)
-        }, BorderLayout.SOUTH)
-    }
-}
-
 /** A resolved conversation is compact, but its comments use the same cards when expanded. */
 internal class PublishedReviewThreadCard(
     private val thread: ReviewThread, private val anchor: LineAnchor, private val original: () -> String?,
     private val knownAiComments: Set<Long>, private val editorBackground: () -> Color,
     private val reply: () -> Unit, private val analyze: () -> Unit,
     private val fix: () -> Unit = {}, private val resolve: () -> Unit = {}, private val dismiss: () -> Unit = {},
+    private val account: String = "",
+    private val changeComment: PublishedCommentChange? = null,
 ) : JPanel(VerticalLayout(JBUI.scale(8))) {
+    private val commentCards = mutableMapOf<Long, PublishedReviewCommentCard>()
     private var expanded = !thread.resolved
-    private var confirmDismiss = false
+    internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     private val analyzeAnimation = AiReviewAnimation(ProStackedIcons.AnalyzeAi) { repaint() }
     private data class Presentation(val assessment: Assessment? = null, val busy: Boolean = false, val offline: Boolean = false,
         val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false)
@@ -40,7 +28,6 @@ internal class PublishedReviewThreadCard(
     fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false) {
         val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo)
         if (presentation != next) {
-            if (presentation.assessment != assessment) confirmDismiss = false
             presentation = next
             analyzeAnimation.update(analyzing && isDisplayable)
             if (analyzing || fixing) expanded = true
@@ -83,7 +70,12 @@ internal class PublishedReviewThreadCard(
                         description = if (canResolve) "${if (thread.resolved) "Reopen" else "Resolve"} this conversation on GitHub. Draft replies are not published."
                             else "GitHub has not granted permission to update this thread. Refresh to recheck.", run = resolve),
                 )
-                add(PublishedReviewCommentCard(comment, anchor, original(), comment.id in knownAiComments, actions, editorBackground))
+                val card = commentCards.getOrPut(comment.id) {
+                    PublishedReviewCommentCard(comment, anchor, original(), comment.id in knownAiComments, actions, editorBackground,
+                        account, changeComment).also { it.resized = { resized() } }
+                }
+                card.updateActions(actions, !presentation.busy && !presentation.offline)
+                add(card)
             }
             presentation.assessment?.let { result ->
                 add(object : ReviewCommentCard(editorBackground) {
@@ -94,14 +86,15 @@ internal class PublishedReviewThreadCard(
                                 icon = com.intellij.icons.AllIcons.Actions.Close
                                 toolTipText = "Dismiss this assessment after confirmation; your reply draft is kept"
                                 isEnabled = !presentation.busy
-                                addActionListener { confirmDismiss = true; render() }
+                                addActionListener {
+                                    confirmation(this, "Dismiss AI Assessment", "Dismiss this assessment? Your drafted reply and local code changes will be kept.", "Dismiss") {
+                                        if (!presentation.busy && presentation.assessment == result) dismiss()
+                                    }
+                                }
                             }
                         )), BorderLayout.NORTH)
-                        add(prose(result.explanation + (if (result.evidence.isEmpty()) "" else "\n\nEvidence: " + result.evidence.joinToString()) +
-                            (presentation.fixStatus?.let { "\n\n$it" } ?: "")))
-                        if (confirmDismiss) add(column(prose("Dismiss this assessment? Your reply draft and local edits will be kept."),
-                            row(commentCardButton("Cancel").apply { addActionListener { confirmDismiss = false; render() } },
-                                commentCardButton("Dismiss assessment").apply { addActionListener { dismiss() } }).apply { isOpaque = false }).apply { isOpaque = false }, BorderLayout.SOUTH)
+                        add(inlineCommentBody(assessmentMarkdown(result, presentation.fixStatus), null, null))
+
                     }
                 })
             }
@@ -110,4 +103,18 @@ internal class PublishedReviewThreadCard(
         }
         revalidate(); repaint(); resized()
     }
+}
+
+/** Keep the provider's Markdown and show source references as a readable, separate list. */
+internal fun assessmentMarkdown(assessment: Assessment, fixStatus: String? = null): String = buildString {
+    append(assessment.explanation)
+    if (assessment.evidence.isNotEmpty()) {
+        append("\n\n**Evidence**\n\n")
+        assessment.evidence.forEach { reference ->
+            val text = reference.replace('\n', ' ').replace('\r', ' ')
+            val fence = "`".repeat((Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0) + 1)
+            append("- ").append(fence).append(' ').append(text).append(' ').append(fence).append('\n')
+        }
+    }
+    fixStatus?.let { append("\n\n").append(it) }
 }

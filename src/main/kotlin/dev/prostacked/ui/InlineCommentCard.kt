@@ -19,6 +19,7 @@ internal class InlineCommentCard(
     private val publish: (ReviewDraft) -> String?, private val cancelNew: () -> Unit,
     editorBackground: () -> Color = { UIManager.getColor("EditorPane.background") ?: JBColor.PanelBackground },
 ) : ReviewCommentCard(editorBackground) {
+    internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     var draft = initial; private set
     private var editing = fresh
     private var saved = !fresh
@@ -124,11 +125,11 @@ internal class InlineCommentCard(
             }
             val actions = if (draft.state == DraftState.PUBLISHED) emptyList() else listOf(
                 ActionLink("Edit").apply { isEnabled = active; addActionListener { editing = true; editor.text = draft.body; render(); focusEditor() } },
-                ActionLink("Delete").apply { isEnabled = active; addActionListener { confirm("Delete this unpublished comment?", "Delete") { remove(draft) } } },
+                ActionLink("Delete").apply { isEnabled = active; addActionListener { confirm(this, "Delete this unpublished comment?", "Delete") { remove(draft) } } },
                 ActionLink("Publish").apply {
                     isEnabled = publishEnabled && draft.state !in setOf(DraftState.PUBLISHING, DraftState.NEEDS_RECHECK, DraftState.PUBLISHED)
                     toolTipText = "Publish only this comment to GitHub."
-                    addActionListener { confirm("Publish this comment to ${draft.repo} #${draft.pr}?", "Publish comment") {
+                    addActionListener { confirm(this, "Publish this comment to ${draft.repo} #${draft.pr}?", "Publish comment") {
                         notice = publish(draft)
                         if (notice == null) { draft = draft.copy(state = DraftState.PUBLISHING); active = false; publishEnabled = false }
                         render()
@@ -141,13 +142,10 @@ internal class InlineCommentCard(
         }
         revalidate(); repaint(); resized()
     }
-    private fun confirm(message: String, caption: String, action: () -> Unit) {
-        (layout as BorderLayout).getLayoutComponent(BorderLayout.SOUTH)?.let(::remove)
-        add(column(JBLabel(message), JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
-            isOpaque = false
-            add(commentCardButton("Cancel").apply { addActionListener { render() } })
-            add(commentCardButton(caption, primary = caption == "Publish comment").apply { addActionListener { attempt(action) } })
-        }).apply { isOpaque = false }, BorderLayout.SOUTH)
-        revalidate(); repaint(); resized()
+    private fun confirm(owner: JComponent, message: String, caption: String, action: () -> Unit) {
+        val expected = draft
+        confirmation(owner, if (caption == "Delete") "Delete Comment" else "Publish Comment", message, caption) {
+            if (draft == expected && if (caption == "Delete") active else publishEnabled) attempt(action)
+        }
     }
 }

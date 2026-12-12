@@ -15,7 +15,7 @@ class InlineCommentCardTest {
     private fun draft() = ReviewDraft(account = "me", repo = "acme/app", pr = 7, kind = DraftKind.INLINE,
         anchor = LineAnchor("head", "Auth.cs", DiffSide.RIGHT, 4, 6), body = "")
 
-    @Test fun `inline editor saves a pending range comment and publishes only after inline confirmation`() {
+    @Test fun `inline editor saves a pending range comment and publishes only after popup confirmation`() {
         SwingUtilities.invokeAndWait {
             val saves = mutableListOf<ReviewDraft>(); val published = mutableListOf<String>()
             val code = "    first();\n    second();\n    third();"
@@ -30,9 +30,10 @@ class InlineCommentCardTest {
             assertEquals(6, saves.single().anchor?.endLine)
             assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Pending" })
             assertFalse(descendants(card).any { it is JTextArea })
+            val popup = TestCommentConfirmation(); card.confirmation = popup.show
             button(card, "Publish").doClick()
-            assertTrue(published.isEmpty())
-            button(card, "Publish comment").doClick()
+            assertTrue(published.isEmpty()); assertNotNull(popup.panel)
+            popup.click("Publish comment")
             assertEquals(listOf(saves.single().id), published)
             assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Publishing…" })
             assertFalse(button(card, "Publish").isEnabled)
@@ -64,9 +65,11 @@ class InlineCommentCardTest {
             var removed = 0; var cancelled = 0
             val saved = draft().copy(body = "Pending")
             val card = InlineCommentCard(saved, { null }, false, {}, { removed++ }, { error("Must not publish") }, {})
+            val popup = TestCommentConfirmation(); card.confirmation = popup.show
             button(card, "Delete").doClick()
-            assertEquals(0, removed)
-            descendants(card).filterIsInstance<JButton>().last { it.text == "Delete" }.doClick()
+            assertEquals(0, removed); assertNotNull(popup.panel)
+            popup.click("Cancel"); assertEquals(0, removed)
+            button(card, "Delete").doClick(); popup.click("Delete")
             assertEquals(1, removed)
             val fresh = InlineCommentCard(draft(), { null }, true, { error("Must not save") }, {}, { null }, { cancelled++ })
             assertFalse(button(fresh, "Suggest a change").isEnabled)

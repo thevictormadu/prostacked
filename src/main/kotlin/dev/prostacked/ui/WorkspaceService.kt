@@ -63,7 +63,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
     fun message(text: String) = change { it.copy(message = text) }
     fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
-    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, done: (T) -> Unit = {}) {
+    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancellation = Cancellation(); val token = cancellation
         change { it.copy(busy = true, aiReviewRunning = aiReview, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
@@ -73,7 +73,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             edt {
                 change { it.copy(busy = false, aiReviewRunning = false, analyzingThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, snapshot = it.snapshot?.takeIf { snap -> snap.pr.head == actualBranch }, assessments = emptyMap()) }
-                result.onSuccess(done)
+                result.onSuccess(done).onFailure(failed)
                 LocalFileSystem.getInstance().refresh(true)
             }
         }
@@ -317,6 +317,42 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (draft.state == DraftState.DRAFT) save(draft.ready())
         guarded("Publishing comment") { repo, current, _ ->
             PublishService(github(repo), store).publish(repo, current.pr, state.account, setOf(id))
+        }
+    }
+    /** The card confirms deletion and keeps its editor mounted until this result arrives. */
+    fun changePublishedComment(comment: ReviewComment, body: String?, done: (Result<ReviewComment?>) -> Unit) {
+        val repo = state.repository
+        val snapshot = state.snapshot
+        if (repo == null || snapshot == null || state.busy || state.offline) {
+            done(Result.failure(IllegalStateException("Reconnect and wait for the current operation before changing this comment."))); return
+        }
+        val current = snapshot.threads.flatMap { it.comments }.firstOrNull { it.id == comment.id }
+        if (current == null || current.body != comment.body) {
+            done(Result.failure(IllegalStateException("This comment changed. Reopen it before editing or deleting."))); return
+        }
+        val account = state.account
+        runTask(if (body == null) "Deleting published comment" else "Saving published comment", false, { token ->
+            runCatching {
+                token.check()
+                if (demo) error("Demo mode cannot edit or delete comments on GitHub.")
+                val after = PublishedCommentEditing(github(repo), store).change(repo, snapshot.pr.number, account, current, body)
+                // Cache refresh is best effort; a confirmed GitHub write must still update the visible card.
+                runCatching { Files.writeString(dataDir.resolve("cache/${key(repo.root)}-${snapshot.pr.number}.json"),
+                    json.toJson(snapshot.withPublishedComment(current, after))) }
+                after
+            }
+        }, failed = { done(Result.failure(it)) }) { result ->
+            result.onSuccess { after ->
+                val affected = snapshot.threads.filter { thread -> thread.comments.any { it.id == current.id } }.map { it.id }.toSet()
+                change { state ->
+                    if (state.repository == repo && state.snapshot?.pr?.number == snapshot.pr.number && state.account == account)
+                        state.copy(snapshot = state.snapshot.withPublishedComment(current, after), revision = state.revision + 1,
+                            assessments = state.assessments - affected, message = if (after == null) "Comment deleted from GitHub." else "Comment updated on GitHub.")
+                    else state
+                }
+            }
+            result.onFailure { message(it.message ?: "Could not update the published comment.") }
+            done(result)
         }
     }
     fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}) {

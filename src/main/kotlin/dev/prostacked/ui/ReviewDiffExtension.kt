@@ -96,7 +96,11 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                         if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
                     }, analyze = { if (active()) service.analyze(listOf(thread)) },
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
-                    dismiss = { if (active()) service.dismissAssessment(thread.id) })
+                    dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
+                    changeComment = { comment, body, done ->
+                        if (active()) service.changePublishedComment(comment, body, done)
+                        else done(Result.failure(IllegalStateException("Reopen this PR before changing a comment.")))
+                    })
                 threadPanels[thread.id] = body
                 attach(anchor, body)?.let { inlay ->
                     threads.add(inlay)

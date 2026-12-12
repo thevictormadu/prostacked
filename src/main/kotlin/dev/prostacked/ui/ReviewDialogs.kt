@@ -47,19 +47,30 @@ internal class ComposeDialog(private val service: WorkspaceService, private var 
 }
 internal class ThreadDialog(private val service: WorkspaceService, private val thread: ReviewThread) : DialogWrapper(service.project) {
     private val assessment = prose("")
+    private val commentCards = mutableListOf<PublishedReviewCommentCard>()
+    private val openedPr = service.state.snapshot?.pr?.number
+    private val openedRepo = service.state.repository
     private val unsubscribe: () -> Unit
     init {
         title = "${thread.path}:${thread.line ?: "outdated"} · ${if (thread.resolved) "Resolved" else "Open"} thread"
         setOKButtonText("Done"); init()
         unsubscribe = service.listen { state ->
+            val active = state.repository == openedRepo && state.snapshot?.pr?.number == openedPr
+            commentCards.forEach { it.updateActions(emptyList(), active && !state.busy && !state.offline) }
             assessment.text = state.assessments[thread.id]?.let { "AI assessment · ${it.verdict}\n${it.explanation}\n\nEvidence: ${it.evidence.joinToString()}\n\nSuggested reply:\n${it.suggestedReply}" }
                 ?: "Analyze this thread to evaluate whether the feedback applies."
         }
     }
     override fun createCenterPanel(): JComponent {
         val body = column(*thread.comments.map { comment ->
-            column(row(*listOfNotNull<JComponent>(JBLabel("${comment.author} · ${comment.createdAt}"),
-                comment.copilotSeverity?.takeIf { comment.isCopilotReview }?.let(::copilotSeverityBadge)).toTypedArray()), prose(comment.body))
+            val anchor = thread.line?.let { LineAnchor(service.state.snapshot!!.pr.headSha, thread.path, thread.side, thread.startLine ?: it, it) }
+            PublishedReviewCommentCard(comment, anchor, null, hasKnownAiOrigin(comment, service.drafts()), emptyList(),
+                { javax.swing.UIManager.getColor("Panel.background") }, service.state.account,
+                { current, value, done ->
+                    if (service.state.repository == openedRepo && service.state.snapshot?.pr?.number == openedPr)
+                        service.changePublishedComment(current, value, done)
+                    else done(Result.failure(IllegalStateException("Reopen this PR before changing a comment.")))
+                }).also { commentCards.add(it) }
         }.toTypedArray(), assessment)
         return JPanel(BorderLayout()).apply {
             preferredSize = Dimension(760, 520)

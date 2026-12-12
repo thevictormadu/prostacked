@@ -21,6 +21,7 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
     fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
     val foreground = hex(UIManager.getColor("Label.foreground") ?: JBColor.BLACK)
     val muted = hex(JBColor(0x73767C, 0x8B8D98))
+    val codeBackground = hex(JBColor(0xEFF0F2, 0x343639))
     val removed = hex(JBColor(0xFFEBE9, 0x482B30))
     val added = hex(JBColor(0xDAFBE1, 0x253F2D))
     val renderer = HtmlRenderer.builder().escapeHtml(true).sanitizeUrls(true).nodeRendererFactory { context ->
@@ -58,7 +59,7 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
         child = next
     }
     val body = renderer.render(document).replace(Regex("<img[^>]*>"), "[image]")
-    return "<html><head><style>body { color: $foreground; margin: 0; } p { margin-top: 4px; margin-bottom: 8px; } td { color: $foreground; } a { color: #6c9cfa; }</style></head><body>$body</body></html>"
+    return "<html><head><style>body { color: $foreground; margin: 0; } p { margin-top: 4px; margin-bottom: 8px; } td { color: $foreground; } code { font-family: monospace; background-color: $codeBackground; } pre { background-color: $codeBackground; padding: 8px; margin-top: 6px; margin-bottom: 8px; } a { color: #6c9cfa; }</style></head><body>$body</body></html>"
 }
 
 internal fun inlineCommentBody(markdown: String, original: String?, anchor: LineAnchor?) = JEditorPane("text/html", "").apply {

@@ -43,6 +43,17 @@ class ReviewStore(private val directory: Path) {
         check(items.none { it.id == draft.id && it.state in setOf(DraftState.PUBLISHED, DraftState.PUBLISHING) }) { "Cannot discard a published or in-flight comment." }
         items.removeAll { it.id == draft.id }; write(path, items)
     }
+    /** Only called after GitHub confirms an edit or deletion; retain publication identity on edits. */
+    fun reconcilePublishedComment(account: String, repo: String, pr: Int, before: ReviewComment, after: ReviewComment?) = access(account, repo, pr) { path, items ->
+        val updated = items.mapNotNull { draft ->
+            if (draft.state == DraftState.PUBLISHED && draft.account == before.author && draft.marker in before.body) {
+                after?.let { draft.copy(body = editablePublishedBody(it.body)) }
+            } else if (after == null && draft.kind == DraftKind.REPLY && draft.replyTo == before.id && draft.state != DraftState.PUBLISHED) {
+                draft.copy(state = DraftState.NEEDS_RECHECK, error = "The comment you were replying to was deleted. Review this draft before publishing.")
+            } else draft
+        }
+        if (updated != items) write(path, updated)
+    }
     fun invalidate(account: String, repo: String, pr: Int, head: String) = access(account, repo, pr) { path, items ->
         val updated = items.map { d ->
             if (d.anchor != null && d.anchor.commit != head && d.state !in setOf(DraftState.PUBLISHED, DraftState.PUBLISHING))

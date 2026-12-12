@@ -30,7 +30,7 @@ class FeedbackActionsTest {
             assertTrue(links().all { !it.isEnabled })
             view.update(Assessment(thread.id, "Recommended fix", "The percentage must be applied to the subtotal.", listOf("Pricing.kt:6"), "Thanks, I will correct it."),
                 false, false, false, false, "Changes are local and uncommitted.")
-            assertTrue(children(view).filterIsInstance<JTextArea>().any { it.text.contains("Pricing.kt:6") && it.text.contains("local and uncommitted") })
+            assertTrue(children(view).filterIsInstance<JEditorPane>().any { it.text.contains("Pricing.kt:6") && it.text.contains("local and uncommitted") })
             view.setSize(620, 380)
             fun layout(root: Container) { root.doLayout(); root.components.filterIsInstance<Container>().forEach(::layout) }
             repeat(3) { layout(view) }
@@ -57,11 +57,12 @@ class FeedbackActionsTest {
             val view = PublishedReviewThreadCard(thread, LineAnchor("head", "a.kt", DiffSide.RIGHT, 1, 1), { "code" }, emptySet(), { Color.WHITE }, {}, {}, dismiss = { dismissed++ })
             view.update(Assessment("thread", "Needs context", "Need more information", emptyList(), "Could you clarify?"), false, false, false, false, null)
             fun click(text: String) = children(view).filterIsInstance<JButton>().single { it.text == text }.doClick()
+            val popup = TestCommentConfirmation(); view.confirmation = popup.show
             click("Dismiss"); assertEquals(0, dismissed)
-            assertTrue(children(view).filterIsInstance<JTextArea>().any { it.text.contains("reply draft and local edits will be kept") })
-            click("Cancel"); assertEquals(0, dismissed)
-            assertFalse(children(view).filterIsInstance<JButton>().any { it.text == "Dismiss assessment" })
-            click("Dismiss"); click("Dismiss assessment"); assertEquals(1, dismissed)
+            assertContains(popup.text(), "drafted reply and local code changes will be kept")
+            popup.click("Cancel"); assertEquals(0, dismissed); assertNull(popup.panel)
+            assertFalse(children(view).filterIsInstance<JButton>().any { it.text == "Cancel" })
+            click("Dismiss"); popup.click("Dismiss"); assertEquals(1, dismissed)
         }
     }
     private fun children(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) children(it) else emptyList() }
