@@ -30,13 +30,23 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         val chosen = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             add(JBLabel("Layers · bottom to top"), BorderLayout.NORTH)
             add(JBScrollPane(layers))
-            add(row(button("↑") { move(-1) }, button("↓") { move(1) }, button("Remove") {
-                layers.selectedValuesList.forEach(layerModel::removeElement); refreshBranches()
-            }), BorderLayout.SOUTH)
+            add(JPanel(java.awt.GridLayout(1, 3, JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(button("↑") { move(-1) }); add(button("↓") { move(1) })
+                add(button("Remove") {
+                    layers.selectedValuesList.forEach(layerModel::removeElement); refreshBranches()
+                })
+            }, BorderLayout.SOUTH)
         }
-        add(JSplitPane(JSplitPane.HORIZONTAL_SPLIT, JPanel(BorderLayout()).apply {
-            add(JBLabel("Local branches"), BorderLayout.NORTH); add(JBScrollPane(available)); add(add, BorderLayout.SOUTH)
-        }, chosen).apply { resizeWeight = 0.5; dividerLocation = 280 })
+        // Equal columns with a theme-neutral gutter; no Swing split-pane handle or painted divider.
+        add(JPanel(java.awt.GridLayout(1, 2, JBUI.scale(12), 0)).apply {
+            isOpaque = false
+            add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+                add(JBLabel("Local branches"), BorderLayout.NORTH)
+                add(JBScrollPane(available)); add(add, BorderLayout.SOUTH)
+            })
+            add(chosen)
+        })
         add(column(error, JBLabel(if (singleLayer) "Adds a layer above the stack's top branch and checks it out."
             else "New names create branches. Creating the stack checks out its top layer.")), BorderLayout.SOUTH)
         available.selectionMode = ListSelectionModel.SINGLE_SELECTION
