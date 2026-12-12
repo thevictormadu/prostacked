@@ -81,9 +81,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         group.addSeparator()
         action("Review with AI", "Ask AI to review the PR changes and save suggested comments locally. Inspect them in Review unpublished comments before publishing.",
             aiAnimation.icon, { !it.busy && !it.offline }) { service.reviewWithAi() }
-        action("Analyze feedback", "Ask Copilot to assess unresolved review comments, explain whether the feedback applies, and suggest replies. Open a conversation to see its assessment; this does not edit code or publish replies.",
-            AllIcons.Actions.Find, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> !thread.resolved } == true }) {
-            service.state.snapshot?.let { service.analyze(it.threads.filterNot(ReviewThread::resolved)) }
+        action("Analyze feedback", "Use AI to analyze all published review conversations against the PR and relevant codebase, explain whether feedback applies, and save editable reply drafts. Local drafts are not analyzed; nothing is published or fixed automatically.",
+            ProStackedIcons.ReviewAi, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> thread.comments.isNotEmpty() } == true }) {
+            service.state.snapshot?.let { service.analyze(it.threads) }
         }
         action("Request review", "Choose GitHub users or teams and send them a request to review this pull request.",
             AllIcons.General.User, { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && !it.snapshot.pr.draft }) { actions.requestReview() }

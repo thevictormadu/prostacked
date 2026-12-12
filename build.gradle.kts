@@ -68,3 +68,12 @@ tasks.register<JavaExec>("benchmarkReviewLoading") {
     mainClass.set("dev.prostacked.core.ReviewLoadingBenchmark")
     doFirst { args(providers.gradleProperty("liveRoot").get(), providers.gradleProperty("livePr").get()) }
 }
+
+// Explicit opt-in: analyze existing GitHub conversations with real AI; no edits or publication.
+tasks.register<JavaExec>("liveFeedbackIntegration") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.prostacked.core.LiveFeedbackSmoke")
+    doFirst { args(providers.gradleProperty("liveRoot").get(), providers.gradleProperty("livePr").get(),
+        layout.buildDirectory.dir("reports/live-feedback").get().asFile.absolutePath) }
+}

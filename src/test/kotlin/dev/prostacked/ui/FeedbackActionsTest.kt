@@ -1,0 +1,53 @@
+package dev.prostacked.ui
+
+import dev.prostacked.core.*
+import org.junit.jupiter.api.Test
+import java.awt.Color
+import java.awt.Component
+import java.awt.Container
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import javax.swing.*
+import kotlin.test.*
+
+class FeedbackActionsTest {
+    @Test fun `published thread exposes four independent actions and inline AI assessment`() {
+        SwingUtilities.invokeAndWait {
+            val calls = mutableListOf<String>()
+            val thread = ReviewThread("thread", "Pricing.kt", 6, null, DiffSide.RIGHT, false, false,
+                listOf(ReviewComment(1, "comment", "reviewer", "This subtracts cents instead of applying the percentage discount.", "", "2026-12-12T12:00:00Z")), true, true)
+            val view = PublishedReviewThreadCard(thread, LineAnchor("head", thread.path, DiffSide.RIGHT, 6, 6), { "return subtotal - discount" }, emptySet(), { Color.WHITE },
+                { calls.add("reply") }, { calls.add("analyze") }, { calls.add("fix") }, { calls.add("resolve") })
+            fun links() = children(view).filterIsInstance<JButton>()
+            listOf("Analyze", "Fix", "Reply", "Resolve").forEach { label -> links().single { it.text == label }.doClick() }
+            assertEquals(listOf("analyze", "fix", "reply", "resolve"), calls)
+            assertNotNull(links().single { it.text == "Analyze" }.icon)
+            assertNull(links().single { it.text == "Reply" }.icon)
+            view.update(null, true, false, true, false, null)
+            assertFalse(links().single { it.text == "Analyzing…" }.isEnabled)
+            assertTrue(links().all { !it.isEnabled })
+            view.update(Assessment(thread.id, "Recommended fix", "The percentage must be applied to the subtotal.", listOf("Pricing.kt:6"), "Thanks, I will correct it."),
+                false, false, false, false, "Changes are local and uncommitted.")
+            assertTrue(children(view).filterIsInstance<JTextArea>().any { it.text.contains("Pricing.kt:6") && it.text.contains("local and uncommitted") })
+            view.setSize(620, 380)
+            fun layout(root: Container) { root.doLayout(); root.components.filterIsInstance<Container>().forEach(::layout) }
+            repeat(3) { layout(view) }
+            val image = BufferedImage(view.width, view.height, BufferedImage.TYPE_INT_RGB)
+            val graphics = image.createGraphics(); view.paint(graphics); graphics.dispose()
+            val path = Path.of("build/reports/ui/feedback-actions.png"); Files.createDirectories(path.parent); ImageIO.write(image, "png", path.toFile())
+        }
+    }
+    @Test fun `resolve is disabled when permission is absent and offline actions cannot run`() {
+        SwingUtilities.invokeAndWait {
+            val thread = ReviewThread("thread", "a.kt", 1, null, DiffSide.RIGHT, false, false,
+                listOf(ReviewComment(1, "comment", "reviewer", "Feedback", "", "")))
+            val view = PublishedReviewThreadCard(thread, LineAnchor("head", "a.kt", DiffSide.RIGHT, 1, 1), { "code" }, emptySet(), { Color.WHITE }, {}, {})
+            assertFalse(children(view).filterIsInstance<JButton>().single { it.text == "Resolve" }.isEnabled)
+            view.update(null, false, true, false, false, null)
+            assertTrue(children(view).filterIsInstance<JButton>().all { !it.isEnabled })
+        }
+    }
+    private fun children(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) children(it) else emptyList() }
+}

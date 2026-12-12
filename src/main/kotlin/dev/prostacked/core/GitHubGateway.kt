@@ -125,24 +125,24 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
     fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
     open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
-    private val commentFields = "nodes { databaseId id author { login } body url createdAt } pageInfo { hasNextPage endCursor }"
+    private val commentFields = "nodes { databaseId id author { login } body url createdAt pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
     fun threads(repo: Repository, number: Int): List<ReviewThread> {
         val result = mutableListOf<ReviewThread>(); var cursor: String? = null
         do {
-            val query = "query(\$owner:String!,\$name:String!,\$number:Int!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){reviewThreads(first:100,after:\$cursor){nodes{id path line startLine diffSide isResolved isOutdated comments(first:100){$commentFields}} pageInfo{hasNextPage endCursor}}}}}"
+            val query = "query(\$owner:String!,\$name:String!,\$number:Int!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){reviewThreads(first:100,after:\$cursor){nodes{id path line startLine diffSide isResolved isOutdated viewerCanResolve viewerCanUnresolve comments(first:100){$commentFields}} pageInfo{hasNextPage endCursor}}}}}"
             val connection = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "number" to number, "cursor" to cursor))
                 .child("repository").child("pullRequest").child("reviewThreads")
             connection.items("nodes").forEach { t ->
                 var comments = t.child("comments")
                 val values = mutableListOf<ReviewComment>()
                 while (true) {
-                    values.addAll(comments.items("nodes").map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt")) })
+                    values.addAll(comments.items("nodes").filter { it.child("pullRequestReview").str("state") != "PENDING" }.map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt")) })
                     if (!comments.child("pageInfo").bool("hasNextPage")) break
                     comments = graphql("query(\$id:ID!,\$cursor:String){node(id:\$id){... on PullRequestReviewThread{comments(first:100,after:\$cursor){$commentFields}}}}",
                         objectOf("id" to t.str("id"), "cursor" to comments.child("pageInfo").str("endCursor"))).child("node").child("comments")
                 }
                 result.add(ReviewThread(t.str("id"), t.str("path"), t.int("line").takeIf { it > 0 }, t.int("startLine").takeIf { it > 0 },
-                    if (t.str("diffSide") == "LEFT") DiffSide.LEFT else DiffSide.RIGHT, t.bool("isResolved"), t.bool("isOutdated"), values))
+                    if (t.str("diffSide") == "LEFT") DiffSide.LEFT else DiffSide.RIGHT, t.bool("isResolved"), t.bool("isOutdated"), values, t.bool("viewerCanResolve"), t.bool("viewerCanUnresolve")))
             }
             cursor = connection.child("pageInfo").str("endCursor").takeIf { connection.child("pageInfo").bool("hasNextPage") }
         } while (cursor != null)
@@ -150,7 +150,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         // REST exposes Copilot provenance/severity; GraphQL supplies thread grouping and anchors.
         // Optional metadata must never prevent the underlying review conversations from loading.
         val metadata = runCatching { reviewComments(repo, number).associateBy { it.id } }.getOrDefault(emptyMap())
-        return result.map { thread -> thread.copy(comments = thread.comments.map { comment ->
+        return result.filter { it.comments.isNotEmpty() }.map { thread -> thread.copy(comments = thread.comments.map { comment ->
             val details = metadata[comment.id]
             comment.copy(isCopilotReview = details?.isCopilotReview == true, copilotSeverity = details?.copilotSeverity)
         }) }

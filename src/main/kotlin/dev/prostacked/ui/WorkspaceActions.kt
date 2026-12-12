@@ -102,7 +102,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val group = object : DefaultActionGroup("More pull request actions", true), TooltipDescriptionProvider {
             init {
                 templatePresentation.icon = AllIcons.Actions.MoreHorizontal
-                templatePresentation.description = "Open GitHub, change the PR state, inspect local changes, or create replies from Copilot assessments."
+                templatePresentation.description = "Open GitHub, change the PR state, inspect local changes, or undo an AI fix session."
             }
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.state.snapshot != null }
@@ -144,16 +144,10 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                 val git = service.git(); git.git("diff", "HEAD") + "\n\nUntracked files:\n" + git.git("ls-files", "--others", "--exclude-standard")
             }) { showText(project, "Local changes · not published", it) }
         }
-        item("Undo Copilot fix session…", "Restore files changed by the current Copilot fix session. Later manual edits are protected.", available = { !it.busy && !it.offline }) {
-            if (confirm(project, "Undo Copilot session", "Restore files changed by this fix session? Undo is refused if you edited those files afterward.", "Undo session")) service.undoFix()
+        item("Undo AI fix session…", "Restore files changed by the current AI fix session. Later manual edits are protected.", available = { !it.busy && !it.offline }) {
+            if (confirm(project, "Undo AI fix session", "Restore files changed by this fix session? Undo is refused if you edited those files afterward.", "Undo session")) service.undoFix()
         }
         group.addSeparator()
-        item("Draft replies to analyzed threads…", "Preview Copilot's suggested replies and save them as unpublished comments.",
-            available = { state -> !state.busy && state.snapshot?.threads?.any { state.assessments[it.id]?.suggestedReply?.isNotBlank() == true } == true }) { snapshot ->
-            val selected = snapshot.threads.filter { service.state.assessments[it.id]?.suggestedReply?.isNotBlank() == true }
-            if (confirm(project, "Generate unpublished replies", selected.joinToString("\n\n") { "${it.path}\n${service.state.assessments.getValue(it.id).suggestedReply}" }, "Create ${selected.size} drafts"))
-                selected.forEach { t -> service.save(service.newDraft(DraftKind.REPLY, service.state.assessments.getValue(t.id).suggestedReply, thread = t, ai = true)) }
-        }
         return group
     }
     fun createPr() {

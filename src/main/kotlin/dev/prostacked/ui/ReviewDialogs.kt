@@ -52,7 +52,7 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
         title = "${thread.path}:${thread.line ?: "outdated"} · ${if (thread.resolved) "Resolved" else "Open"} thread"
         setOKButtonText("Done"); init()
         unsubscribe = service.listen { state ->
-            assessment.text = state.assessments[thread.id]?.let { "Copilot assessment · ${it.verdict}\n${it.explanation}\n\nEvidence: ${it.evidence.joinToString()}\n\nSuggested reply:\n${it.suggestedReply}" }
+            assessment.text = state.assessments[thread.id]?.let { "AI assessment · ${it.verdict}\n${it.explanation}\n\nEvidence: ${it.evidence.joinToString()}\n\nSuggested reply:\n${it.suggestedReply}" }
                 ?: "Analyze this thread to evaluate whether the feedback applies."
         }
     }
@@ -66,14 +66,9 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
             add(JBScrollPane(body))
             add(column(row(button("Reply") { ComposeDialog(service, service.newDraft(DraftKind.REPLY, "", thread = thread)).show() },
                 button("Analyze") { service.analyze(listOf(thread)) },
-                button("Fix with Copilot") { close(OK_EXIT_CODE); service.fix(thread) },
-                button("Draft reply") {
-                    val a = service.state.assessments[thread.id]
-                    if (a == null) service.analyze(listOf(thread)) { service.state.assessments[thread.id]?.let { ComposeDialog(service, service.newDraft(DraftKind.REPLY, it.suggestedReply, thread = thread, ai = true)).show() } }
-                    else ComposeDialog(service, service.newDraft(DraftKind.REPLY, a.suggestedReply, thread = thread, ai = true)).show()
-                }), row(button(if (thread.resolved) "Reopen thread" else "Resolve thread") {
+                button("Fix with AI") { close(OK_EXIT_CODE); service.fix(thread) }), row(button(if (thread.resolved) "Reopen thread" else "Resolve thread") {
                     if (confirm(service.project, "Update thread", "${if (thread.resolved) "Reopen" else "Resolve"} this conversation on GitHub?", "Update thread")) {
-                        close(OK_EXIT_CODE); service.guarded("Updating review thread") { _, _, _ -> service.github().resolve(thread) }
+                        close(OK_EXIT_CODE); service.resolveFeedback(thread)
                     }
                 })), BorderLayout.SOUTH)
         }

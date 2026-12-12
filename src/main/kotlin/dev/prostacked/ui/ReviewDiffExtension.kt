@@ -42,6 +42,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     private val cards = linkedMapOf<String, Mount>()
     private val unsaved = mutableSetOf<String>()
     private val threads = mutableListOf<Inlay<*>>()
+    private val threadPanels = mutableMapOf<String, PublishedReviewThreadCard>()
     private var shownThreads: List<ReviewThread>? = null
     private var shownAiComments = emptySet<Long>()
     private val gutters = mutableMapOf<Editor, Pair<CommentTarget, RangeHighlighter>>()
@@ -72,7 +73,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     fun reinstall() {
         if (disposed) return
         cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose); it.inlay = null }
-        threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); shownThreads = null
+        threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); threadPanels.clear(); shownThreads = null
         gutters.keys.toList().forEach(::clearGutter)
         synchronize()
     }
@@ -84,7 +85,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         val allDrafts = service.drafts()
         val knownAiComments = published.flatMap { it.comments }.filter { hasKnownAiOrigin(it, allDrafts) }.map { it.id }.toSet()
         if (shownThreads != published || shownAiComments != knownAiComments) {
-            threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); shownThreads = published
+            threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); threadPanels.clear(); shownThreads = published
             shownAiComments = knownAiComments
             published.forEach { thread ->
                 val anchor = LineAnchor(snapshot.pr.headSha, thread.path, thread.side, thread.startLine ?: thread.line!!, thread.line!!)
@@ -93,12 +94,19 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     { editor(anchor.side)?.colorsScheme?.defaultBackground ?: com.intellij.ui.JBColor.PanelBackground },
                     reply = {
                         if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
-                    }, analyze = { if (active()) review.thread(thread) })
+                    }, analyze = { if (active()) service.analyze(listOf(thread)) },
+                    fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) })
+                threadPanels[thread.id] = body
                 attach(anchor, body)?.let { inlay ->
                     threads.add(inlay)
                     body.resized = { SwingUtilities.invokeLater { if (inlay.isValid) inlay.update() } }
                 }
             }
+        }
+        threadPanels.forEach { (id, panel) ->
+            val state = service.state
+            panel.update(state.assessments[id], state.busy, state.offline, state.analyzingThread == id,
+                state.fixingThread == id, state.feedbackFixStatus[id], service.demo)
         }
         val stored = allDrafts.filter { draft ->
             needsLocalReviewCard(draft, snapshot) && when (draft.kind) {

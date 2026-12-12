@@ -32,7 +32,7 @@ enum class CopilotSeverity(val label: String) {
 }
 data class ReviewThread(val id: String, val path: String, val line: Int?, val startLine: Int?,
                         val side: DiffSide, val resolved: Boolean, val outdated: Boolean,
-                        val comments: List<ReviewComment>)
+                        val comments: List<ReviewComment>, val viewerCanResolve: Boolean? = null, val viewerCanUnresolve: Boolean? = null)
 enum class DiffSide { LEFT, RIGHT }
 data class LineAnchor(val commit: String, val path: String, val side: DiffSide,
                       val startLine: Int, val endLine: Int) {

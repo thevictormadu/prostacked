@@ -1,0 +1,85 @@
+package dev.prostacked.core
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.test.*
+
+class FeedbackAnalysisTest {
+    @TempDir lateinit var root: Path
+    private val response = """{"verdict":"Recommended fix","explanation":"The published calculation subtracts cents instead of a percentage.","evidence":["b.kt:1"],"suggestedReply":"Thanks. I will correct the percentage calculation and add a test."}"""
+    private fun fixture(): ReviewSnapshot {
+        val git = GitWorkspace(root, ProcessRunner())
+        git.git("init", "-b", "feature"); git.git("config", "user.email", "test@example.invalid"); git.git("config", "user.name", "Test")
+        Files.writeString(root.resolve("a.kt"), "PUBLISHED_FIRST\n")
+        Files.writeString(root.resolve("b.kt"), "PUBLISHED_SECOND_" + "x".repeat(1800) + "_FULL_END\n")
+        Files.createDirectories(root.resolve("tests")); Files.writeString(root.resolve("tests/RelatedTest.kt"), "related code")
+        git.git("add", "."); git.git("-c", "commit.gpgsign=false", "commit", "-m", "fixture")
+        val head = git.head()
+        val comment = ReviewComment(10, "comment", "reviewer", "Does this apply a percentage discount?", "", "")
+        val thread = ReviewThread("thread", "b.kt", 1, null, DiffSide.RIGHT, false, false, listOf(comment, comment.copy(id = 11, body = "Please check the tests as well.")))
+        return ReviewSnapshot(PullRequest(1, "Pricing PR", "Apply percentage discounts", "author", "feature", "main", head, head, "open", false, "", "id", "acme/app"),
+            listOf("a.kt", "b.kt").map { ChangedFile(it, null, "modified", 1, 1, "@@ -1 +1 @@\n-old\n+new") }, listOf(thread), emptyList(), emptyList(), head)
+    }
+    private fun runner(answer: String = response, inspect: (String) -> Unit = {}) = object : ProcessRunner() {
+        override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+            if (arguments.first() == "copilot") { inspect(input!!); return CommandResult(0, answer, "") }
+            return super.run(root, arguments, input, cancellation, timeout, onLine)
+        }
+    }
+    @Test fun `analysis uses complete PR published and local sources plus repository index regardless of file limit`() {
+        val snapshot = fixture(); Files.writeString(root.resolve("a.kt"), "LOCAL_ONLY_FIX")
+        var calls = 0
+        val provider: AiFeedbackProvider = CopilotRunner(root, runner(inspect = { prompt ->
+            calls++
+            listOf("PUBLISHED_FIRST", "PUBLISHED_SECOND_", "_FULL_END", "LOCAL_ONLY_FIX", "tests/RelatedTest.kt", "Please check the tests as well.", "Apply percentage discounts").forEach { assertContains(prompt, it) }
+            assertContains(prompt, "read tool"); assertContains(prompt, "Do not edit files")
+        }), root.resolve("receipt.json"), options = CopilotOptions(maxFiles = 1, maxFileCharacters = 1000))
+        val assessment = provider.analyze(snapshot, snapshot.threads.single(), Cancellation()) {}
+        assertEquals("Recommended fix", assessment.verdict); assertEquals(1, calls)
+        assertEquals("LOCAL_ONLY_FIX", Files.readString(root.resolve("a.kt")))
+        assertFalse(Files.exists(root.resolve("receipt.json")))
+    }
+    @Test fun `analysis rejects an unpublished thread and incomplete AI output`() {
+        val snapshot = fixture()
+        val provider = CopilotRunner(root, runner("{}"), root.resolve("receipt.json"))
+        assertFailsWith<IllegalArgumentException> { provider.analyze(snapshot, snapshot.threads.single().copy(id = "local-draft"), Cancellation()) {} }
+        assertFailsWith<IllegalArgumentException> { provider.analyze(snapshot, snapshot.threads.single(), Cancellation()) {} }
+    }
+    @Test fun `checkout edits made during analysis invalidate the result`() {
+        val snapshot = fixture()
+        val provider = CopilotRunner(root, runner(inspect = { Files.writeString(root.resolve("a.kt"), "User edited during analysis") }), root.resolve("receipt.json"))
+        assertFailsWith<IllegalStateException> { provider.analyze(snapshot, snapshot.threads.single(), Cancellation()) {} }
+        assertEquals("User edited during analysis", Files.readString(root.resolve("a.kt")))
+    }
+    @Test fun `provider fix contract applies local edits without committing`() {
+        val snapshot = fixture()
+        val answer = """{"edits":[{"path":"a.kt","before":"PUBLISHED_FIRST\n","after":"Fixed locally\n"}]}"""
+        val provider: AiFeedbackProvider = CopilotRunner(root, runner(answer), root.resolve("receipt.json"))
+        assertEquals(listOf("a.kt"), provider.fixFeedback(snapshot, snapshot.threads.single(), Cancellation()) {})
+        assertEquals("Fixed locally\n", Files.readString(root.resolve("a.kt")))
+        assertEquals(snapshot.localHead, GitWorkspace(root, ProcessRunner()).head())
+    }
+    @Test fun `reply drafts stay private and reanalysis preserves edited drafts without duplication`() {
+        val snapshot = fixture(); val thread = snapshot.threads.single()
+        val assessment = Assessment(thread.id, "Recommended fix", "Reason", listOf("b.kt:1"), "Suggested response")
+        val draft = feedbackReplyDraft("me", "acme/app", 1, thread, assessment, emptyList())!!
+        assertTrue(draft.aiGenerated); assertEquals(DraftState.DRAFT, draft.state); assertEquals(10L, draft.replyTo)
+        assertEquals(DraftKind.REPLY, draft.kind)
+        val edited = draft.edit("My own changes to this reply")
+        assertNull(feedbackReplyDraft("me", "acme/app", 1, thread, assessment, listOf(edited)))
+        assertEquals("My own changes to this reply", edited.body)
+    }
+    @Test fun `GitHub pending review comments are excluded and resolution permissions are retained`() {
+        val api = object : GitHubGateway(root, ProcessRunner()) {
+            override fun api(endpoint: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
+                if (endpoint == "graphql") return com.google.gson.JsonParser.parseString("""{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"thread","path":"a.kt","line":1,"diffSide":"RIGHT","isResolved":false,"isOutdated":false,"viewerCanResolve":true,"viewerCanUnresolve":false,"comments":{"nodes":[{"databaseId":1,"id":"published","author":{"login":"reviewer"},"body":"Published","pullRequestReview":{"state":"COMMENTED"}},{"databaseId":2,"id":"pending","author":{"login":"me"},"body":"Not published","pullRequestReview":{"state":"PENDING"}}],"pageInfo":{"hasNextPage":false}}}],"pageInfo":{"hasNextPage":false}}}}}}""")
+                return com.google.gson.JsonArray()
+            }
+        }
+        val thread = api.threads(Repository(root, "acme", "app"), 1).single()
+        assertEquals(listOf(1L), thread.comments.map { it.id }); assertEquals(true, thread.viewerCanResolve); assertEquals(false, thread.viewerCanUnresolve)
+    }
+}

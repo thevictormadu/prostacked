@@ -26,6 +26,8 @@ internal data class WorkspaceState(
     val reviewDetails: Boolean = false, val selectedDiffPath: String? = null,
     val aiReviewRunning: Boolean = false,
     val openingPr: PullRequest? = null,
+    val analyzingThread: String? = null, val fixingThread: String? = null,
+    val feedbackFixStatus: Map<String, String> = emptyMap(),
 )
 
 @Service(Service.Level.PROJECT)
@@ -51,6 +53,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         dev.prostacked.settings.ProStackedToolSettings.get().state.copilot.copy(),
         state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).path(repo.slug, it.number) }
             ?.let { ReviewAttachment.read(Path.of(it)) })
+    fun feedbackAi(repo: Repository = requireNotNull(state.repository)): AiFeedbackProvider = copilot(repo)
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
@@ -66,7 +69,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             val result = runCatching { token.check(); work(token) }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
             edt {
-                change { it.copy(busy = false, aiReviewRunning = false, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                change { it.copy(busy = false, aiReviewRunning = false, analyzingThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, snapshot = it.snapshot?.takeIf { snap -> snap.pr.head == actualBranch }, assessments = emptyMap()) }
                 result.onSuccess(done)
                 LocalFileSystem.getInstance().refresh(true)
@@ -316,19 +319,61 @@ internal class WorkspaceService(val project: Project) : Disposable {
     }
     fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
-        if (demo) {
-            change { it.copy(assessments = it.assessments + threads.associate { t -> t.id to Assessment(t.id, "Recommended fix", "The request body can be null before its fields are accessed.", listOf("src/AuthService.cs:8"), "Thanks for catching this. I'll add an explicit null guard and cover it with a test.") }) }; done(); return
-        }
-        task("Analyzing ${threads.size} review threads", { cancel ->
-            val results = mutableMapOf<String, Assessment>(); val errors = mutableListOf<String>()
-            threads.forEachIndexed { index, thread ->
-                cancel.check(); message("Analyzing ${index + 1}/${threads.size}: ${thread.path}")
-                runCatching { copilot(repo).analyze(snapshot, thread, cancel, ::message) }.onSuccess {
-                    results[thread.id] = it; change { old -> old.copy(assessments = old.assessments + (thread.id to it)) }
-                }.onFailure { errors.add("${thread.path}: ${it.message}") }
+        if (state.busy || state.offline) return
+        val account = state.account
+        val published = snapshot.threads.filter { candidate -> candidate.comments.isNotEmpty() && threads.any { it.id == candidate.id } }
+        if (published.isEmpty()) { message("There are no published review conversations to analyze."); return }
+        task("Analyzing ${published.size} review conversations with AI", { cancel ->
+            val provider = if (demo) null else feedbackAi(repo)
+            val errors = mutableListOf<String>()
+            published.forEachIndexed { index, thread ->
+                cancel.check()
+                change { it.copy(analyzingThread = thread.id, message = "Analyzing ${index + 1}/${published.size}: ${thread.path}") }
+                runCatching {
+                    if (demo) {
+                        repeat(4) { cancel.check(); Thread.sleep(100) }
+                        Assessment(thread.id, "Recommended fix", "The request can be null before its fields are accessed.",
+                            listOf("${thread.path}:${thread.line ?: 1}"), "Thanks for catching this. I'll add an explicit null guard and a regression test.")
+                    } else provider!!.analyze(snapshot, thread, cancel) { message("Analyzing ${index + 1}/${published.size} · $it") }
+                }.onSuccess { assessment ->
+                    edt {
+                        if (state.repository == repo && state.account == account && state.snapshot?.pr?.headSha == snapshot.pr.headSha &&
+                            state.snapshot?.pr?.number == snapshot.pr.number && state.snapshot?.threads?.any { it == thread } == true) {
+                            change { it.copy(assessments = it.assessments + (thread.id to assessment)) }
+                            feedbackReplyDraft(account, repo.slug, snapshot.pr.number, thread, assessment, drafts())?.let(::save)
+                        }
+                    }
+                }.onFailure {
+                    if (it is java.util.concurrent.CancellationException || it is ProcessCanceledException) throw it
+                    errors.add("${thread.path}: ${it.message}")
+                }
             }
             errors
-        }) { errors -> if (errors.isNotEmpty()) message(errors.joinToString("\n")); done() }
+        }) { errors ->
+            message(if (errors.isEmpty()) "Analyzed ${published.size} published conversations. AI reply drafts are saved locally; existing drafts were preserved."
+                else "Feedback analysis completed with issues:\n${errors.joinToString("\n")}")
+            done()
+        }
+    }
+    fun resolveFeedback(thread: ReviewThread) {
+        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
+        if (state.busy || state.offline) return
+        val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
+        if (!demo && (if (current.resolved) current.viewerCanUnresolve else current.viewerCanResolve) != true) {
+            message("GitHub has not granted permission to ${if (current.resolved) "reopen" else "resolve"} this thread. Refresh to recheck permissions."); return
+        }
+        val account = state.account
+        task(if (current.resolved) "Reopening review thread" else "Resolving review thread", { _ ->
+            if (!demo) git(repo).exclusive {
+                git(repo).ensureBranch(snapshot.pr)
+                val api = github(repo)
+                check(api.account() == account) { "GitHub account changed. Refresh before updating this thread." }
+                api.resolve(current)
+            }
+        }) {
+            change { state -> if (state.repository == repo && state.snapshot?.pr?.number == snapshot.pr.number)
+                state.copy(snapshot = state.snapshot.copy(threads = state.snapshot.threads.map { if (it.id == current.id) it.copy(resolved = !current.resolved) else it })) else state }
+        }
     }
     fun reviewWithAi() {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
@@ -353,15 +398,22 @@ internal class WorkspaceService(val project: Project) : Disposable {
 
     fun fix(thread: ReviewThread) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
-        if (demo) { message("Demo: a fix would edit the checked-out branch and remain uncommitted."); return }
-        FileDocumentManager.getInstance().saveAllDocuments()
-        task("Fixing feedback with Copilot", { token -> copilot(repo).fix(snapshot, thread, token, ::message) }) { receipt ->
-            change { it.copy(revision = it.revision + 1, message = "Changed ${receipt.edits.size} files locally. Inspect and commit them in Rider's Commit tool window. No tests were run.") }
+        if (state.busy || state.offline) return
+        val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
+        if (demo) { message("Demo: an AI fix would edit the checked-out branch and remain uncommitted."); return }
+        WriteIntentReadAction.run { FileDocumentManager.getInstance().saveAllDocuments() }
+        task("Fixing feedback with AI", { token ->
+            change { it.copy(fixingThread = current.id) }
+            feedbackAi(repo).fixFeedback(snapshot, current, token, ::message)
+        }) { paths ->
+            val status = "Changed ${paths.size} files locally. Inspect and test before committing. Not pushed; no tests were run."
+            change { if (it.repository == repo && it.snapshot?.pr?.headSha == snapshot.pr.headSha)
+                it.copy(revision = it.revision + 1, feedbackFixStatus = it.feedbackFixStatus + (current.id to status), message = status) else it }
         }
     }
     fun undoFix() {
         if (demo) return
-        task("Undoing Copilot session", { _ -> copilot().undo() }) { change { it.copy(revision = it.revision + 1) } }
+        task("Undoing AI fix session", { _ -> copilot().undo() }) { change { it.copy(revision = it.revision + 1) } }
     }
     override fun dispose() { cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
     companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
