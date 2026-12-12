@@ -87,7 +87,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); shownThreads = published
             published.forEach { thread ->
                 val anchor = LineAnchor(snapshot.pr.headSha, thread.path, thread.side, thread.startLine ?: thread.line!!, thread.line!!)
-                val body = column(*thread.comments.flatMap { listOf(JBLabel(it.author), markdownView(it.body)) }.toTypedArray(),
+                val body = column(*thread.comments.flatMap { listOf(JBLabel(it.author), inlineCommentBody(it.body, source(anchor), anchor)) }.toTypedArray(),
                     row(ActionLink("Reply").apply { addActionListener {
                         if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
                     } }, ActionLink("Analyze / fix feedback").apply { addActionListener { if (active()) review.thread(thread) } }))
@@ -135,7 +135,8 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                 check(active())
                 if (review.service.demo) "Demo mode: the comment remains unpublished."
                 else { review.service.publishSingleComment(value.id); null }
-            }, cancelNew = { removeCard(draft.id) })
+            }, cancelNew = { removeCard(draft.id) },
+            editorBackground = { editor(anchor.side)?.colorsScheme?.defaultBackground ?: com.intellij.ui.JBColor.PanelBackground })
         val mount = Mount(panel, anchor)
         cards[draft.id] = mount
         panel.resized = { SwingUtilities.invokeLater { if (!disposed) mount.inlay?.takeIf { it.isValid }?.update() } }

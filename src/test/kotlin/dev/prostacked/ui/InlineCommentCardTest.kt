@@ -23,6 +23,7 @@ class InlineCommentCardTest {
             button(card, "Suggest a change").doClick()
             val text = descendants(card).filterIsInstance<JTextArea>().single()
             assertEquals(suggestionMarkdown(code) + "\n", text.text)
+            text.text = "Please use the validated input.\n\n" + suggestionMarkdown("    first(validated);\n    second();\n    third();") + "\n\nThis also handles empty input."
             button(card, "Add comment").doClick()
             assertEquals(DraftState.DRAFT, saves.single().state)
             assertEquals(4, saves.single().anchor?.startLine)
@@ -78,7 +79,8 @@ class InlineCommentCardTest {
         card.setSize(640, 240)
         fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
         layout(card)
-        val image = BufferedImage(640, 240, BufferedImage.TYPE_INT_RGB)
+        card.setSize(640, card.preferredSize.height.coerceAtLeast(160)); layout(card)
+        val image = BufferedImage(card.width, card.height, BufferedImage.TYPE_INT_RGB)
         val g = image.createGraphics(); card.paint(g); g.dispose()
         val output = Path.of("build/reports/ui/$name.png"); Files.createDirectories(output.parent)
         ImageIO.write(image, "png", output.toFile())
