@@ -23,6 +23,10 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         cellRenderer = StackLayerRenderer(); selectionMode = ListSelectionModel.SINGLE_SELECTION; fixedCellWidth = 0
         emptyText.text = "Select a stack to see its layers"
     }
+    private val heading = JBLabel().apply {
+        font = font.deriveFont(java.awt.Font.BOLD, font.size2D + 1)
+        putClientProperty("html.disable", true)
+    }
     private val summary = JBLabel()
     private val progress = JBLabel()
     private val cancel = ActionLink("Cancel").apply { addActionListener { service.cancel() } }
@@ -61,7 +65,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         add(JPanel(BorderLayout()).apply {
             add(toolbar.component, BorderLayout.NORTH)
             add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(8))).apply {
-                border = JBUI.Borders.empty(6, 10, 8, 10); add(summary); add(progressRow); add(notice)
+                border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(notice)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
@@ -124,6 +128,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             rows.firstOrNull { it.branch == selection }?.let { list.setSelectedValue(it, false) }
         }
         val drafts = details?.layers?.count { it.draft == true }
+        heading.text = stack.number?.let { "#$it" } ?: "Local stack"
         summary.text = "${stack.layers.size} layers on ${stack.base}" + (drafts?.let { " · $it drafts" } ?: "")
         summary.foreground = JBColor.GRAY
         progressRow.isVisible = state.busy || state.stackDetailsError != null
