@@ -1,6 +1,7 @@
 package dev.prostacked.ui
 
 import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
@@ -36,9 +37,19 @@ internal class StackUnstackPanel(private val repo: Repository, private val previ
             add(JBLabel("${preview.stack.layers.size} layers on ${preview.stack.base}").apply { foreground = UIUtil.getContextHelpForeground() })
         }, BorderLayout.NORTH)
         val body = JPanel(VerticalLayout(JBUI.scale(3))).apply { isOpaque = false }
-        body.add(JBScrollPane(JBList(*preview.stack.layers.asReversed().map { it.branch + (it.pr?.let { n -> "  #$n" } ?: "") }.toTypedArray())).apply {
-            preferredSize = JBUI.size(500, (preview.stack.layers.size * 20 + 4).coerceAtMost(100))
-            border = JBUI.Borders.empty()
+        val layersBackground = JBColor.namedColor("ProStacked.StackLayers.background", JBColor(0xF2F3F5, 0x25272B))
+        val layers = JBList(*preview.stack.layers.asReversed().map { it.branch + (it.pr?.let { n -> "  #$n" } ?: "") }.toTypedArray()).apply {
+            background = layersBackground
+            fixedCellHeight = JBUI.scale(24)
+            border = JBUI.Borders.empty(6, 8)
+            accessibleContext.accessibleName = "Stack layers"
+        }
+        body.add(JBScrollPane(layers).apply {
+            background = layersBackground
+            viewport.background = layersBackground
+            preferredSize = JBUI.size(500, preview.stack.layers.size.coerceIn(1, 4) * 24 + 14)
+            border = JBUI.Borders.customLine(JBColor.border())
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
         })
         body.add(JBLabel("Tracking").apply { font = font.deriveFont(Font.BOLD); border = JBUI.Borders.emptyTop(6) })
         body.add(JCheckBox("Stop tracking this stack locally", true).apply { isEnabled = false; isOpaque = false })
