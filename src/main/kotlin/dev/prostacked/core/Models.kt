@@ -18,7 +18,7 @@ data class PullRequest(
     override fun toString() = "#$number  $title  ·  $head${if (draft) " · Draft" else ""}"
 }
 data class ChangedFile(val path: String, val previousPath: String?, val status: String,
-                       val additions: Int, val deletions: Int, val patch: String?) {
+                       val additions: Int, val deletions: Int, val patch: String?, val viewed: Boolean? = null) {
     override fun toString() = "$path  +$additions −$deletions"
 }
 data class ReviewComment(val id: Long, val nodeId: String, val author: String, val body: String,

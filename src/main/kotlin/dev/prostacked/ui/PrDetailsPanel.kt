@@ -118,11 +118,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         stateLabel.setPullRequest(s.pr)
         branches.text = "${s.pr.head} → ${s.pr.base}"; branches.toolTipText = branches.text
         count.text = "${s.files.size} changed ${if (s.files.size == 1) "file" else "files"}"
-        if (renderedPr != s.pr.number || renderedFiles != s.files) {
+        // Viewed flags do not affect the tree presentation; preserve expansion when they change.
+        val treeFiles = s.files.map { it.copy(viewed = null) }
+        if (renderedPr != s.pr.number || renderedFiles != treeFiles) {
             updatingTree = true
-            tree.model = DefaultTreeModel(changedFilesRoot(s.files))
+            tree.model = DefaultTreeModel(changedFilesRoot(treeFiles))
             var row = 0; while (row < tree.rowCount) { tree.expandRow(row); row++ }
-            renderedFiles = s.files; renderedPr = s.pr.number
+            renderedFiles = treeFiles; renderedPr = s.pr.number
             updatingTree = false
         }
         if (selectedFile()?.path != state.selectedDiffPath) {

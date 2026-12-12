@@ -38,6 +38,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     private val cache = WorkspaceCache(dataDir.resolve("workspaces"))
     val store = ReviewStore(dataDir.resolve("drafts"))
     private val editorFiles = mutableMapOf<ReviewTabKey, ReviewVirtualFile>()
+    private val demoViewedFiles = mutableMapOf<Int, MutableSet<String>>()
     private var initialized = false
     fun github(repo: Repository = requireNotNull(state.repository)) = GitHubGateway(repo.root, runner)
     fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
@@ -119,6 +120,21 @@ internal class WorkspaceService(val project: Project) : Disposable {
             Triple(pulls, stacks, snapshot)
         }) { (prs, stacks, snapshot) -> change { it.copy(pulls = prs, stacks = stacks, snapshot = snapshot, revision = it.revision + 1) } }
     }
+    fun refreshReview(key: ReviewTabKey) {
+        val previous = state.snapshotFor(key) ?: return
+        val repo = state.repository ?: return
+        if (state.busy || state.offline) return
+        if (demo) { change { it.copy(revision = it.revision + 1, message = "Demo PR refreshed") }; return }
+        task("Refreshing PR #${previous.pr.number}", { _ -> load(repo, previous.pr.number) }) { fresh ->
+            if (state.snapshotFor(key) == null) return@task
+            change { current ->
+                val selection = DiffFileNavigation(previous.files, current.selectedDiffPath)
+                    .selectionAfterRefresh(fresh.files, current.selectedDiffPath)
+                current.copy(snapshot = fresh, selectedDiffPath = selection, revision = current.revision + 1,
+                    assessments = if (fresh.pr.headSha == previous.pr.headSha) current.assessments else emptyMap())
+            }
+        }
+    }
     private fun load(repo: Repository, number: Int): ReviewSnapshot {
         val api = github(repo); val remotePr = api.pull(repo, number)
         val mergeBase = api.api("repos/${repo.slug}/compare/${remotePr.baseSha}...${remotePr.headSha}").obj().child("merge_base_commit").str("sha")
@@ -126,7 +142,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val pr = remotePr.copy(baseSha = mergeBase)
         git(repo).ensureBranch(pr)
         val activity = runCatching { api.activity(repo, number) }
-        val snapshot = ReviewSnapshot(pr, api.files(repo, number), api.threads(repo, number), api.conversation(repo, number), api.checks(repo, pr), git(repo).head(),
+        val snapshot = ReviewSnapshot(pr, api.files(repo, number, pr.headSha), api.threads(repo, number), api.conversation(repo, number), api.checks(repo, pr), git(repo).head(),
             activity.getOrNull(), activity.exceptionOrNull()?.message)
         store.invalidate(state.account, repo.slug, number, pr.headSha)
         Files.createDirectories(dataDir.resolve("cache"))
@@ -136,7 +152,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun openReview(pr: PullRequest) {
         val repo = state.repository ?: return
         if (demo) {
-            change { it.copy(snapshot = DemoData.snapshot(pr), stack = null, branch = pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary(); return
+            val snapshot = DemoData.snapshot(pr).let { it.copy(files = it.files.map { file -> file.copy(viewed = demoViewedFiles[pr.number]?.contains(file.path) == true) }) }
+            change { it.copy(snapshot = snapshot, stack = null, branch = pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary(); return
         }
         FileDocumentManager.getInstance().saveAllDocuments()
         task("Checking out ${pr.head}", { token ->
@@ -167,6 +184,35 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }) { branch -> change { it.copy(branch = branch, snapshot = null, assessments = emptyMap(), message = "Checked out $branch. Open its PR from Pull Requests to review.") } }
     }
     fun backToPullRequests() = change { it.copy(reviewDetails = false) }
+    fun setFileViewed(tab: ReviewTabKey, path: String, viewed: Boolean) {
+        val snapshot = state.snapshotFor(tab) ?: return
+        val repo = state.repository ?: return
+        val file = snapshot.files.firstOrNull { it.path == path } ?: return
+        if (state.busy || state.offline || file.viewed == null) return
+        fun apply() = change { current ->
+            val active = current.snapshotFor(tab)
+            if (active?.pr?.headSha != snapshot.pr.headSha) current else current.copy(
+                snapshot = active.copy(files = active.files.map { if (it.path == path) it.copy(viewed = viewed) else it }),
+                revision = current.revision + 1)
+        }
+        if (demo) {
+            val marked = demoViewedFiles.getOrPut(snapshot.pr.number) { mutableSetOf() }
+            if (viewed) marked.add(path) else marked.remove(path)
+            apply(); return
+        }
+        task(if (viewed) "Marking file viewed" else "Marking file unviewed", { _ ->
+            git(repo).exclusive {
+                git(repo).ensureBranch(snapshot.pr)
+                val api = github(repo)
+                check(api.account() == state.account) { "GitHub account changed. Reconnect first." }
+                check(api.pull(repo, snapshot.pr.number).headSha == snapshot.pr.headSha) { "PR changed. Refresh before marking this file viewed." }
+                api.viewed(snapshot.pr, path, viewed)
+                val updated = snapshot.copy(files = snapshot.files.map { if (it.path == path) it.copy(viewed = viewed) else it })
+                Files.createDirectories(dataDir.resolve("cache"))
+                Files.writeString(dataDir.resolve("cache/${key(repo.root)}-${snapshot.pr.number}.json"), json.toJson(updated))
+            }
+        }) { apply() }
+    }
     fun openSummary() { change { it.copy(reviewDetails = true) }; openTab(ReviewTabKind.SUMMARY) }
     fun openDiff(file: ChangedFile, focus: Boolean = false) {
         val snapshot = state.snapshot ?: return

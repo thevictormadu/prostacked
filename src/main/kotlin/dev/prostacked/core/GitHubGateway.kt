@@ -89,8 +89,31 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
             .checked("Fetch job log")
     }
 
-    fun files(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/files").map {
-        ChangedFile(it.str("filename"), it.str("previous_filename").ifBlank { null }, it.str("status"), it.int("additions"), it.int("deletions"), it.str("patch").ifBlank { null })
+    fun files(repo: Repository, number: Int, expectedHead: String? = null): List<ChangedFile> {
+        val rows = pages("repos/${repo.slug}/pulls/$number/files")
+        // Unknown is distinct from unviewed: a failed query must not silently clear checkmarks.
+        val viewed = runCatching { viewedFiles(repo, number, expectedHead) }.getOrDefault(emptyMap())
+        return rows.map {
+            ChangedFile(it.str("filename"), it.str("previous_filename").ifBlank { null }, it.str("status"), it.int("additions"), it.int("deletions"), it.str("patch").ifBlank { null }, viewed[it.str("filename")])
+        }
+    }
+    private fun viewedFiles(repo: Repository, number: Int, expectedHead: String?): Map<String, Boolean> {
+        val values = mutableMapOf<String, Boolean>(); var cursor: String? = null
+        do {
+            val query = "query(\$owner:String!,\$name:String!,\$number:Int!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){headRefOid files(first:100,after:\$cursor){nodes{path viewerViewedState}pageInfo{hasNextPage endCursor}}}}}"
+            val pr = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "number" to number, "cursor" to cursor))
+                .child("repository").child("pullRequest")
+            check(expectedHead == null || pr.str("headRefOid") == expectedHead) { "PR changed while loading viewed status. Refresh to reload." }
+            val connection = pr.child("files")
+            connection.items("nodes").forEach {
+                when (it.str("viewerViewedState")) {
+                    "VIEWED" -> values[it.str("path")] = true
+                    "UNVIEWED", "DISMISSED" -> values[it.str("path")] = false
+                }
+            }
+            cursor = connection.child("pageInfo").str("endCursor").takeIf { connection.child("pageInfo").bool("hasNextPage") }
+        } while (cursor != null)
+        return values
     }
     private fun comment(o: JsonObject) = ReviewComment(o.long("id"), o.str("node_id"), o.child("user").str("login"), o.str("body"), o.str("html_url"), o.str("created_at"))
     open fun reviewComments(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/comments").map(::comment)

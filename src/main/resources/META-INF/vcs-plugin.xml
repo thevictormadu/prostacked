@@ -1,0 +1,3 @@
+<!-- Newer Rider versions package the shared VCS classes in a separate plugin.
+     Older versions provide them in the platform, so this dependency is optional. -->
+<idea-plugin />

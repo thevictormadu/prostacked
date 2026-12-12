@@ -13,10 +13,12 @@ On this Mac:
 Or run Gradle directly:
 
 ```sh
-JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home ./gradlew runIde -Pdemo=true -PlocalPlatform=/Applications/Rider.app/Contents
+JAVA_HOME="$(/usr/libexec/java_home -v 21)" ./gradlew runIde -Pdemo=true -PlocalPlatform=/Applications/Rider.app/Contents
 ```
 
 This builds the plugin and launches a **separate sandboxed Rider** with the sample project and sample PR data. It does not install anything into your normal Rider profile. macOS may name the JVM process **Main**. First launch may show Rider onboarding/licensing screens; complete those yourself if prompted.
+
+The build requires an installed JDK 21. On macOS, the preview script finds it automatically when `JAVA_HOME` is unset. The build pins its Java toolchain separately from the bundled runtime used to run Rider. Additional Gradle options can be passed to the script, for example `./scripts/preview.sh --stacktrace`.
 
 After rebuilding the plugin, close the existing sandbox window before running the preview command again. Otherwise Rider can reuse the existing process and continue displaying the previous plugin UI.
 
@@ -30,6 +32,8 @@ Open **View → Tool Windows → ProStacked** if the tool window is hidden. Demo
 - **Pull Requests tab:** single-click selects; double-click checks out the PR branch, replaces the list with a changed-file tree, and opens Summary & Activity in the main editor. Right-click offers Checkout and Review, View Pull Request in Browser, and Copy Pull Request URL. Shift+F10 opens the same menu for the selected PR.
 - **Inside a PR:** the back-arrow icon returns to the PR list with search and filters preserved; it does not change the checkout. The icon toolbar above the file tree contains Copilot review, feedback analysis, review requests, merge, drafts, publication, and more actions. Tooltips identify every icon. Click the PR number beside the title to view it in your browser. Status badges keep the same colors in the list, changed-files header, and summary. The tree honors Rider's enabled project-view file-scope background colors for locally available paths; a background color is not automatically an indication that Git ignores a folder.
 - **Editor tabs:** Summary & Activity contains the description, commit/review/event history, conversations, and checks. Selecting a changed file opens a separate **Diff for Pull Request #…** tab. Selecting another file updates that diff tab. View Summary & Activity returns to the summary. Tabs for inactive checkouts cannot create comments.
+- **Diff toolbar:** Previous/Next file arrows and the `1/N files` picker navigate the changed files in the same order as the sidebar tree. Type in the picker to find a path. Refresh reloads the active PR's files, comments, and checks while keeping the selected file when available; in Local changes mode it reloads your working-tree edits. The header Refresh still reloads PRs and stacks together.
+- **Mark file viewed:** the checkbox loads your saved GitHub viewed state and retains it when navigating between files. Changes are reflected after GitHub confirms them. If viewed status cannot be loaded, the control reports that it is unavailable; refresh to retry. Demo mode remembers viewed files for the current demo session without contacting GitHub.
 - **Stacks tab:** double-click a stack to view its ordered layers. Double-click a layer **only checks out its branch**. Open its PR from Pull Requests when you want diff/comments.
 - A review becomes inactive when the checkout changes. Comments always target the published PR commit, with local edits displayed separately.
 - Select lines in a published diff and right-click to add a multiline comment or code suggestion. Click an inline conversation to reply, analyze, fix, or draft a response.
@@ -39,7 +43,7 @@ Open **View → Tool Windows → ProStacked** if the tool window is hidden. Demo
 
 ## Run against a real repository
 
-Requirements: Rider 2026.1.4+, JDK 21+, Git, and authenticated GitHub CLI. GitHub.com repositories are supported. Optional stack operations require the native `github/gh-stack` CLI extension; AI actions require an installed and authenticated GitHub Copilot CLI.
+Requirements: Rider 2026.1.4+, an installed JDK 21, Git, and authenticated GitHub CLI. GitHub.com repositories are supported. Optional stack operations require the native `github/gh-stack` CLI extension; AI actions require an installed and authenticated GitHub Copilot CLI.
 
 ```sh
 gh auth login

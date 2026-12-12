@@ -10,6 +10,8 @@
 6. Click the inline thread → Analyze; inspect the sample assessment and generate a private reply.
 7. Switch the native diff between side-by-side and unified views. Check comment locations.
 8. Resize the window and exercise keyboard list navigation and Enter to open/check out.
+9. In the diff toolbar, navigate Previous/Next file and use the `1/N files` picker; confirm the sidebar selection follows, first/last arrows disable at the boundaries, and typing in the picker finds paths. The native previous/next difference arrows should still navigate changes within a file. Refresh the PR and confirm the selected file remains selected; in Local changes mode, edit a file and refresh to reload its working-tree diff. Switch checkout and confirm navigation and refresh disable in the old tab.
+10. Mark a demo file viewed, navigate to another file and back, refresh, and reopen the same PR; its checkbox must remain checked. Unmark it and repeat. In a disposable real PR, confirm both marking and unmarking match GitHub after refresh/reopening. A failed save must retain the previous confirmed state, and unavailable viewed metadata must disable the checkbox instead of reporting every file unviewed.
 
 ### PR browser redesign
 
