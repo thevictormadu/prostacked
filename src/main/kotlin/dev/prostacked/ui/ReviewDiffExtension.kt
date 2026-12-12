@@ -43,6 +43,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     private val unsaved = mutableSetOf<String>()
     private val threads = mutableListOf<Inlay<*>>()
     private val threadPanels = mutableMapOf<String, PublishedReviewThreadCard>()
+    private var navigatedRequest: String? = null
     private var shownThreads: List<ReviewThread>? = null
     private var shownAiComments = emptySet<Long>()
     private val gutters = mutableMapOf<Editor, Pair<CommentTarget, RangeHighlighter>>()
@@ -133,6 +134,22 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                 active() && !service.state.busy && !service.state.offline)
         }
         cards.values.forEach { if (it.inlay?.isValid != true) it.inlay = attach(it.anchor, it.panel) }
+        navigateToComment()
+    }
+    private fun navigateToComment() {
+        val target = review.service.state.reviewCommentTarget ?: return
+        if (target.requestId == navigatedRequest || target.path != review.file.path || target.commit != review.snapshot.pr.headSha) return
+        val e = editor(target.side) ?: return
+        val line = displayLine(target.side, target.line)
+        if (e.isDisposed || line !in 0 until e.document.lineCount) return
+        navigatedRequest = target.requestId
+        SwingUtilities.invokeLater {
+            if (active() && !e.isDisposed && review.service.state.reviewCommentTarget == target) {
+                val position = LogicalPosition(line, 0)
+                e.caretModel.moveToLogicalPosition(position)
+                e.scrollingModel.scrollTo(position, ScrollType.CENTER)
+            }
+        }
     }
     private fun source(anchor: LineAnchor): String? {
         if (anchor.side != DiffSide.RIGHT) return null

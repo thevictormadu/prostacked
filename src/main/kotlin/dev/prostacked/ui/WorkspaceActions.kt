@@ -21,7 +21,8 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val repository = service.state.repository ?: return
         val account = service.state.account
         val snapshot = service.state.snapshot ?: return
-        val candidates = service.drafts().filter { d -> d.state != DraftState.PUBLISHED && when {
+        val originalDrafts = service.drafts()
+        val candidates = originalDrafts.filter { d -> d.state != DraftState.PUBLISHED && when {
             includeUnpublished -> true
             ids.isEmpty() -> d.state == DraftState.READY
             else -> d.id in ids
@@ -80,7 +81,15 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                     null
                 }
             }
-        }, close = { popup.cancel() })
+        }, close = { popup.cancel() }, deleteDraft = { draft ->
+            val expected = originalDrafts.firstOrNull { it.id == draft.id }
+            when {
+                !current() -> "The PR changed or an operation is running. Reopen Submit review before deleting this draft."
+                expected == null || service.drafts().none { it == expected } ->
+                    "This draft changed. Reopen Submit review to see its latest version before deleting it."
+                else -> { service.remove(expected); null }
+            }
+        })
         popup = com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.summary)
             .setRequestFocus(true).setFocusable(true).setResizable(true)
             .setCancelOnClickOutside(true).setCancelKeyEnabled(true).createPopup()

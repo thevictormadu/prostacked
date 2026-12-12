@@ -26,6 +26,7 @@ internal data class WorkspaceState(
     val branch: String = "", val busy: Boolean = false, val message: String = "Choose a repository, then refresh.",
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
     val reviewDetails: Boolean = false, val selectedDiffPath: String? = null,
+    val reviewCommentTarget: ReviewCommentTarget? = null,
     val aiReviewRunning: Boolean = false,
     val openingPr: PullRequest? = null,
     val analyzingThread: String? = null, val fixingThread: String? = null,
@@ -274,10 +275,17 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }) { apply() }
     }
     fun openSummary() { change { it.copy(reviewDetails = true) }; openTab(ReviewTabKind.SUMMARY) }
-    fun openDiff(file: ChangedFile, focus: Boolean = false) {
+    fun openReviewThread(thread: ReviewThread) {
+        val snapshot = state.snapshot ?: return
+        val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
+        val file = snapshot.files.firstOrNull { it.path == current.path }
+        if (file == null) { message("${current.path} is no longer in this PR's changed files."); return }
+        openDiff(file, focus = true, target = reviewCommentTarget(snapshot, current))
+    }
+    fun openDiff(file: ChangedFile, focus: Boolean = false, target: ReviewCommentTarget? = null) {
         val snapshot = state.snapshot ?: return
         if (snapshot.files.none { it.path == file.path }) return
-        change { it.copy(selectedDiffPath = file.path, reviewDetails = true) }
+        change { it.copy(selectedDiffPath = file.path, reviewDetails = true, reviewCommentTarget = target) }
         openTab(ReviewTabKind.DIFF, focus)
     }
     private fun openTab(kind: ReviewTabKind, focus: Boolean = true) = edt {

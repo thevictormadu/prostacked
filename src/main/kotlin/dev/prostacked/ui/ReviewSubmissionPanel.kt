@@ -20,15 +20,18 @@ internal fun reviewExcerpt(body: String): String = body.replace(Regex("<!--.*?--
 
 /** A compact, nonmodal review preview. Checking an AI draft explicitly includes it in submission. */
 internal class ReviewSubmissionPanel(
-    private val drafts: List<ReviewDraft>,
+    drafts: List<ReviewDraft>,
     initial: ReviewSubmissionChoice,
     ownPr: Boolean,
     private val navigate: (ReviewDraft) -> Unit,
     private val remember: (ReviewSubmissionChoice) -> Unit,
     private val submit: (ReviewSubmissionChoice) -> String?,
     close: () -> Unit,
+    private val deleteDraft: ((ReviewDraft) -> String?)? = null,
 ) : JPanel(BorderLayout(0, JBUI.scale(10))) {
-    private val selected = initial.ids.filterTo(mutableSetOf()) { id -> drafts.any { it.id == id && it.state != DraftState.NEEDS_RECHECK } }
+    private val pendingDrafts = drafts.toMutableList()
+    internal var confirmation: CommentConfirmation = ::showCommentConfirmation
+    private val selected = initial.ids.filterTo(mutableSetOf()) { id -> pendingDrafts.any { it.id == id && it.state != DraftState.NEEDS_RECHECK } }
     val summary = JBTextArea(initial.summary, 3, 30).apply {
         lineWrap = true; wrapStyleWord = true
         emptyText.text = "Review summary (optional)"
@@ -43,18 +46,18 @@ internal class ReviewSubmissionPanel(
         foreground = JBColor.RED; isVisible = false; font = JBUI.Fonts.smallFont()
     }
     private var event = initial.event
-    private val existingSummary = drafts.firstOrNull { it.kind == DraftKind.REVIEW }
+    private val existingSummary = pendingDrafts.firstOrNull { it.kind == DraftKind.REVIEW }
     private fun choice() = ReviewSubmissionChoice(selected.toSet(), summary.text, event)
     private fun changed() {
         remember(choice())
-        val count = drafts.count { it.id in selected && it.kind != DraftKind.REVIEW }
+        val count = pendingDrafts.count { it.id in selected && it.kind != DraftKind.REVIEW }
         submitButton.text = if (count == 0) "Submit review" else "Submit review · $count"
         submitButton.isEnabled = selected.isNotEmpty() || summary.text.isNotBlank() || event != "COMMENT"
         error.isVisible = false
     }
     init {
         border = JBUI.Borders.empty(12)
-        preferredSize = JBUI.size(420, 280 + drafts.count { it.kind != DraftKind.REVIEW }.coerceIn(0, 3) * 100)
+        preferredSize = JBUI.size(420, 280 + pendingDrafts.count { it.kind != DraftKind.REVIEW }.coerceIn(0, 3) * 100)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
             add(JBLabel("Submit review").apply { font = font.deriveFont(java.awt.Font.BOLD, font.size2D + 1) })
@@ -66,7 +69,11 @@ internal class ReviewSubmissionPanel(
             }, BorderLayout.EAST)
         }, BorderLayout.NORTH)
         val cards = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS); isOpaque = false }
-        drafts.filter { it.kind != DraftKind.REVIEW }.forEach { draft ->
+        val empty = JBLabel("No pending comments. You can still submit a review.").apply {
+            isVisible = pendingDrafts.none { it.kind != DraftKind.REVIEW }
+        }
+        pendingDrafts.filter { it.kind != DraftKind.REVIEW }.forEach { draft ->
+            val gap = Box.createVerticalStrut(JBUI.scale(8))
             val card = object : ReviewCommentCard({ UIManager.getColor("Panel.background") ?: JBColor.PanelBackground }) {
                 init { setAiEmphasis(draft.aiGenerated) }
             }.apply {
@@ -77,7 +84,8 @@ internal class ReviewSubmissionPanel(
                 isOpaque = false
                 isSelected = draft.id in selected
                 isEnabled = draft.state != DraftState.NEEDS_RECHECK
-                toolTipText = if (draft.aiGenerated && draft.state == DraftState.DRAFT) "Include this AI draft in your review" else "Include this comment"
+                toolTipText = if (draft.state == DraftState.NEEDS_RECHECK) "Recheck this draft's location before submitting it, or use Delete to remove it"
+                    else if (draft.aiGenerated && draft.state == DraftState.DRAFT) "Include this AI draft in your review" else "Include this comment"
                 accessibleContext.accessibleName = "$toolTipText: ${reviewExcerpt(draft.body)}"
                 addActionListener { if (isSelected) selected.add(draft.id) else selected.remove(draft.id); changed() }
             }
@@ -94,22 +102,49 @@ internal class ReviewSubmissionPanel(
             }
             val content = JPanel(BorderLayout(0, JBUI.scale(3))).apply {
                 isOpaque = false
-                add(ActionLink(location).apply {
-                    toolTipText = "Open this comment to review or edit it"
-                    addActionListener { navigate(draft) }
+                add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                    isOpaque = false
+                    add(ActionLink(location).apply {
+                        toolTipText = "Open this comment to review or edit it"
+                        addActionListener { navigate(draft) }
+                    })
+                    if (deleteDraft != null && draft.state !in setOf(DraftState.PUBLISHING, DraftState.PUBLISHED)) {
+                        add(ActionLink("Delete").apply {
+                            autoHideOnDisable = false
+                            toolTipText = "Delete this unpublished draft"
+                            accessibleContext.accessibleName = "Delete draft: $location"
+                            addActionListener {
+                                confirmation(this, "Delete Draft", "Delete this unpublished comment from your local drafts? Published comments on GitHub will not be affected.", "Delete") {
+                                    if (pendingDrafts.any { it.id == draft.id }) {
+                                        val problem = runCatching { deleteDraft.invoke(draft) }
+                                            .getOrElse { it.message ?: "Could not delete this draft. Try again." }
+                                        if (problem == null) {
+                                            pendingDrafts.removeAll { it.id == draft.id }
+                                            selected.remove(draft.id)
+                                            cards.remove(card); cards.remove(gap)
+                                            empty.isVisible = pendingDrafts.none { it.kind != DraftKind.REVIEW }
+                                            changed()
+                                            cards.revalidate(); cards.repaint()
+                                        } else { error.text = problem; error.isVisible = true }
+                                        revalidate(); repaint()
+                                    }
+                                }
+                            }
+                        }, BorderLayout.EAST)
+                    }
                 }, BorderLayout.NORTH)
                 add(excerpt)
                 if (draft.state == DraftState.NEEDS_RECHECK || draft.aiGenerated || draft.kind in setOf(DraftKind.GENERAL, DraftKind.REPLY)) add(JBLabel(
-                    if (draft.state == DraftState.NEEDS_RECHECK) "Needs recheck · open to relocate or discard this draft"
+                    if (draft.state == DraftState.NEEDS_RECHECK) "Needs recheck · open to relocate, or Delete to discard"
                     else if (draft.aiGenerated && draft.state == DraftState.DRAFT) "AI draft · include after reviewing"
                     else if (draft.aiGenerated) "AI comment" else "Published separately from the review"
                 ).apply { font = JBUI.Fonts.smallFont(); foreground = if (draft.aiGenerated) AiReviewStyle.purple else JBColor.GRAY }, BorderLayout.SOUTH)
             }
             card.add(include, BorderLayout.WEST); card.add(content)
             cards.add(card)
-            cards.add(Box.createVerticalStrut(JBUI.scale(8)))
+            cards.add(gap)
         }
-        if (drafts.none { it.kind != DraftKind.REVIEW }) cards.add(JBLabel("No pending comments. You can still submit a review."))
+        cards.add(empty)
         cards.add(Box.createVerticalGlue())
         add(JBScrollPane(cards).apply {
             border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER

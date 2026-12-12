@@ -64,7 +64,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
                 val card = JPanel(BorderLayout()).apply {
                     border = JBUI.Borders.empty(8, 0)
                     add(ActionLink("${thread.path}:${thread.line ?: "outdated"} · ${if (thread.resolved) "Resolved" else "Open"}").apply {
-                        addActionListener { if (current()) ThreadDialog(service, thread).show() }
+                        addActionListener { if (current()) service.openReviewThread(thread) }
                     }, BorderLayout.NORTH)
                     add(markdownView(thread.comments.lastOrNull()?.let { "**${it.author}**\n\n${it.body}" }.orEmpty()))
                     thread.comments.lastOrNull()?.let { comment ->
@@ -118,8 +118,7 @@ private fun sectionTitle(text: String) = JBLabel(text).apply {
 internal fun markdownView(markdown: String) = JEditorPane("text/html", "").apply {
     isEditable = false; isOpaque = false; border = JBUI.Borders.empty(8, 0)
     putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
-    val html = org.commonmark.renderer.html.HtmlRenderer.builder().escapeHtml(true).sanitizeUrls(true).build()
-        .render(org.commonmark.parser.Parser.builder().build().parse(markdown)).replace(Regex("<img[^>]*>"), "[image]")
+    val html = githubMarkdownHtml(markdown)
     val color = UIManager.getColor("Label.foreground") ?: Color.GRAY
     text = "<html><head><style>body { color: #${"%06x".format(color.rgb and 0xFFFFFF)}; margin: 0; } pre { white-space: pre-wrap; } a { color: #6c9cfa; }</style></head><body>$html</body></html>"
     addHyperlinkListener { e -> if (e.eventType == HyperlinkEvent.EventType.ACTIVATED && e.url?.protocol in setOf("http", "https")) BrowserUtil.browse(e.url.toString()) }
