@@ -227,19 +227,14 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr) }
         FileEditorManager.getInstance(project).openFile(file, focus)
     }
-    fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, local: Boolean, done: (Result<Pair<String, String>>) -> Unit): Job {
+    fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, done: (Result<Pair<String, String>>) -> Unit): Job {
         val repo = requireNotNull(state.repository)
         return scope.launch {
             val result = runCatching {
                 if (demo) DemoData.contents(file)
                 else {
                     git(repo).ensureBranch(snapshot.pr)
-                    if (!local) diffContents(repo, snapshot, file)
-                    else {
-                        val before = runCatching { git(repo).raw("show", "HEAD:${file.path}") }.getOrDefault("")
-                        val path = repo.root.resolve(file.path)
-                        before to if (Files.exists(path)) Files.readString(path) else ""
-                    }
+                    diffContents(repo, snapshot, file)
                 }
             }
             if (isActive) edt { done(result) }
@@ -320,7 +315,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (demo) { message("Demo: a fix would edit the checked-out branch and remain uncommitted."); return }
         FileDocumentManager.getInstance().saveAllDocuments()
         task("Fixing feedback with Copilot", { token -> copilot(repo).fix(snapshot, thread, token, ::message) }) { receipt ->
-            change { it.copy(revision = it.revision + 1, message = "Changed ${receipt.edits.size} files locally. Inspect Local changes, then commit in Rider. No tests were run.") }
+            change { it.copy(revision = it.revision + 1, message = "Changed ${receipt.edits.size} files locally. Inspect and commit them in Rider's Commit tool window. No tests were run.") }
         }
     }
     fun undoFix() {

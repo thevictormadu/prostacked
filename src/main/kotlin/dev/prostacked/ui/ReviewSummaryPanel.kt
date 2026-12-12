@@ -47,7 +47,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
             add(JBLabel("  ${s.pr.head} → ${s.pr.base}").apply { putClientProperty("html.disable", true) })
         })
         page.add(JBLabel("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()}"))
-        if (s.localHead != s.pr.headSha) page.add(prose("Local HEAD differs from GitHub. Comments target the published PR; use Local changes in the diff to inspect your edits."))
+        if (s.localHead != s.pr.headSha) page.add(prose("Local HEAD differs from GitHub. This review shows the published PR. Use Rider's Git log for unpublished commits and the Commit tool window for uncommitted edits."))
         page.add(markdownView(s.pr.body.ifBlank { "No description provided." }))
         page.add(sectionTitle("Activity"))
         if (s.activity == null) {
