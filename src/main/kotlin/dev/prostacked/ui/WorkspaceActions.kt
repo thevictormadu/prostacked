@@ -37,7 +37,6 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         }
         if (selected.isEmpty()) { service.message("There are no ready comments or review summary to publish."); return }
         service.guarded("Publishing review") { repo, snap, _ ->
-            check(service.github(repo).account() == service.state.account) { "GitHub account changed. Reconnect before publishing." }
             PublishService(service.github(repo), service.store).publish(repo, snap.pr, service.state.account, selected)
         }
     }

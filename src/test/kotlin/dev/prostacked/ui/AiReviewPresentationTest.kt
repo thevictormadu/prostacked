@@ -19,7 +19,7 @@ class AiReviewPresentationTest {
             ai.copy(id = "manual", aiGenerated = false), ai.copy(id = "published", state = DraftState.PUBLISHED),
             ai.copy(id = "otherPr", pr = 141), ai.copy(id = "stale", anchor = ai.anchor!!.copy(commit = "old")),
             draft("missing.cs"))
-        assertEquals(mapOf("src/AuthService.cs" to 2), aiCommentsByFile(snap, drafts))
+        assertEquals(mapOf("src/AuthService.cs" to 3), aiCommentsByFile(snap, drafts))
         assertTrue(aiCommentsByFile(snap, emptyList()).isEmpty())
     }
     @Test fun `published AI comments keep an indicator without counting their local draft twice`() {

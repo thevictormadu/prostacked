@@ -59,3 +59,11 @@ tasks.register<JavaExec>("liveIntegration") {
             layout.buildDirectory.dir("reports/live-integration").get().asFile.absolutePath)
     }
 }
+
+// Explicit read-only timing comparison using real GitHub authentication; no AI requests.
+tasks.register<JavaExec>("benchmarkReviewLoading") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.prostacked.core.ReviewLoadingBenchmark")
+    doFirst { args(providers.gradleProperty("liveRoot").get(), providers.gradleProperty("livePr").get()) }
+}

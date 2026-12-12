@@ -47,7 +47,7 @@ internal fun aiCommentsByFile(snapshot: ReviewSnapshot, drafts: List<ReviewDraft
     threads.forEach { thread ->
         thread.comments.filter { it.isCopilotReview || hasKnownAiOrigin(it, drafts) }.forEach { add(thread.path) }
     }
-    drafts.filter { it.pr == snapshot.pr.number && it.aiGenerated && it.state != DraftState.PUBLISHED }.forEach { draft ->
+    drafts.filter { it.pr == snapshot.pr.number && it.aiGenerated && needsLocalReviewCard(it, snapshot) }.forEach { draft ->
         when (draft.kind) {
             DraftKind.INLINE -> draft.anchor?.takeIf { it.commit == snapshot.pr.headSha }?.let { add(it.path) }
             DraftKind.REPLY -> threads.firstOrNull { it.id == draft.threadId }?.let { add(it.path) }

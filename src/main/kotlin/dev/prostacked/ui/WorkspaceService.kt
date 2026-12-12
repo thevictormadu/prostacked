@@ -25,6 +25,7 @@ internal data class WorkspaceState(
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
     val reviewDetails: Boolean = false, val selectedDiffPath: String? = null,
     val aiReviewRunning: Boolean = false,
+    val openingPr: PullRequest? = null,
 )
 
 @Service(Service.Level.PROJECT)
@@ -54,11 +55,11 @@ internal class WorkspaceService(val project: Project) : Disposable {
     private fun edt(block: () -> Unit) { if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) block() } }
     fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
     fun message(text: String) = change { it.copy(message = text) }
-    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done)
-    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, done: (T) -> Unit = {}) {
+    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
+    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancellation = Cancellation(); val token = cancellation
-        change { it.copy(busy = true, aiReviewRunning = aiReview, message = label) }
+        change { it.copy(busy = true, aiReviewRunning = aiReview, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
         scope.launch {
             val result = runCatching { token.check(); work(token) }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
@@ -139,41 +140,48 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
         }
     }
-    private fun load(repo: Repository, number: Int): ReviewSnapshot {
-        val api = github(repo); val remotePr = api.pull(repo, number)
-        val mergeBase = api.api("repos/${repo.slug}/compare/${remotePr.baseSha}...${remotePr.headSha}").obj().child("merge_base_commit").str("sha")
-        check(mergeBase.isNotBlank()) { "GitHub did not return the PR merge base." }
-        val pr = remotePr.copy(baseSha = mergeBase)
-        git(repo).ensureBranch(pr)
-        val activity = runCatching { api.activity(repo, number) }
-        val snapshot = ReviewSnapshot(pr, api.files(repo, number, pr.headSha), api.threads(repo, number), api.conversation(repo, number), api.checks(repo, pr), git(repo).head(),
-            activity.getOrNull(), activity.exceptionOrNull()?.message)
-        store.invalidate(state.account, repo.slug, number, pr.headSha)
+    private fun load(repo: Repository, number: Int, checkoutPr: PullRequest? = null,
+                     token: Cancellation = Cancellation(), progress: (String) -> Unit = {}): ReviewSnapshot {
+        val snapshot = ReviewLoader(repo, runner, token).load(number, checkoutPr, progress)
+        store.invalidate(state.account, repo.slug, number, snapshot.pr.headSha)
         Files.createDirectories(dataDir.resolve("cache"))
         Files.writeString(dataDir.resolve("cache/${key(repo.root)}-$number.json"), json.toJson(snapshot))
         return snapshot
     }
     fun openReview(pr: PullRequest) {
         val repo = state.repository ?: return
-        if (demo) {
-            val snapshot = DemoData.snapshot(pr).let { it.copy(files = it.files.map { file -> file.copy(viewed = demoViewedFiles[pr.number]?.contains(file.path) == true) }) }
-            change { it.copy(snapshot = snapshot, stack = null, branch = pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary(); return
-        }
-        FileDocumentManager.getInstance().saveAllDocuments()
-        task("Checking out ${pr.head}", { token ->
+        runTask("Opening PR #${pr.number}…", false, { token ->
+            if (demo) {
+                repeat(4) { token.check(); Thread.sleep(100) }
+                token.check()
+                return@runTask DemoData.snapshot(pr).let { it.copy(files = it.files.map { file -> file.copy(viewed = demoViewedFiles[pr.number]?.contains(file.path) == true) }) }
+            }
+            // Select the loading page before saving documents or starting network work.
+            ApplicationManager.getApplication().invokeAndWait {
+                com.intellij.openapi.application.WriteIntentReadAction.run {
+                    com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
+                }
+            }
+            token.check()
             if (state.offline) {
+                message("Opening cached review…")
                 if (git(repo).branch() != pr.head) git(repo).checkoutBranch(pr.head)
                 val path = dataDir.resolve("cache/${key(repo.root)}-${pr.number}.json")
                 check(Files.exists(path)) { "This PR has not been cached. Reconnect to load its review." }
                 val cached = json.fromJson(Files.readString(path), ReviewSnapshot::class.java)
                 git(repo).ensureBranch(cached.pr)
-                return@task cached.copy(localHead = git(repo).head())
+                token.check()
+                return@runTask cached.copy(localHead = git(repo).head())
             }
-            val fresh = github(repo).pull(repo, pr.number)
+            message("Fetching PR #${pr.number}…")
+            val fresh = ReviewLoader(repo, runner, token).pull(pr.number)
+            token.check(); message("Checking out ${fresh.head}…")
             git(repo).checkout(fresh, repo, token)
-            load(repo, pr.number)
-        }) { snapshot ->
-            change { it.copy(snapshot = snapshot, stack = null, branch = snapshot.pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary()
+            load(repo, pr.number, fresh, token, ::message)
+        }, openingPr = pr) { snapshot ->
+            // Back cancels navigation even if a request completes before cancellation reaches the CLI.
+            if (state.openingPr?.number != pr.number || state.repository != repo) return@runTask
+            change { it.copy(snapshot = snapshot, openingPr = null, stack = null, branch = snapshot.pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary()
         }
     }
     fun openStack(stack: PrStack) { change { it.copy(stack = stack) }; openTab(ReviewTabKind.STACK) }
@@ -187,7 +195,10 @@ internal class WorkspaceService(val project: Project) : Disposable {
             git(repo).branch()
         }) { branch -> change { it.copy(branch = branch, snapshot = null, assessments = emptyMap(), message = "Checked out $branch. Open its PR from Pull Requests to review.") } }
     }
-    fun backToPullRequests() = change { it.copy(reviewDetails = false) }
+    fun backToPullRequests() {
+        if (state.openingPr != null && state.busy) cancel()
+        change { it.copy(reviewDetails = false, openingPr = null) }
+    }
     fun setFileViewed(tab: ReviewTabKey, path: String, viewed: Boolean) {
         val snapshot = state.snapshotFor(tab) ?: return
         val repo = state.repository ?: return
@@ -276,7 +287,17 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (demo) { message("Demo mode: this action would write to GitHub or your checkout. Use a real repository to run it."); return }
         if (state.offline) { message("Reconnect to GitHub before publishing or changing PR state."); return }
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
-        task(label, { token -> git(repo).exclusive { git(repo).ensureBranch(snapshot.pr); check(github(repo).account() == state.account) { "GitHub account changed. Reconnect first." }; action(repo, snapshot, token) } }) { refresh() }
+        task(label, { token -> git(repo).exclusive { git(repo).ensureBranch(snapshot.pr); check(github(repo).account() == state.account) { "GitHub account changed. Reconnect first." }; action(repo, snapshot, token) } }) {
+            if (label == "Publishing comment" || label == "Publishing review") refreshPublishedComments() else refresh()
+        }
+    }
+    private fun refreshPublishedComments() {
+        val repo = state.repository ?: return
+        val previous = state.snapshot ?: return
+        task("Syncing published comments", { token -> ReviewLoader(repo, runner, token).discussion(previous) }) { updated ->
+            if (state.repository != repo || state.snapshot?.pr?.number != previous.pr.number || state.snapshot?.pr?.headSha != previous.pr.headSha) return@task
+            change { it.copy(snapshot = updated, revision = it.revision + 1) }
+        }
     }
     /** Called only after the inline card's explicit single-comment publication confirmation. */
     fun publishSingleComment(id: String) {

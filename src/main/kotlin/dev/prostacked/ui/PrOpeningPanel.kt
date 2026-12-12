@@ -1,0 +1,43 @@
+package dev.prostacked.ui
+
+import com.intellij.icons.AllIcons
+import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.components.*
+import com.intellij.util.ui.JBUI
+import dev.prostacked.core.PullRequest
+import java.awt.BorderLayout
+import java.awt.FlowLayout
+import java.awt.Font
+import javax.swing.JPanel
+
+/** The destination page is visible immediately; review controls appear only after a verified checkout. */
+internal class PrOpeningPanel(back: () -> Unit, cancel: () -> Unit, retry: () -> Unit) : JPanel(BorderLayout()) {
+    private val title = JBLabel().apply { font = font.deriveFont(Font.BOLD); putClientProperty("html.disable", true) }
+    private val branch = JBLabel().apply { putClientProperty("html.disable", true) }
+    private val progress = JBLabel().apply { putClientProperty("html.disable", true) }
+    private val detail = JBTextArea().apply { isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true }
+    private val cancelLink = ActionLink("Cancel").apply { addActionListener { cancel() } }
+    private val retryLink = ActionLink("Retry").apply { addActionListener { retry() } }
+    init {
+        border = JBUI.Borders.empty(8, 12)
+        add(JPanel(BorderLayout(0, JBUI.scale(12))).apply {
+            add(ActionLink("Pull Requests").apply { icon = AllIcons.Actions.Back; addActionListener { back() } }, BorderLayout.NORTH)
+            add(column(title, branch, JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+                border = JBUI.Borders.emptyTop(14)
+                add(progress, BorderLayout.NORTH)
+                add(detail)
+                add(JPanel(FlowLayout(FlowLayout.LEFT, 0, JBUI.scale(8))).apply { add(cancelLink); add(retryLink) }, BorderLayout.SOUTH)
+            }))
+        }, BorderLayout.NORTH)
+    }
+    fun update(pr: PullRequest, busy: Boolean, message: String) {
+        title.text = "${pr.title} #${pr.number}"; title.toolTipText = title.text
+        branch.text = "${pr.head} → ${pr.base}"
+        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else AllIcons.General.Warning
+        progress.text = if (busy) "Opening PR #${pr.number}…" else "PR #${pr.number} did not finish opening"
+        progress.accessibleContext.accessibleName = progress.text
+        detail.text = message; detail.caretPosition = 0
+        cancelLink.isVisible = busy; retryLink.isVisible = !busy
+        revalidate(); repaint()
+    }
+}

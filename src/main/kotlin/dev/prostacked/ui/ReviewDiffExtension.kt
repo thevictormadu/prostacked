@@ -101,7 +101,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             }
         }
         val stored = allDrafts.filter { draft ->
-            draft.state != DraftState.PUBLISHED && when (draft.kind) {
+            needsLocalReviewCard(draft, snapshot) && when (draft.kind) {
                 DraftKind.INLINE -> draft.anchor?.let { it.path == review.file.path && it.commit == snapshot.pr.headSha } == true
                 DraftKind.REPLY -> published.any { it.id == draft.threadId }
                 else -> false
@@ -116,7 +116,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             if (cards[draft.id] == null) createCard(draft, anchor, false)
             val mount = cards[draft.id] ?: return@forEach
             if (mount.anchor != anchor) { mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose); mount.inlay = null; mount.anchor = anchor }
-            mount.panel.update(draft, active() && !service.state.busy && draft.state != DraftState.PUBLISHING,
+            mount.panel.update(draft, active() && !service.state.busy && draft.state !in setOf(DraftState.PUBLISHING, DraftState.PUBLISHED),
                 active() && !service.state.busy && !service.state.offline)
         }
         cards.values.forEach { if (it.inlay?.isValid != true) it.inlay = attach(it.anchor, it.panel) }

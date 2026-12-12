@@ -78,6 +78,9 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     val pullRequestsPanel = JPanel(CardLayout())
     private val prBrowserPanel = JPanel(BorderLayout())
     private val prDetailsPanel = PrDetailsPanel(service)
+    private val openingPanel = PrOpeningPanel(service::backToPullRequests, service::cancel) {
+        service.state.openingPr?.let(service::openReview)
+    }
     val stacksPanel = JPanel(BorderLayout())
     private val unsubscribe: () -> Unit
 
@@ -119,6 +122,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         prBrowserPanel.add(statusBar(), BorderLayout.SOUTH)
         pullRequestsPanel.add(prBrowserPanel, "list")
         pullRequestsPanel.add(prDetailsPanel, "details")
+        pullRequestsPanel.add(openingPanel, "opening")
         stacksPanel.add(row(button("Create stack…") { WorkspaceActions(service).createStack() },
             button("Current local stack") { WorkspaceActions(service).localStack() }), BorderLayout.NORTH)
         stacksPanel.add(listScrollPane(stackList))
@@ -166,8 +170,12 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             override fun actionPerformed(e: java.awt.event.ActionEvent) { stackList.selectedValue?.let(service::openStack) }
         })
         unsubscribe = service.listen { state ->
-            (pullRequestsPanel.layout as CardLayout).show(pullRequestsPanel,
-                if (state.reviewDetails && state.snapshot?.pr?.head == state.branch) "details" else "list")
+            state.openingPr?.let { openingPanel.update(it, state.busy, state.message) }
+            (pullRequestsPanel.layout as CardLayout).show(pullRequestsPanel, when {
+                state.reviewDetails && state.openingPr != null -> "opening"
+                state.reviewDetails && state.snapshot?.pr?.head == state.branch -> "details"
+                else -> "list"
+            })
             createPr.isEnabled = !state.busy && state.repository != null && !state.offline
             cancelButtons.forEach { it.isVisible = state.busy }
             statusLabels.forEach {
