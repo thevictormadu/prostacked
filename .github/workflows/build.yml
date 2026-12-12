@@ -1,18 +1,39 @@
 name: Build plugin
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Make room for the Rider SDK
+        # These preinstalled SDKs are unused by this JVM plugin build.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew test buildPlugin verifyPluginProjectConfiguration --console=plain
+        with:
+          # Rider archives and expanded transforms exhausted the runner while
+          # restoring/saving the previous multi-gigabyte Gradle cache.
+          cache-disabled: true
+      - run: ./gradlew test buildPlugin verifyPluginProjectConfiguration --console=plain --stacktrace
+      - name: Report disk usage
+        if: always()
+        run: df -h /
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -20,3 +41,4 @@ jobs:
           path: |
             build/distributions/*.zip
             build/reports/tests/
+            build/test-results/

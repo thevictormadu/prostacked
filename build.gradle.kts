@@ -21,6 +21,8 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // IntelliJ's JUnit 5 session listener also loads junit.framework.TestCase.
+    testRuntimeOnly("junit:junit:4.13.2")
 }
 kotlin {
     jvmToolchain(21)
