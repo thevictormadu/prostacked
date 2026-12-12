@@ -15,7 +15,13 @@ internal object AiFixTerminal {
             .processType(TerminalProcessType.NON_SHELL)
             .tabName(command.title)
             .requestFocus(true).deferSessionStartUntilUiShown(false)
-            .closeOnProcessTermination(false).restoreOnProjectReopen(false)
+            .closeOnProcessTermination(false)
+            .apply {
+                // Optional on newer IDEs; the minimum supported Rider SDK has no such method.
+                javaClass.methods.firstOrNull {
+                    it.name == "restoreOnProjectReopen" && it.parameterTypes.toList() == listOf(java.lang.Boolean.TYPE)
+                }?.invoke(this, false)
+            }
             .createTab()
         ToolWindowManager.getInstance(project).getToolWindow("Terminal")?.activate(null)
     }
