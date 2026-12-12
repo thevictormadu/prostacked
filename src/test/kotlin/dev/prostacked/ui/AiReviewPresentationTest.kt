@@ -46,4 +46,12 @@ class AiReviewPresentationTest {
             animation.update(true); assertFalse(animation.isRunning)
         }
     }
+    @Test fun `review comments opens the first AI marked file in diff navigation order`() {
+        val snap = snapshot()
+        val comments = listOf(draft("tests/AuthServiceTests.cs"), draft("docs/authentication.md"), draft())
+        assertEquals("docs/authentication.md", firstAiCommentFile(snap, comments)?.path)
+        assertEquals("src/AuthService.cs", firstAiCommentFile(snap, listOf(draft()))?.path)
+        assertNull(firstAiCommentFile(snap, listOf(draft().copy(aiGenerated = false), draft("missing.cs"))))
+        assertNull(firstAiCommentFile(snap, listOf(draft().let { it.copy(anchor = it.anchor!!.copy(commit = "old")) })))
+    }
 }

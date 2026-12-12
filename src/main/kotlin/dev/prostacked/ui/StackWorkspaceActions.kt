@@ -25,19 +25,17 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             }
             if (!dialog.showAndGet() || service.state.repository != repo || service.state.busy) return
             val plan = panel.plan
-            if (service.demo) {
-                val created = stack?.copy(layers = stack.layers + StackLayer(plan.single(), null))
-                    ?: PrStack(null, panel.baseBranch, plan.map { StackLayer(it, null) })
-                service.rememberStack(created, plan.last()); service.openStack(created); return
-            }
-            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
-            service.task(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
-                if (stack == null) service.stackGateway(repo).create(panel.baseBranch, plan, token)
-                else service.stackGateway(repo).addLayer(stack, plan.single(), token)
-                service.git(repo).branch()
-            }) { branch ->
-                val created = stack?.copy(layers = stack.layers + StackLayer(plan.single(), null))
-                    ?: PrStack(null, panel.baseBranch, plan.map { StackLayer(it, null) })
+            val baseBranch = panel.baseBranch
+            val created = stack?.copy(layers = stack.layers + StackLayer(plan.single(), null))
+                ?: PrStack(null, baseBranch, plan.map { StackLayer(it, null) })
+            if (!service.demo) saveWorkspaceDocuments()
+            service.stackTask(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
+                if (service.demo) plan.last() else {
+                    if (stack == null) service.stackGateway(repo).create(baseBranch, plan, token, service::message)
+                    else service.stackGateway(repo).addLayer(stack, plan.single(), token, service::message)
+                    service.git(repo).branch()
+                }
+            }, stack = created) { branch ->
                 service.rememberStack(created, branch); service.openStack(created)
             }
         }
@@ -61,12 +59,12 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
                 service.change { state -> state.copy(pulls = state.pulls.map { pr -> readiness[pr.head]?.let { pr.copy(draft = !it) } ?: pr },
                     stackDetails = details.copy(layers = details.layers.map { layer -> readiness[layer.layer.branch]?.let { layer.copy(draft = !it) } ?: layer })) }
                 service.message("Demo: stack pushed and review states updated. No GitHub changes were made.")
+                service.reportStackFeedback(stackSubmissionFeedback(StackSubmissionResult("Simulated stack push", emptyList()), false)
+                    .copy(stack = stack, repository = repo.slug))
                 return
             }
-            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
-            service.stackTask("Pushing stack", { token -> StackSubmission(repo, service.runner).submit(stack, readiness, token, service::message) }) { result ->
-                if (result.warnings.isNotEmpty()) stackNotice("Stack pushed with warnings", result.warnings.joinToString("\n"))
-                service.message(if (result.warnings.isEmpty()) "Stack pushed and review states updated." else "Stack pushed; some review states could not be updated.")
+            saveWorkspaceDocuments()
+            service.stackTask("Pushing stack", { token -> StackSubmission(repo, service.runner).submit(stack, readiness, token, service::message) }, stack = stack) {
                 service.refresh()
             }
         }
@@ -94,13 +92,12 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
                 }) }
                 if (options.deleteLocal && service.state.branch in preview.localHeads) service.change { it.copy(branch = stack.base) }
                 service.forgetStack(stack)
-                service.message("Demo: unstacked. No Git or GitHub changes were made."); return
+                service.reportStackFeedback(stackRemovalFeedback(StackRemovalResult(true, listOf("Simulated unstack; no Git or GitHub changes were made.")))
+                    .copy(stack = stack, repository = repo.slug)); return
             }
-            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
-            service.stackTask("Unstacking", { token -> StackRemoval(repo, service.runner).execute(preview, options, token, service::message) }) { result ->
+            saveWorkspaceDocuments()
+            service.stackTask("Unstacking", { token -> StackRemoval(repo, service.runner).execute(preview, options, token, service::message) }, stack = stack) { result ->
                 if (result.unstacked) service.forgetStack(stack)
-                if (result.error != null) stackNotice("Unstack stopped", result.error)
-                service.message(result.error ?: "Stack unstacked; selected cleanup actions completed.")
                 service.refresh()
             }
         }
@@ -109,23 +106,22 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             stack.layers.mapNotNull { layer -> layer.pr?.let { StackRemovalPull(layer.branch, it, "demo") } }))
         else service.task("Loading unstack options", { token -> StackRemoval(repo, service.runner).prepare(stack, token) }, ::show)
     }
-    private fun stackNotice(title: String, detail: String) {
-        com.intellij.notification.NotificationGroupManager.getInstance().getNotificationGroup("ProStacked")
-            .createNotification(title, com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(detail).replace("\n", "<br>"),
-                com.intellij.notification.NotificationType.WARNING).notify(service.project)
-    }
     fun operation(stack: PrStack, action: String, mode: StackRebaseMode = StackRebaseMode.WHOLE, selected: String? = null) {
         if (action == "push") { push(stack); return }
         if (action in setOf("unstack", "unstack-local")) { unstack(stack, action == "unstack"); return }
         if (service.state.busy) return
         val repo = service.state.repository ?: return
-        if (service.demo) { service.message("Demo: ${if (action == "rebase") mode.label else action}. No Git or GitHub changes were made."); return }
-        if (service.state.offline) { service.message("Reconnect before running stack operations."); return }
+        if (service.state.offline && action !in setOf("continue", "abort", "unstack-local")) { service.stackActionUnavailable("Reconnect before running this stack operation."); return }
         val scoped = action == "rebase" && mode in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK)
-        if (scoped && selected !in stack.layers.map { it.branch }) { service.message("Select a stack layer first."); return }
+        if (scoped && selected !in stack.layers.map { it.branch }) { service.stackActionUnavailable("Select a stack layer first."); return }
         val title = if (action == "rebase") mode.label else when(action) {
             "unstack" -> "Unstack locally and on GitHub"; "unstack-local" -> "Remove local stack tracking"
             "continue" -> "Continue rebase"; "abort" -> "Abort rebase"; else -> "${action.replaceFirstChar { it.uppercase() }} stack"
+        }
+        if (service.demo) {
+            service.reportStackFeedback(stackSuccessFeedback(title, "Simulated operation; no Git or GitHub changes were made.", false)
+                .copy(stack = stack, repository = repo.slug))
+            return
         }
         val description = when(action) {
             "rebase" -> mode.description + if (scoped) " The selected branch ($selected) will be checked out first." else ""
@@ -138,12 +134,11 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         }
         if (action !in setOf("sync", "rebase") && !confirm(service.project, title, "${stack.layers.joinToString("\n") { it.branch }}\n\n$description", title)) return
         if (service.state.repository != repo || service.state.busy) return
-        com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
+        saveWorkspaceDocuments()
         service.stackTask(title, { token ->
             service.message(displayStackCommand(listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)))
             service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null)
-        }) { output ->
-            service.message(output.takeLast(3000))
+        }, stack = stack) {
             if (action.startsWith("unstack")) service.forgetStack(stack)
             service.refresh()
         }

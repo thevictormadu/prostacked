@@ -50,6 +50,12 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
             }
         }
     }.build()
+    val body = renderer.render(commentMarkdownDocument(markdown)).replace(Regex("<img[^>]*>"), "[image]")
+    return "<html><head><style>body { color: $foreground; margin: 0; } p { margin-top: 4px; margin-bottom: 8px; } td { color: $foreground; } code { font-family: monospace; background-color: $codeBackground; } pre { background-color: $codeBackground; padding: 8px; margin-top: 6px; margin-bottom: 8px; } a { color: #6c9cfa; }</style></head><body>$body</body></html>"
+}
+
+/** Shared by inline comments and the summary so publication metadata never becomes visible prose. */
+internal fun commentMarkdownDocument(markdown: String): Node {
     val document = Parser.builder().build().parse(markdown)
     var child = document.firstChild
     while (child != null) {
@@ -58,8 +64,7 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
         if (child is HtmlBlock && Regex("<!-- prostacked:[A-Za-z0-9-]+ -->\\s*").matches(child.literal)) child.unlink()
         child = next
     }
-    val body = renderer.render(document).replace(Regex("<img[^>]*>"), "[image]")
-    return "<html><head><style>body { color: $foreground; margin: 0; } p { margin-top: 4px; margin-bottom: 8px; } td { color: $foreground; } code { font-family: monospace; background-color: $codeBackground; } pre { background-color: $codeBackground; padding: 8px; margin-top: 6px; margin-bottom: 8px; } a { color: #6c9cfa; }</style></head><body>$body</body></html>"
+    return document
 }
 
 internal fun inlineCommentBody(markdown: String, original: String?, anchor: LineAnchor?) = JEditorPane("text/html", "").apply {

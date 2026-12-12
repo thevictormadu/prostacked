@@ -1,13 +1,13 @@
 package dev.prostacked.ui
 
 import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.AnimatedIcon
 import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
-import java.awt.FlowLayout
 import java.awt.Color
 import javax.swing.*
 import javax.swing.event.DocumentEvent
@@ -29,7 +29,8 @@ internal class InlineCommentCard(
     private var renderedCode: String? = null
     private val editor = JBTextArea(initial.body, 3, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = UIManager.getFont("Label.font").deriveFont(java.awt.Font.PLAIN)
-        emptyText.text = initial.anchor?.let { "Comment on ${ReviewCommentCard.location(it)}…" } ?: "Write a reply…"
+        emptyText.text = initial.anchor?.let { "Comment on ${ReviewCommentCard.location(it)}…" }
+            ?: if (initial.kind == DraftKind.GENERAL) "Write a comment on this pull request…" else "Write a reply…"
         border = JBUI.Borders.empty(4)
         isOpaque = false
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.TEXT_CURSOR)
@@ -103,7 +104,7 @@ internal class InlineCommentCard(
             }
             val controls = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
                 isOpaque = false
-                add(suggest, BorderLayout.WEST)
+                if (draft.kind != DraftKind.GENERAL) add(suggest, BorderLayout.WEST)
                 add(primary, BorderLayout.EAST)
             }
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
@@ -125,11 +126,15 @@ internal class InlineCommentCard(
             }
             val actions = if (draft.state == DraftState.PUBLISHED) emptyList() else listOf(
                 ActionLink("Edit").apply { autoHideOnDisable = false; isEnabled = active; addActionListener { editing = true; editor.text = draft.body; render(); focusEditor() } },
-                ActionLink("Delete").apply { autoHideOnDisable = false; isEnabled = active; addActionListener { confirm(this, "Delete this unpublished comment?", "Delete") { remove(draft) } } },
-                ActionLink("Publish").apply { autoHideOnDisable = false;
+                ActionLink("Delete").apply { autoHideOnDisable = false; isEnabled = active; addActionListener { confirm(this, "This removes the unpublished comment from your local drafts.", "Delete") { remove(draft) } } },
+                ActionLink(if (draft.state == DraftState.PUBLISHING) "Publishing…" else "Publish").apply { autoHideOnDisable = false;
+                    if (draft.state == DraftState.PUBLISHING) {
+                        icon = AnimatedIcon.Default()
+                        disabledIcon = icon
+                    }
                     isEnabled = publishEnabled && draft.state !in setOf(DraftState.PUBLISHING, DraftState.NEEDS_RECHECK, DraftState.PUBLISHED)
                     toolTipText = "Publish only this comment to GitHub."
-                    addActionListener { confirm(this, "Publish this comment to ${draft.repo} #${draft.pr}?", "Publish comment") {
+                    addActionListener { confirm(this, "Only this comment will be published to ${draft.repo} #${draft.pr} on GitHub.", "Publish comment") {
                         notice = publish(draft)
                         if (notice == null) { draft = draft.copy(state = DraftState.PUBLISHING); active = false; publishEnabled = false }
                         render()

@@ -33,7 +33,7 @@ class ReviewCommentCardTest {
             fun card(value: ReviewDraft) = InlineCommentCard(value, { "code" }, false, {}, {}, { null }, {}, { Color.WHITE })
             val aiCard = card(ai)
             val manualCard = card(ai.copy(aiGenerated = false))
-            val published = PublishedReviewCommentCard(comment(ai.publishedBody), anchor, "code", true, emptyList()) { Color.WHITE }
+            val published = PublishedReviewCommentCard(comment(ai.publishedBody), anchor, "code", true, emptyList(), editorBackground = { Color.WHITE })
             assertEquals(manualCard.background.rgb, aiCard.background.rgb)
             assertEquals(aiCard.background.rgb, published.background.rgb)
             assertTrue(labels(aiCard).containsAll(listOf("AI-generated", "Pending")))
@@ -66,7 +66,7 @@ class ReviewCommentCardTest {
         SwingUtilities.invokeAndWait {
             val copilot = comment("Check the null input").copy(author = "copilot-pull-request-reviewer[bot]",
                 isCopilotReview = true, copilotSeverity = CopilotSeverity.HIGH)
-            fun card(c: ReviewComment) = PublishedReviewCommentCard(c, anchor, "code", false, emptyList()) { Color.WHITE }
+            fun card(c: ReviewComment) = PublishedReviewCommentCard(c, anchor, "code", false, emptyList(), editorBackground = { Color.WHITE })
             val rated = card(copilot)
             assertTrue("High" in labels(rated))
             assertTrue("AI-generated" in labels(rated))

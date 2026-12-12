@@ -1,0 +1,95 @@
+package dev.prostacked.core
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.nio.file.Path
+import java.time.Duration
+
+enum class AiProvider(val label: String, val executable: String, val installUrl: String) {
+    COPILOT("Copilot", "copilot", "https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli"),
+    CODEX("Codex", "codex", "https://developers.openai.com/codex/cli")
+}
+
+internal class AiCli(private val provider: AiProvider, private val runner: ProcessRunner, private val root: Path,
+                     private val options: CopilotOptions, private val attachment: ReviewAttachment?) {
+    var usedContextRecovery = false; private set
+    fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject {
+        options.validate()
+        require(aiPromptFitsBudget(prompt)) {
+            "AI context is too large to send safely. Shorten the attached context or enabled instruction files, or reduce the review batch size. Nothing was sent to the AI provider."
+        }
+        val args = when (provider) {
+            AiProvider.COPILOT -> listOf("copilot", "--output-format", "json", "--no-ask-user", "--no-auto-update",
+                "--no-custom-instructions", "--available-tools", "view,grep,glob", "--allow-tool", "read") +
+                (attachment?.takeIf { it.text == null }?.let { listOf("--attachment", it.path.toString()) } ?: emptyList())
+            AiProvider.CODEX -> listOf("codex", "-a", "never", "exec", "--sandbox", "read-only", "--json", "--ephemeral",
+                "-c", "project_doc_max_bytes=0") + codexImageArguments(attachment)
+        } + (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim()))
+        fun execute(arguments: List<String>, input: String) = runner.run(root, arguments, input = input, cancellation = cancel,
+            timeout = Duration.ofMinutes(options.timeoutMinutes.toLong()), onLine = { line ->
+                val event = runCatching { JsonParser.parseString(line).obj() }.getOrNull()
+                event?.str("type")?.takeIf(String::isNotBlank)?.let { progress("${provider.label}: $it") }
+            })
+        var result = execute(args, prompt)
+        if (provider == AiProvider.COPILOT && (result.code != 0 || aiStreamError(result.stdout) != null) && isAiContextLimit(result.stdout + "\n" + result.stderr)) {
+            cancel.check()
+            progress("Copilot context limit reached; retrying once using supplied evidence without repository searches…")
+            usedContextRecovery = true
+            result = execute(args + listOf("--excluded-tools", "view,grep,glob"),
+                prompt + "\nCONTEXT RECOVERY: Repository tools are unavailable for this attempt. " +
+                    "Use only the supplied evidence. Do not emit tool calls. Return the requested JSON. " +
+                    "Do not invent missing context; omit unsupported findings or use Needs context for an assessment.")
+        }
+        if (result.code != 0) error("${provider.label} failed (exit ${result.code}).\n" +
+            (aiStreamError(result.stdout) ?: result.stderr.ifBlank { result.stdout }).take(2000))
+        return try {
+            parseAiResult(result.stdout, provider)
+        } catch (failure: IllegalStateException) {
+            throw IllegalStateException("${failure.message}\n\nProvider: ${provider.label}" +
+                "\nModel: ${options.model.ifBlank { "CLI default" }}" +
+                "\nCLI exit code: ${result.code}" +
+                "\nCLI stderr: ${result.stderr.take(2000).ifBlank { "(empty)" }}", failure)
+        }
+    }
+}
+
+// Conservative byte ceiling, not a tokenizer estimate. Leaves room for provider
+// instructions, tool definitions and output even for poorly tokenizing source.
+internal fun aiPromptFitsBudget(prompt: String): Boolean = prompt.toByteArray(Charsets.UTF_8).size <= 120_000
+
+internal fun codexImageArguments(attachment: ReviewAttachment?): List<String> =
+    if (attachment?.text == null && attachment?.name?.substringAfterLast('.')?.lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif"))
+        listOf("--image", attachment!!.path.toString()) else emptyList()
+
+internal fun aiStreamError(output: String): String? = output.lineSequence().mapNotNull { line ->
+    val event = runCatching { JsonParser.parseString(line).obj() }.getOrNull() ?: return@mapNotNull null
+    if (event.str("type") !in setOf("error", "turn.failed", "session.error")) return@mapNotNull null
+    listOf(event.str("message"), event.child("error").str("message"), event.child("data").str("message"))
+        .firstOrNull(String::isNotBlank) ?: "The AI provider reported an error: $line"
+}.lastOrNull()?.let(::readableAiError)
+
+internal fun readableAiError(value: String): String {
+    var message = value
+    repeat(3) {
+        val data = runCatching { JsonParser.parseString(message).obj() }.getOrNull() ?: return message
+        message = listOf(data.child("error").get("message"), data.get("message"))
+            .firstOrNull { it?.isJsonPrimitive == true }?.asString ?: return message
+    }
+    return message
+}
+
+internal fun parseAiResult(output: String, provider: AiProvider): JsonObject {
+    aiStreamError(output)?.let { error("${provider.label}: $it") }
+    if (provider == AiProvider.COPILOT) return CopilotRunner.parseResult(output)
+    val messages = output.lineSequence().mapNotNull { runCatching { JsonParser.parseString(it).obj() }.getOrNull() }.toList()
+    val message = messages.lastOrNull { it.str("type") == "item.completed" && it.child("item").str("type") == "agent_message" }
+        ?.child("item")?.str("text") ?: output
+    val text = message.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+    return runCatching { JsonParser.parseString(text).obj() }.getOrElse {
+        error("Codex did not return a valid review result. ${message.take(1000)}")
+    }
+}
+
+internal fun isAiContextLimit(message: String): Boolean = listOf(
+    "exceeds the model's prompt budget", "context_length_exceeded", "maximum context length", "context window exceeded"
+).any { message.contains(it, ignoreCase = true) }

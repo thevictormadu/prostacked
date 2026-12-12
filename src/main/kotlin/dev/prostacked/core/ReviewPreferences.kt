@@ -23,6 +23,8 @@ data class ReviewPreferences(
     var maxComplexity: Int = 10,
     var lineWidth: Int = 0,
     var customInstructions: String = "",
+    var includeProjectInstructions: Boolean = false,
+    var includeHomeInstructions: Boolean = false,
 ) {
     fun validate() {
         listOf(maxParameters, maxMethodLines, maxFileLines, maxNesting, maxComplexity, lineWidth).forEach {
@@ -62,10 +64,10 @@ data class ReviewPreferences(
 data class CopilotOptions(var model: String = "", var timeoutMinutes: Int = 15,
                           var maxFindings: Int = 20, var maxFiles: Int = 40, var maxFileCharacters: Int = 30000) {
     fun validate() {
-        require(timeoutMinutes in 1..60) { "Copilot timeout must be 1–60 minutes." }
+        require(timeoutMinutes in 1..60) { "AI timeout must be 1–60 minutes." }
         require(maxFindings in 1..100) { "Maximum findings must be 1–100." }
         require(maxFiles in 1..100) { "Maximum files per review batch must be 1–100." }
         require(maxFileCharacters in 1000..50000) { "Target source characters per batch must be 1,000–50,000." }
-        require(model.length <= 100 && model.none { it.isISOControl() }) { "Enter a valid Copilot model identifier." }
+        require(model.length <= 100 && model.none { it.isISOControl() }) { "Enter a valid AI model identifier." }
     }
 }

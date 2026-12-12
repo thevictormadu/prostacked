@@ -44,7 +44,6 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.setContentUiType(ToolWindowContentUiType.TABBED, null)
         toolWindow.setTitleActions(listOf(
             browser.refreshAction(),
-            ReviewContextAction(WorkspaceService.get(project)),
             object : DumbAwareAction("ProStacked Settings", "Configure CLI paths and project review preferences", AllIcons.General.Settings) {
                 override fun actionPerformed(event: AnActionEvent) {
                     com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.ProStackedConfigurable::class.java)
@@ -79,6 +78,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     val pullRequestsPanel = JPanel(CardLayout())
     private val prBrowserPanel = JPanel(BorderLayout())
     private val prDetailsPanel = PrDetailsPanel(service)
+    private val prCreationPanel = PullRequestCreationPanel(service)
     private val openingPanel = PrOpeningPanel(service::backToPullRequests, service::cancel) {
         service.state.openingPr?.let(service::openReview)
     }
@@ -101,6 +101,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             }
         },
         cancel = service::cancelBackgroundRefresh,
+        onShown = { if (service.state.repository == null && !service.state.busy) connectProject() },
     )
     private val unsubscribe: () -> Unit
 
@@ -127,6 +128,8 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             }, BorderLayout.SOUTH)
         }
         prList.apply {
+            // Keep clipped rows inside the tool window; the renderer supplies the full-title tooltip.
+            setExpandableItemsEnabled(false)
             cellRenderer = PullRequestCellRenderer()
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             fixedCellHeight = JBUI.scale(52)
@@ -143,6 +146,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         pullRequestsPanel.add(prBrowserPanel, "list")
         pullRequestsPanel.add(prDetailsPanel, "details")
         pullRequestsPanel.add(openingPanel, "opening")
+        pullRequestsPanel.add(prCreationPanel, "create")
         stackList.cellRenderer = StackListRenderer { service.state.branch }
         stackList.fixedCellWidth = 0
         stackList.selectionMode = ListSelectionModel.SINGLE_SELECTION
@@ -205,6 +209,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         unsubscribe = service.listen { state ->
             state.openingPr?.let { openingPanel.update(it, state.busy, state.message) }
             (pullRequestsPanel.layout as CardLayout).show(pullRequestsPanel, when {
+                state.creatingPr -> "create"
                 state.reviewDetails && state.openingPr != null -> "opening"
                 state.reviewDetails && state.snapshot?.pr?.head == state.branch -> "details"
                 else -> "list"
@@ -214,6 +219,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             createPr.isEnabled = !state.busy && state.repository != null && !state.offline
             cancelButtons.forEach { it.isVisible = state.busy }
             statusLabels.forEach {
+                it.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
                 it.text = when {
                     state.busy -> state.message
                     state.offline -> "Offline · cached pull requests"
@@ -225,20 +231,27 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             }
             renderLists(state)
         }
-        if (service.state.repository == null) projectRoot()?.let(service::connect)
     }
 
     private fun projectRoot(): Path? {
         val roots = service.roots()
         val projectPath = service.project.basePath?.let(Path::of)
-        return roots.firstOrNull { it == projectPath } ?: roots.firstOrNull()
+        val candidates = roots.filter { service.demo || isGitWorkingDirectory(it) }
+        return candidates.firstOrNull { it == projectPath } ?: candidates.firstOrNull()
+    }
+
+    private fun connectProject() {
+        val root = projectRoot()
+        if (root != null) service.connect(root)
+        else service.message("No Git repository found. Open or initialize a Git repository, then refresh ProStacked.")
     }
 
     fun refreshAction() = object : DumbAwareAction("Refresh", "Reload pull requests, stacks, and the active review", AllIcons.Actions.Refresh) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(e: AnActionEvent) { e.presentation.isEnabled = !service.state.busy }
         override fun actionPerformed(e: AnActionEvent) {
-            if (service.state.repository == null) projectRoot()?.let(service::connect)
+            service.clearPickerCaches()
+            if (service.state.repository == null) connectProject()
             else service.refresh(filters.needsClosedPullRequests, includeStacks = true)
         }
     }
@@ -405,7 +418,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         counts.text = "${values.size} ${if (values.size == 1) "pull request" else "pull requests"}"
         prList.emptyText.text = when {
             state.busy -> "Loading pull requests…"
-            state.repository == null -> "Refresh to load this project's pull requests"
+            state.repository == null -> if (state.message.startsWith("No Git repository")) "No Git repository found" else "Refresh to load this project's pull requests"
             state.pulls.isEmpty() -> "No pull requests in this repository"
             else -> "No pull requests match these filters"
         }
@@ -423,7 +436,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         }
         pullRequestsPanel.revalidate()
     }
-    override fun dispose() { automaticRefresh.dispose(); unsubscribe() }
+    override fun dispose() { automaticRefresh.dispose(); prCreationPanel.dispose(); unsubscribe() }
 }
 
 private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {

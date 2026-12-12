@@ -14,10 +14,10 @@ import javax.swing.*
 
 class ProStackedConfigurable(private val project: Project) : SearchableConfigurable {
     private var panel: JComponent? = null
-    private val gh = JBTextField(); private val copilot = JBTextField(); private val git = JBTextField()
-    private val modelField = JBTextField()
-    private val timeout = number(15, 1, 60); private val findings = number(20, 1, 100)
-    private val files = number(40, 1, 100); private val characters = number(30000, 1000, 50000)
+    private val gh = JBTextField(); private val git = JBTextField()
+    private val aiSettings = AiProviderSettingsPanel()
+    private val projectInstructions = JBCheckBox("Include project instruction files")
+    private val homeInstructions = JBCheckBox("Include home-folder instruction files")
     private val architecture = choice("Follow project conventions", "Layered", "Domain-driven", "Feature-based / vertical slices", "Clean / hexagonal", "Custom boundaries below")
     private val boundaries = area()
     private val scope = choice("New or worsened issues", "All issues in changed files")
@@ -44,22 +44,22 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
         disposed = false
         return panel ?: JBTabbedPane().apply {
             addTab("Tools & connection", form {
-                note("Paths and Copilot runtime settings apply to this machine. Leave paths blank to discover installed tools.")
-                row("GitHub CLI executable", gh); row("Copilot CLI executable", copilot); row("Git executable", git)
-                note("Enter the executable file path, without quotes or command arguments. Sign in using gh auth login and copilot login in a terminal.")
+                note("Tool paths and AI provider settings apply to this machine. Leave paths blank to discover installed tools.")
+                row("GitHub CLI executable", gh); row("Git executable", git)
+                note("Sign in to GitHub with gh auth login in a terminal.")
+                row("AI provider", aiSettings)
                 val check = JButton("Check connection").apply {
                     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                     addActionListener { checkConnection(this) }
                 }
                 row("", check); row("", connectionStatus)
-                row("Copilot model (blank = CLI default)", modelField)
-                row("Timeout per AI request (minutes)", timeout); row("Maximum findings per review", findings)
-                row("Maximum files per review batch", files); row("Target source characters per batch", characters)
-                note("AI actions send code to Copilot. Reviews create private drafts. Publishing remains an explicit action. No access tokens are stored here.")
+                note("AI actions send code to the selected provider. Reviews create unpublished comments. Publishing remains an explicit action. No access tokens are stored here.")
             })
             addTab("Review focus", form {
                 note("Review preferences apply to this project and are included in review, feedback analysis and fix prompts.")
                 row("Review scope", scope)
+                row("Instruction files", projectInstructions); row("", homeInstructions)
+                note("Include coding guidance from AGENTS.md, AGENTS.override.md, CLAUDE.md, copilot-instructions.md, .github/copilot-instructions.md and project .github/instructions/*.instructions.md. Home context also checks ~/.codex (or CODEX_HOME) and ~/.copilot. Enabled files are sent to the selected AI provider; no home-folder scan is performed.")
                 listOf(correctness, security, tests, maintainability, performance, compatibility).forEach { row("", it) }
                 row("Architecture", architecture); row("Module / layer boundaries", JBScrollPane(boundaries))
                 note("Describe allowed dependency directions, domains, or exceptions. Follow project conventions is the default.")
@@ -78,27 +78,26 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
             reset()
         }
     }
-    private fun tools() = ToolSettingsState(gh.text.trim(), copilot.text.trim(), git.text.trim(),
-        CopilotOptions(modelField.text.trim(), timeout.int(), findings.int(), files.int(), characters.int()))
+    private fun tools() = aiSettings.settings().copy(ghPath = gh.text.trim(), gitPath = git.text.trim())
     private fun preferences() = ReviewPreferences(architecture.selected(), boundaries.text, scope.selected(),
         correctness.isSelected, security.isSelected, tests.isSelected, maintainability.isSelected, performance.isSelected, compatibility.isSelected,
         formatting.selected(), naming.text, comments.selected(), dependencies.selected(), annotations.selected(),
-        parameters.int(), methodLines.int(), fileLines.int(), nesting.int(), complexity.int(), lineWidth.int(), instructions.text)
+        parameters.int(), methodLines.int(), fileLines.int(), nesting.int(), complexity.int(), lineWidth.int(), instructions.text,
+        projectInstructions.isSelected, homeInstructions.isSelected)
     override fun isModified() = panel != null && runCatching { tools() != ProStackedToolSettings.get().state || preferences() != ProStackedReviewSettings.get(project).state }.getOrDefault(true)
     override fun apply() {
         try {
             val toolState = tools(); val reviewState = preferences()
-            toolState.copilot.validate(); reviewState.validate()
+            toolState.copilot.validate(); toolState.codex.validate(); reviewState.validate()
             val runner = ProcessRunner { toolState.overrides() }
-            toolState.overrides().keys.forEach(runner::executable)
+            toolState.overrides().keys.filter { it in setOf("gh", "git", toolState.provider.executable) }.forEach(runner::executable)
             ProStackedToolSettings.get().loadState(toolState)
             ProStackedReviewSettings.get(project).loadState(reviewState)
         } catch (e: Exception) { throw ConfigurationException(e.message ?: "Invalid ProStacked settings") }
     }
     override fun reset() {
         val t = ProStackedToolSettings.get().state
-        gh.text = t.ghPath; copilot.text = t.copilotPath; git.text = t.gitPath; modelField.text = t.copilot.model
-        timeout.value = t.copilot.timeoutMinutes; findings.value = t.copilot.maxFindings; files.value = t.copilot.maxFiles; characters.value = t.copilot.maxFileCharacters
+        gh.text = t.ghPath; git.text = t.gitPath; aiSettings.load(t)
         val r = ProStackedReviewSettings.get(project).state
         architecture.selectedItem = r.architecture; boundaries.text = r.boundaries; scope.selectedItem = r.scope
         correctness.isSelected = r.correctness; security.isSelected = r.security; tests.isSelected = r.tests
@@ -107,16 +106,19 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
         dependencies.selectedItem = r.dependencies; annotations.selectedItem = r.annotations
         parameters.value = r.maxParameters; methodLines.value = r.maxMethodLines; fileLines.value = r.maxFileLines
         nesting.value = r.maxNesting; complexity.value = r.maxComplexity; lineWidth.value = r.lineWidth; instructions.text = r.customInstructions
+        projectInstructions.isSelected = r.includeProjectInstructions; homeInstructions.isSelected = r.includeHomeInstructions
     }
     private fun checkConnection(button: JButton) {
         val state = tools()
         button.isEnabled = false; connectionStatus.text = "Checking installed tools and GitHub sign-in…"
+        button.icon = com.intellij.ui.AnimatedIcon.Default.INSTANCE
+        button.disabledIcon = button.icon
         ApplicationManager.getApplication().executeOnPooledThread {
             val runner = ProcessRunner { state.overrides() }
             val root = Path.of(project.basePath ?: System.getProperty("user.home"))
             val lines = listOf("Git" to listOf("git", "--version"), "GitHub CLI" to listOf("gh", "--version"),
                 "GitHub account" to listOf("gh", "api", "user", "--jq", ".login"),
-                "Stacks" to listOf("gh", "stack", "--help"), "Copilot CLI" to listOf("copilot", "--version")).map { (label, args) ->
+                "Stacks" to listOf("gh", "stack", "--help"), "${state.provider.label} CLI" to listOf(state.provider.executable, "--version")).map { (label, args) ->
                 runCatching {
                     val output = runner.run(root, args, timeout = Duration.ofSeconds(20))
                     if (output.code == 0) "$label: ${if (label == "Stacks") "available" else output.stdout.lineSequence().firstOrNull().orEmpty().take(150)}"
@@ -125,36 +127,17 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
             }
             SwingUtilities.invokeLater {
                 if (!disposed && !project.isDisposed) {
-                    connectionStatus.text = (lines + "Copilot access is verified when an AI action runs; this check makes no AI request.").joinToString("\n")
+                    connectionStatus.text = (lines + "${state.provider.label} model access is verified when an AI action runs; this check makes no AI request.").joinToString("\n")
                     button.isEnabled = true
+                    button.icon = null; button.disabledIcon = null
                 }
             }
         }
     }
     override fun disposeUIResources() { disposed = true; panel = null }
 
-    private class Form : JPanel(GridBagLayout()) {
-        private var row = 0
-        init { border = JBUI.Borders.empty(12) }
-        fun row(label: String, component: JComponent) {
-            val constraints = GridBagConstraints().apply { gridy = row++; anchor = GridBagConstraints.NORTHWEST; insets = JBUI.insets(5, 0, 5, 12) }
-            constraints.gridx = 0
-            add(JBLabel(label).apply { labelFor = component }, constraints)
-            constraints.gridx = 1; constraints.weightx = 1.0; constraints.fill = GridBagConstraints.HORIZONTAL
-            add(component, constraints)
-        }
-        fun note(text: String) {
-            add(JBTextArea(text).apply {
-                isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true; columns = 50
-                foreground = com.intellij.ui.JBColor.GRAY; font = UIManager.getFont("Label.font")
-            }, GridBagConstraints().apply {
-                gridx = 0; gridy = row++; gridwidth = 2; weightx = 1.0; fill = GridBagConstraints.HORIZONTAL; insets = JBUI.insets(8, 0)
-            })
-        }
-    }
-    private fun form(content: Form.() -> Unit) = JBScrollPane(JPanel(BorderLayout()).apply {
-        add(Form().apply(content), BorderLayout.NORTH)
-    }).apply { border = JBUI.Borders.empty() }
+    private fun form(content: SettingsForm.() -> Unit) = JBScrollPane(SettingsForm().apply { content(); finish() })
+        .apply { border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER }
     companion object {
         private fun number(value: Int, min: Int = 0, max: Int = 10000) = JSpinner(SpinnerNumberModel(value, min, max, 1))
         private fun choice(vararg values: String) = JComboBox(values)

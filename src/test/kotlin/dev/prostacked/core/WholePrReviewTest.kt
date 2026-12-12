@@ -39,7 +39,11 @@ class WholePrReviewTest {
             assertContains(prompt, "ACME-123")
             files.forEach { assertContains(prompt, it.path) }
             assertFalse(prompt.contains("UNCOMMITTED CONTENT"))
-            JsonParser.parseString(prompt.substringAfter("REVIEW_BATCH (full published source):\n").substringBefore("\nEXISTING THREADS:")).asJsonArray.map { it.asJsonObject }
+            val overview = JsonParser.parseString(prompt.substringAfter("ALL_PR_CONTEXT:\n").substringBefore("\nREVIEW_BATCH")).asJsonObject
+            assertTrue(overview.getAsJsonArray("allChangedFiles").all { !it.asJsonObject.has("patch") })
+            val diffs = JsonParser.parseString(prompt.substringAfter("BATCH_DIFFS:\n").substringBefore("\nEXISTING THREADS")).asJsonArray
+            assertEquals(1, diffs.size())
+            JsonParser.parseString(prompt.substringAfter("REVIEW_BATCH (full published source):\n").substringBefore("\nBATCH_DIFFS:")).asJsonArray.map { it.asJsonObject }
         }
         assertEquals(files.map { it.path }, sent.map { it.str("path") })
         assertEquals(fullContent, sent.first().str("content"))

@@ -30,6 +30,14 @@ class GitAndFixTest {
         }
     }
     @Test fun `dirty checkout is protected`() { val git=repository();Files.writeString(temp.resolve("a.txt"),"local");assertFails {git.ensureClean()};assertEquals("local",Files.readString(temp.resolve("a.txt"))) }
+    @Test fun `only an explicit empty findings array counts as a successful review with no issues`() {
+        val git = repository()
+        val repo = Repository(temp, "acme", "app")
+        fun review(output: String) = CopilotRunner(temp, ai(output), temp.resolve(".git/receipt.json"))
+            .review(snapshot(git), "me", repo, Cancellation()) {}
+        assertTrue(review("{\"findings\":[]}").isEmpty())
+        for (invalid in listOf("{}", "{\"findings\":null}", "{\"findings\":\"none\"}")) assertFails { review(invalid) }
+    }
     @Test fun `stack dependency order is validated`() {
         val git=repository();git.git("branch","first");git.git("branch","second")
         git.validateStack("main",listOf("first","second"))

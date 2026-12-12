@@ -40,9 +40,9 @@ internal class PullRequestCellRenderer : JPanel(BorderLayout(0, JBUI.scale(3))),
         comments.font = list.font.deriveFont(list.font.size2D - 1)
         comments.foreground = foreground
         comments.text = pr.commentCount?.toString() ?: "—"
-        comments.toolTipText = pr.commentCount?.let { "$it comments" } ?: "Comment count unavailable"
+        comments.toolTipText = pr.commentCount?.let { "$it total PR comments (discussion and inline review comments)" } ?: "Comment count unavailable"
         badge.setState(if (pr.state == "open" && pr.draft) "draft" else pr.state, list.font)
-        val count = pr.commentCount?.let { "$it comments" } ?: "comment count unavailable"
+        val count = pr.commentCount?.let { "$it total PR comments (discussion and inline review comments)" } ?: "comment count unavailable"
         // In a JPanel subclass, Kotlin's property resolves to the nullable protected field.
         // Call the getter explicitly so Swing creates the accessibility context on first paint.
         getAccessibleContext().accessibleName = "${pr.title}, ${metadata.text}, ${badge.text}, $count"

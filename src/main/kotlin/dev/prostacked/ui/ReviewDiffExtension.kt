@@ -69,6 +69,12 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         val e = editor(anchor.side) as? EditorImpl ?: return null
         val line = displayLine(anchor.side, anchor.endLine)
         if (e.isDisposed || line !in 0 until e.document.lineCount) return null
+        // Native diffs fold unchanged context. An inlay inside a collapsed region is invisible.
+        val offset = e.document.getLineStartOffset(line)
+        e.foldingModel.runBatchFoldingOperation {
+            e.foldingModel.allFoldRegions.filter { !it.isExpanded && offset >= it.startOffset && offset < it.endOffset }
+                .forEach { it.isExpanded = true }
+        }
         return managers[e]?.insertAfter(line, panel, 1, null)
     }
     fun reinstall() {
@@ -103,10 +109,13 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                         else done(Result.failure(IllegalStateException("Reopen this PR before changing a comment.")))
                     })
                 threadPanels[thread.id] = body
-                attach(anchor, body)?.let { inlay ->
+                val inlay = attach(anchor, body)
+                if (inlay != null) {
                     threads.add(inlay)
                     body.resized = { SwingUtilities.invokeLater { if (inlay.isValid) inlay.update() } }
                 }
+                // Unmappable conversations remain available through View all comments.
+
             }
         }
         threadPanels.forEach { (id, panel) ->

@@ -71,6 +71,11 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
                 commentCount = summary?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
         }
     }
+    fun pullForBranch(repo: Repository, branch: String, currentPr: Int): PullRequest? {
+        val head = URLEncoder.encode("${repo.owner}:$branch", Charsets.UTF_8)
+        val candidates = pages("repos/${repo.slug}/pulls?state=all&head=$head&sort=updated&direction=desc").map(::pr)
+        return baseBranchPullRequest(repo.slug, branch, currentPr, candidates)
+    }
     private fun summaries(repo: Repository, state: String): Map<Int, JsonObject> {
         val values = mutableMapOf<Int, JsonObject>(); var cursor: String? = null
         val states = if (state == "open") "[OPEN]" else "[OPEN,CLOSED,MERGED]"
@@ -198,6 +203,12 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         current.mergeBlockedReason()?.let { error("Cannot merge: $it") }
         return runner.run(root, listOf("gh", "pr", "merge", pr.number.toString(), "--repo", repo.slug, "--$method", "--match-head-commit", pr.headSha))
             .checked("Merge PR #${pr.number}")
+    }
+    fun openPullForBranches(repo: Repository, head: String, base: String): PullRequest? {
+        val encodedHead = URLEncoder.encode("${repo.owner}:$head", Charsets.UTF_8)
+        val encodedBase = URLEncoder.encode(base, Charsets.UTF_8)
+        val candidates = pages("repos/${repo.slug}/pulls?state=open&head=$encodedHead&base=$encodedBase").map(::pr)
+        return existingOpenPullRequest(candidates, repo.slug, head, base)
     }
     fun createPull(repo: Repository, head: String, base: String, title: String, body: String, draft: Boolean) =
         pr(api("repos/${repo.slug}/pulls", "POST", objectOf("head" to head, "base" to base, "title" to title, "body" to body, "draft" to draft)).obj())

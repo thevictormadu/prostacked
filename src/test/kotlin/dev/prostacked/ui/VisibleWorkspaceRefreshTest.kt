@@ -8,6 +8,24 @@ import javax.swing.SwingUtilities
 import kotlin.test.*
 
 class VisibleWorkspaceRefreshTest {
+    @Test fun `opening triggers immediate load and hidden construction does not`() {
+        SwingUtilities.invokeAndWait {
+            var visible = false
+            var opened = 0
+            val timer = VisibleWorkspaceRefresh(listOf(JPanel()), { true }, {}, {}, { visible }, { opened++ })
+            assertEquals(0, opened)
+            visible = true; timer.updateVisibility()
+            assertEquals(1, opened)
+            timer.updateVisibility(); timer.tick()
+            assertEquals(1, opened)
+            visible = false; timer.updateVisibility()
+            visible = true; timer.updateVisibility()
+            assertEquals(2, opened)
+            timer.dispose(); timer.updateVisibility()
+            assertEquals(2, opened)
+        }
+    }
+
     @Test fun `minute timer runs only while visible eligible and alive`() {
         SwingUtilities.invokeAndWait {
             var visible = false; var eligible = true; var refreshed = 0; var cancelled = 0

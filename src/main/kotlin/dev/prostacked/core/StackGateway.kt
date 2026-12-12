@@ -12,23 +12,23 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         })
     }
     fun current(): String = runner.run(repo.root, listOf("gh", "stack", "view", "--json")).checked("Read local stack")
-    fun create(base: String, branches: List<String>, cancel: Cancellation): String = git.exclusive {
+    fun create(base: String, branches: List<String>, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
         git.ensureClean(); validateStackPlan(git, base, branches); cancel.check()
         if (git.branch() != base) git.git("switch", "--", base)
-        runner.run(repo.root, listOf("gh", "stack", "init", "--base", base) + branches, cancellation = cancel).checked("Create local stack")
+        runner.run(repo.root, listOf("gh", "stack", "init", "--base", base) + branches, cancellation = cancel, onLine = progress).checkedStackOutput("Create local stack")
     }
     fun checkout(layer: StackLayer, cancel: Cancellation): String = git.exclusive {
         git.ensureClean()
         runner.run(repo.root, listOf("gh", "stack", "checkout", layer.branch), cancellation = cancel).checked("Checkout stack layer")
     }
-    fun addLayer(stack: PrStack, branch: String, cancel: Cancellation): String = git.exclusive {
+    fun addLayer(stack: PrStack, branch: String, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
         git.ensureClean()
         require(branch !in stack.layers.map { it.branch } && branch != stack.base) { "That branch is already in the stack." }
         val top = requireNotNull(stack.layers.lastOrNull()).branch
         validateStackPlan(git, top, listOf(branch), allowStaleTrunk = false); cancel.check()
         git.git("switch", "--", top)
         requireCurrent(stack)
-        runner.run(repo.root, listOf("gh", "stack", "add", branch), cancellation = cancel).checked("Add stack layer")
+        runner.run(repo.root, listOf("gh", "stack", "add", branch), cancellation = cancel, onLine = progress).checkedStackOutput("Add stack layer")
     }
     private fun requireCurrent(stack: PrStack) {
         val actual = JsonParser.parseString(current()).asJsonObject
@@ -51,11 +51,8 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
             require(stack != null && fromBranch in stack.layers.map { it.branch }) { "Select a stack layer." }
             git.git("switch", "--", fromBranch)
         }
-        val before = runCatching { current() }.getOrDefault("")
-        val output = runner.run(repo.root, listOf("gh", "stack") + args, cancellation = cancel,
-            timeout = Duration.ofMinutes(15), onLine = progress).checked("Stack $action")
-        // Exit zero can mean a divergence was refused; show actual CLI output and refreshed state.
-        output + "\n\n" + runCatching { current() }.getOrDefault(before)
+        runner.run(repo.root, listOf("gh", "stack") + args, cancellation = cancel,
+            timeout = Duration.ofMinutes(15), onLine = progress).checkedStackOutput("Stack $action")
     }
     fun link(prs: List<Int>): PrStack {
         val o = github.api("repos/${repo.slug}/stacks", "POST", objectOf("pull_requests" to prs)).obj()
@@ -63,7 +60,7 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
             StackLayer(it.child("head").str("ref"), it.int("number"), it.str("state"), it.str("title"))
         })
     }
-    fun mergeThrough(stack: PrStack, through: Int, cancel: Cancellation, method: String = "squash"): String = git.exclusive {
+    fun mergeThrough(stack: PrStack, through: Int, cancel: Cancellation, method: String = "squash", progress: (String) -> Unit = {}): String = git.exclusive {
         require(stack.layers.any { it.pr == through })
         stack.layers.takeWhile { it.pr != through }.plus(stack.layers.first { it.pr == through })
             .filter { it.state != "merged" }.forEach { layer ->
@@ -73,6 +70,6 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
             }
         // Use GitHub's stack-aware merge, never iterate individual force merges.
         runner.run(repo.root, listOf("gh", "stack", "merge", through.toString(), "--merge-method", method, "--yes"), cancellation = cancel,
-            timeout = Duration.ofMinutes(5)).checked("Merge stack through PR #$through")
+            timeout = Duration.ofMinutes(5), onLine = progress).checkedStackOutput("Merge stack through PR #$through")
     }
 }

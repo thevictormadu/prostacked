@@ -30,13 +30,21 @@ class InlineCommentCardTest {
             assertEquals(6, saves.single().anchor?.endLine)
             assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Pending" })
             assertFalse(descendants(card).any { it is JTextArea })
+            button(card, "Publish").doClick()
+            assertTrue(published.isEmpty())
+            render(card, "inline-publish-confirmation")
+            button(card, "Cancel").doClick()
+            assertTrue(published.isEmpty())
             val popup = TestCommentConfirmation(); card.confirmation = popup.show
             button(card, "Publish").doClick()
-            assertTrue(published.isEmpty()); assertNotNull(popup.panel)
             popup.click("Publish comment")
             assertEquals(listOf(saves.single().id), published)
             assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Publishing…" })
-            assertFalse(button(card, "Publish").isEnabled)
+            assertFalse(button(card, "Publishing…").isEnabled)
+            assertNotNull(button(card, "Publishing…").icon)
+            card.update(saves.single().copy(state = DraftState.FAILED, error = "Connection lost"), true, true)
+            assertTrue(button(card, "Publish").isEnabled)
+            assertNull(button(card, "Publish").icon)
             render(card, "inline-pending-comment")
         }
     }
@@ -78,6 +86,41 @@ class InlineCommentCardTest {
             assertEquals(1, cancelled)
         }
     }
+    @Test fun `general PR comment uses the inline composer without code suggestions and stays unpublished after saving`() {
+        SwingUtilities.invokeAndWait {
+            val saves = mutableListOf<ReviewDraft>(); val published = mutableListOf<String>()
+            val general = draft().copy(kind = DraftKind.GENERAL, anchor = null)
+            val card = InlineCommentCard(general, { null }, true, saves::add, {}, { published.add(it.id); null }, {})
+            assertFalse(descendants(card).filterIsInstance<JButton>().any { it.text == "Suggest a change" })
+            val text = descendants(card).filterIsInstance<JTextArea>().single()
+            text.text = "This PR is ready for another review."
+            card.update(general, false, false)
+            card.update(general, true, true)
+            assertEquals("This PR is ready for another review.", text.text)
+            button(card, "Add comment").doClick()
+            assertEquals(DraftKind.GENERAL, saves.single().kind)
+            assertNull(saves.single().anchor)
+            assertEquals(DraftState.DRAFT, saves.single().state)
+            assertTrue(published.isEmpty())
+            val popup = TestCommentConfirmation(); card.confirmation = popup.show
+            button(card, "Publish").doClick()
+            popup.click("Publish comment")
+            assertEquals(listOf(general.id), published)
+
+            val pr = DemoData.state(Path.of("/demo")).pulls.first()
+            val content = JPanel(java.awt.BorderLayout()).apply {
+                add(buttonForPreview(), java.awt.BorderLayout.NORTH)
+                add(InlineCommentCard(general, { null }, true, {}, {}, { null }, {}))
+            }
+            val page = reviewActivityPage(DemoData.snapshot(pr), content) {} as JScrollPane
+            render(page.viewport.view as JPanel, "summary-activity")
+            for (dark in listOf(false, true)) {
+                render(CommentConfirmationPrompt("This removes the unpublished comment from your local drafts.", "Delete",
+                    java.awt.Color(if (dark) 0x242628 else 0xF6F6F6), {}, {}), "delete-prompt-${if (dark) "dark" else "light"}")
+            }
+        }
+    }
+    private fun buttonForPreview() = commentCardButton("Add comment")
     private fun button(root: Container, text: String) = descendants(root).filterIsInstance<JButton>().first { it.text == text }
     private fun closeEditor(root: Container) = descendants(root).filterIsInstance<JButton>().first { it.accessibleContext.accessibleName == "Cancel editing" }
     private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }

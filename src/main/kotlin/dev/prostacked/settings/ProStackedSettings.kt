@@ -4,11 +4,15 @@ import com.intellij.openapi.components.*
 import com.intellij.openapi.project.Project
 import dev.prostacked.core.CopilotOptions
 import dev.prostacked.core.ReviewPreferences
+import dev.prostacked.core.AiProvider
 
 /** Never stores tokens; the CLIs retain responsibility for authentication. */
 data class ToolSettingsState(var ghPath: String = "", var copilotPath: String = "", var gitPath: String = "",
-                             var copilot: CopilotOptions = CopilotOptions()) {
-    fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "git" to gitPath).filterValues { it.isNotBlank() }
+                             var copilot: CopilotOptions = CopilotOptions(),
+                             var provider: AiProvider = AiProvider.COPILOT, var codexPath: String = "",
+                             var codex: CopilotOptions = CopilotOptions()) {
+    fun options() = if (provider == AiProvider.CODEX) codex else copilot
+    fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "codex" to codexPath, "git" to gitPath).filterValues { it.isNotBlank() }
 }
 @Service(Service.Level.APP)
 @State(name = "ProStackedTools", storages = [Storage(value = "prostacked-tools.xml", roamingType = RoamingType.DISABLED)])

@@ -13,6 +13,7 @@ internal class VisibleWorkspaceRefresh(
     private val refresh: () -> Unit,
     private val cancel: () -> Unit,
     private val visible: () -> Boolean = { surfaces.any { it.isShowing } },
+    private val onShown: () -> Unit = {},
 ) : Disposable {
     private var disposed = false
     private val timer = Timer(INTERVAL_MS) { tick() }.apply { isCoalesce = true }
@@ -24,7 +25,7 @@ internal class VisibleWorkspaceRefresh(
     init { surfaces.forEach { it.addHierarchyListener(listener) }; updateVisibility() }
     internal fun updateVisibility() {
         if (disposed) return
-        if (visible()) { if (!timer.isRunning) timer.start() }
+        if (visible()) { if (!timer.isRunning) { timer.start(); onShown() } }
         else { timer.stop(); cancel() }
     }
     internal fun tick() {

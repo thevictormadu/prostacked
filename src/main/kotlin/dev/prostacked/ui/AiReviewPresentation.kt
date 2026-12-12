@@ -69,3 +69,9 @@ internal fun aiCommentsByFile(snapshot: ReviewSnapshot, drafts: List<ReviewDraft
     }
     return counts
 }
+
+/** Start in the same order as the changed-file tree and the diff's Previous/Next arrows. */
+internal fun firstAiCommentFile(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>): ChangedFile? {
+    val paths = aiCommentsByFile(snapshot, drafts).keys
+    return DiffFileNavigation(snapshot.files, null).files.firstOrNull { it.path in paths }
+}

@@ -63,10 +63,49 @@ class ReviewSubmissionPanelTest {
             assertTrue(outcomes.single { it.text == "Comment" }.isEnabled)
             assertFalse(outcomes.single { it.text == "Approve" }.isEnabled)
             assertFalse(outcomes.single { it.text == "Request changes" }.isEnabled)
+            assertTrue(children(panel).filterIsInstance<JTextArea>().any { it.text.startsWith("This is your pull request.") })
             panel.summary.text = "A review summary"
             panel.submitButton.doClick()
             assertEquals(1, calls)
             assertTrue(children(panel).filterIsInstance<JTextArea>().any { it.isVisible && it.text == "Connection changed. Reopen this review." })
+        }
+    }
+    @Test fun `unsent review summaries remain editable and preserve identity when their outcome changes`() {
+        SwingUtilities.invokeAndWait {
+            for (state in listOf(DraftState.DRAFT, DraftState.READY)) {
+                val summary = draft().copy(kind = DraftKind.REVIEW, anchor = null, state = state)
+                var submitted: ReviewSubmissionChoice? = null
+                val panel = ReviewSubmissionPanel(listOf(summary), ReviewSubmissionChoice(setOf(summary.id), summary.body, "COMMENT"), false,
+                    {}, {}, { submitted = it; null }, {})
+                assertTrue(panel.summary.isEditable)
+                val approve = children(panel).filterIsInstance<JRadioButton>().single { it.text == "Approve" }
+                assertTrue(approve.isEnabled); approve.doClick()
+                panel.summary.text = "Looks good."
+                panel.submitButton.doClick()
+                val updated = updatedReviewSummary(summary, submitted!!)
+                assertEquals(summary.id, updated.id)
+                assertEquals("APPROVE", updated.reviewEvent)
+                assertEquals("Looks good.", updated.body)
+                assertEquals(DraftState.READY, updated.state)
+            }
+            val attempted = draft().copy(kind = DraftKind.REVIEW, state = DraftState.FAILED)
+            assertFailsWith<IllegalArgumentException> {
+                updatedReviewSummary(attempted, ReviewSubmissionChoice(setOf(attempted.id), "New text", "APPROVE"))
+            }
+        }
+    }
+    @Test fun `close control sits at the corner and outcome controls have consistent spacing`() {
+        SwingUtilities.invokeAndWait {
+            val panel = ReviewSubmissionPanel(listOf(draft(), draft(true)), ReviewSubmissionChoice(emptySet(), "", "COMMENT"), false,
+                {}, {}, { null }, {})
+            render(panel)
+            val close = children(panel).filterIsInstance<JButton>().single { it.toolTipText == "Close review preview" }
+            val bounds = SwingUtilities.convertRectangle(close.parent, close.bounds, panel)
+            assertEquals(panel.width - panel.insets.right, bounds.x + bounds.width)
+            assertTrue(bounds.width <= 28)
+            val outcomes = children(panel).filterIsInstance<JRadioButton>().map { SwingUtilities.convertRectangle(it.parent, it.bounds, panel) }
+            assertTrue(outcomes.zipWithNext().all { (a, b) -> a.y == b.y && b.x - a.maxX >= 10 })
+            assertTrue(outcomes.last().maxX <= panel.width - panel.insets.right)
         }
     }
     @Test fun `request changes requires a summary before submission`() {

@@ -5,7 +5,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
 import com.intellij.openapi.project.DumbAwareAction
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.ui.components.*
 import dev.prostacked.core.*
 import java.awt.BorderLayout
@@ -15,6 +14,7 @@ import javax.swing.*
 internal class WorkspaceActions(private val service: WorkspaceService) {
     private val project get() = service.project
     private var reviewPopup: com.intellij.openapi.ui.popup.JBPopup? = null
+    private var reviewerPopup: com.intellij.openapi.ui.popup.JBPopup? = null
     private val reviewChoices = mutableMapOf<String, ReviewSubmissionChoice>()
     fun publish(ids: Set<String> = emptySet(), includeUnpublished: Boolean = false, anchor: JComponent? = null) {
         if (service.state.busy || service.state.offline) return
@@ -35,8 +35,8 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val initial = ReviewSubmissionChoice(
             (remembered?.ids?.intersect(candidates.map { it.id }.toSet())
                 ?: candidates.filter(::reviewIncludedByDefault).map { it.id }.toSet()) + listOfNotNull(existingSummary?.id),
-            existingSummary?.body ?: remembered?.summary.orEmpty(),
-            existingSummary?.reviewEvent ?: remembered?.event ?: "COMMENT")
+            if (reviewSummaryLocked(existingSummary)) existingSummary!!.body else remembered?.summary ?: existingSummary?.body.orEmpty(),
+            if (reviewSummaryLocked(existingSummary)) existingSummary!!.reviewEvent else remembered?.event ?: existingSummary?.reviewEvent ?: "COMMENT")
         fun current() = !service.state.busy && !service.state.offline && service.state.repository == repository &&
             service.state.account == account && service.state.snapshot?.pr == snapshot.pr
         reviewPopup?.cancel()
@@ -67,7 +67,8 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             }
             if (problem != null) problem else {
                 val selected = selectedDrafts.map { it.id }.toMutableSet()
-                selectedDrafts.filter { it.state == DraftState.DRAFT }.forEach { service.save(it.ready()) }
+                selectedDrafts.filter { it.state == DraftState.DRAFT && it.kind != DraftKind.REVIEW }.forEach { service.save(it.ready()) }
+                if (existingSummary != null && !reviewSummaryLocked(existingSummary)) service.save(updatedReviewSummary(existingSummary, choice))
                 if (existingSummary == null && (choice.summary.isNotBlank() || choice.event != "COMMENT")) {
                     val draft = service.newDraft(DraftKind.REVIEW, choice.summary.ifBlank { "Approved." })
                         .copy(reviewEvent = choice.event).ready()
@@ -97,12 +98,52 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         reviewPopup = popup
         if (anchor?.isShowing == true) popup.showUnderneathOf(anchor) else popup.showInFocusCenter()
     }
-    fun requestReview() {
-        val users = JBTextField(); val teams = JBTextField()
-        if (FormDialog(project, "Request review", column(JBLabel("GitHub usernames, separated by commas"), users, JBLabel("Team slugs, separated by commas"), teams), "Request review").showAndGet()) {
-            fun parse(s: String) = s.split(',').map { it.trim().removePrefix("@") }.filter { it.isNotBlank() }
-            service.guarded("Requesting review") { repo, s, _ -> service.github(repo).requestReview(repo, s.pr.number, parse(users.text), parse(teams.text)) }
+    fun postPullRequest() {
+        val state = service.state
+        if (state.busy || state.offline || state.snapshot?.pr?.let { it.state == "open" && it.draft } != true) return
+        service.guarded("Marking PR ready") { _, snapshot, _ -> service.github().markReady(snapshot.pr) }
+    }
+    fun requestReview(anchor: JComponent) {
+        val repository = service.state.repository ?: return
+        val pr = service.state.snapshot?.pr ?: return
+        val account = service.state.account
+        fun current() = !project.isDisposed && !service.state.busy && !service.state.offline &&
+            service.state.repository == repository && service.state.account == account &&
+            service.state.snapshot?.pr?.let { it.number == pr.number && it.state == "open" && !it.draft } == true
+        if (!current()) return
+        reviewerPopup?.cancel()
+        lateinit var popup: com.intellij.openapi.ui.popup.JBPopup
+        lateinit var panel: ReviewerPickerPanel
+        var loading: kotlinx.coroutines.Job? = null
+        fun load(force: Boolean = false) {
+            loading?.cancel()
+            val cached = service.cachedReviewers(repository, pr)
+            if (cached != null) panel.loaded(Result.success(cached)) else panel.loading()
+            if (!force && service.reviewersFresh(repository, pr)) return
+            if (force) service.clearPickerCaches()
+            if (cached != null) panel.refreshing()
+            loading = service.loadReviewers(repository, pr) { result ->
+                if (!popup.isDisposed && current()) panel.loaded(result)
+            }
         }
+        panel = ReviewerPickerPanel(repository.owner, choose = { option ->
+            if (current() && !option.requested) {
+                popup.cancel()
+                service.guarded("Requesting review") { repo, snapshot, _ ->
+                    service.github(repo).requestReview(repo, snapshot.pr.number,
+                        if (option.team) emptyList() else listOf(option.login),
+                        if (option.team) listOf(option.login) else emptyList())
+                }
+            }
+        }, retry = { load(true) })
+        popup = com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.search.textEditor)
+            .setRequestFocus(true).setFocusable(true).setCancelOnClickOutside(true).setCancelKeyEnabled(true).createPopup()
+        reviewerPopup = popup
+        com.intellij.openapi.util.Disposer.register(project, popup)
+        val unsubscribe = service.listen { if (!current()) popup.cancel() }
+        com.intellij.openapi.util.Disposer.register(popup, com.intellij.openapi.Disposable { loading?.cancel(); unsubscribe() })
+        popup.showUnderneathOf(anchor)
+        load()
     }
     fun merge() {
         service.state.mergeActionBlockedReason()?.let { service.message(it); return }
@@ -113,11 +154,11 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         if (FormDialog(project, "Merge PR #${snapshot.pr.number}", column(prose("Merge ${snapshot.pr.title}? Repository protections apply. A required merge queue may enqueue the PR instead."), method), "Merge").showAndGet())
             service.guarded("Merging PR") { repo, s, _ -> service.github(repo).merge(repo, s.pr, method.selectedItem as String) }
     }
-    fun moreActions(): DefaultActionGroup {
+    fun moreActions(anchor: () -> JComponent?): DefaultActionGroup {
         val group = object : DefaultActionGroup("More pull request actions", true), TooltipDescriptionProvider {
             init {
                 templatePresentation.icon = AllIcons.Actions.MoreHorizontal
-                templatePresentation.description = "Open GitHub, change the PR state, or inspect local changes."
+                templatePresentation.description = "Open this pull request on GitHub or close it."
             }
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.state.snapshot != null }
@@ -141,46 +182,28 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         item("Open on GitHub", "View this pull request in your browser.", AllIcons.Vcs.Vendors.Github,
             available = { it.snapshot?.pr?.url?.isNotBlank() == true }) { BrowserUtil.browse(it.pr.url) }
         group.addSeparator()
-        item("Mark PR ready for review", "Take the pull request out of draft mode so reviewers can review it.",
-            visible = { it.snapshot?.pr?.let { pr -> pr.state == "open" && pr.draft } == true }, available = { !it.busy && !it.offline }) {
-            service.guarded("Marking PR ready") { _, s, _ -> service.github().markReady(s.pr) }
+        item("Close PR…", "Close the pull request without merging it.", available = { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" }) { snapshot ->
+            val repository = service.state.repository
+            val account = service.state.account
+            fun current(): Boolean = service.state.let {
+                !it.busy && !it.offline && it.repository == repository && it.account == account &&
+                    it.snapshot?.pr?.number == snapshot.pr.number && it.snapshot.pr.state == "open"
+            }
+            SwingUtilities.invokeLater {
+                val owner = anchor() ?: return@invokeLater
+                if (current()) showCommentConfirmation(owner, "Close Pull Request",
+                    "Close PR #${snapshot.pr.number} without merging?", "Close PR") {
+                    if (current()) service.guarded("Closing PR") { repo, s, _ ->
+                        service.github(repo).state(repo, s.pr.number, false)
+                    }
+                }
+            }
         }
-        item("Close PR…", "Close the pull request without merging it.", visible = { it.snapshot?.pr?.state == "open" }, available = { !it.busy && !it.offline }) { snapshot ->
-            if (confirm(project, "Close PR", "Close PR #${snapshot.pr.number} without merging?", "Close PR"))
-                service.guarded("Closing PR") { repo, s, _ -> service.github(repo).state(repo, s.pr.number, false) }
-        }
-        item("Reopen PR…", "Reopen a previously closed, unmerged pull request.", visible = { it.snapshot?.pr?.state == "closed" }, available = { !it.busy && !it.offline }) { snapshot ->
-            if (confirm(project, "Reopen PR", "Reopen PR #${snapshot.pr.number}?", "Reopen PR"))
-                service.guarded("Reopening PR") { repo, s, _ -> service.github(repo).state(repo, s.pr.number, true) }
-        }
-        group.addSeparator()
-        item("Show local changes", "Inspect uncommitted edits and untracked files in your current checkout.", AllIcons.Actions.Diff) {
-            if (service.demo) showText(project, "Local changes", "Demo mode: no real files were edited.") else service.task("Reading local changes", { _ ->
-                val git = service.git(); git.git("diff", "HEAD") + "\n\nUntracked files:\n" + git.git("ls-files", "--others", "--exclude-standard")
-            }) { showText(project, "Local changes · not published", it) }
-        }
-        group.addSeparator()
         return group
     }
     fun createPr() {
-        val repo = service.state.repository ?: return
-        if (service.demo) { showText(project, "Create PR", "In a real repository, select the head and base branches, preview the title and description, and create a draft or ready PR."); return }
-        service.task("Loading branches", { _ -> service.git(repo).branches() }) { branches ->
-            val head = JComboBox(branches.toTypedArray()).apply { selectedItem = service.state.branch }
-            val base = JComboBox(branches.toTypedArray()).apply { selectedItem = branches.firstOrNull { it == "main" } ?: branches.firstOrNull() }
-            val title = JBTextField(); val body = prose("", true).apply { rows = 10; columns = 70 }; val draft = JCheckBox("Create as draft PR", true)
-            val form = column(row(JBLabel("Head"), head, JBLabel("Base"), base), JBLabel("Title"), title, JBLabel("Description"), JBScrollPane(body), draft,
-                prose("This pushes the selected head branch to ${repo.remote} and creates a PR."))
-            if (FormDialog(project, "Create pull request", form, "Push branch and create PR").showAndGet()) {
-                if (title.text.isBlank() || head.selectedItem == base.selectedItem) { service.message("Enter a title and choose different head/base branches."); return@task }
-                service.task("Creating PR", { token ->
-                    service.git(repo).exclusive {
-                        service.runner.run(repo.root, listOf("git", "push", repo.remote, "refs/heads/${head.selectedItem}:refs/heads/${head.selectedItem}"), cancellation = token).checked("Push branch")
-                        service.github(repo).createPull(repo, head.selectedItem as String, base.selectedItem as String, title.text, body.text, draft.isSelected)
-                    }
-                }) { service.refresh() }
-            }
-        }
+        if (service.state.repository == null || service.state.busy || service.state.offline) return
+        service.change { it.copy(creatingPr = true, reviewDetails = false) }
     }
     fun createStack() = StackWorkspaceActions(service).create()
     fun localStack() {
@@ -189,14 +212,14 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
     }
     fun stackOperation(stack: PrStack, operation: String) = StackWorkspaceActions(service).operation(stack, operation)
     fun publishStack(stack: PrStack) = StackWorkspaceActions(service).push(stack)
-
     fun mergeStack(stack: PrStack, through: Int) {
         val repo = service.state.repository ?: return
         val method = JComboBox(arrayOf("squash", "merge", "rebase"))
         val index = stack.layers.indexOfFirst { it.pr == through }
         val selected = stack.layers.take(index + 1).filter { it.state != "merged" }
         if (!FormDialog(project, "Merge stack through #$through", column(prose("This merges or queues these PRs into ${stack.base}:\n${selected.joinToString("\n") { "#${it.pr} ${it.branch}" }}\n\nRepository protections apply to every layer."), method), "Merge selected range").showAndGet()) return
-        if (service.demo) { service.message("Demo: merge is disabled."); return }
-        service.task("Merging stack", { token -> service.stackGateway(repo).mergeThrough(stack, through, token, method.selectedItem as String) }) { service.refresh() }
+        if (service.demo) { service.stackActionUnavailable("Merging is disabled in the demo. No GitHub changes were made."); return }
+        val mergeMethod = method.selectedItem as String
+        service.stackTask("Merging stack", { token -> service.stackGateway(repo).mergeThrough(stack, through, token, mergeMethod, service::message) }, stack = stack) { service.refresh() }
     }
 }

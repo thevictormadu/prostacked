@@ -1,0 +1,99 @@
+package dev.prostacked.core
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.test.*
+
+class AiCliTest {
+    @Test fun `oversized UTF8 requests are rejected before starting a provider`() {
+        assertTrue(aiPromptFitsBudget("a".repeat(120_000)))
+        assertFalse(aiPromptFitsBudget("界".repeat(40_001)))
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult =
+                error("Provider should not start")
+        }
+        val failure = assertFailsWith<IllegalArgumentException> {
+            AiCli(AiProvider.COPILOT, runner, Path.of("/tmp"), CopilotOptions(), null)
+                .call("a".repeat(120_001), Cancellation()) {}
+        }
+        assertContains(failure.message.orEmpty(), "Nothing was sent")
+    }
+    @TempDir lateinit var root: Path
+    @Test fun `context exhaustion retries once with repository tools disabled`() {
+        var calls = 0
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                calls++
+                if (calls == 1) return CommandResult(1, "", "Request exceeds the model's prompt budget after reserving output")
+                assertEquals("view,grep,glob", arguments[arguments.indexOf("--excluded-tools") + 1])
+                assertContains(input!!, "CONTEXT RECOVERY")
+                return CommandResult(0, "{\"findings\":[]}", "")
+            }
+        }
+        val cli = AiCli(AiProvider.COPILOT, runner, root, CopilotOptions(), null)
+        cli.call("Review supplied evidence", Cancellation()) {}
+        assertEquals(2, calls); assertTrue(cli.usedContextRecovery)
+    }
+    @Test fun `context retry does not loop indefinitely`() {
+        var calls = 0
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                calls++; return CommandResult(1, "", "Request exceeds the model's prompt budget after reserving output")
+            }
+        }
+        assertFails { AiCli(AiProvider.COPILOT, runner, root, CopilotOptions(), null).call("review", Cancellation()) {} }
+        assertEquals(2, calls)
+    }
+
+    @Test fun `nested provider error messages are readable rather than raw JSON`() {
+        val detail = "The model requires a newer version of Codex. Please upgrade."
+        assertEquals(detail, readableAiError(json.toJson(objectOf("error" to objectOf("message" to detail)))))
+    }
+    @Test fun `both providers use their own CLI model and read-only review commands`() {
+        for (provider in AiProvider.entries) {
+            var called = false
+            val runner = object : ProcessRunner() {
+                override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                    called = true
+                    assertEquals(provider.executable, arguments.first())
+                    assertEquals("selected-model", arguments[arguments.indexOf("--model") + 1])
+                    assertEquals("Review these changes", input)
+                    assertEquals(Duration.ofMinutes(4), timeout)
+                    if (provider == AiProvider.CODEX) {
+                        assertContains(arguments, "exec"); assertContains(arguments, "read-only")
+                        assertContains(arguments, "never"); assertContains(arguments, "project_doc_max_bytes=0")
+                    } else {
+                        assertContains(arguments, "--no-custom-instructions")
+                        assertEquals("view,grep,glob", arguments[arguments.indexOf("--available-tools") + 1])
+                        assertEquals("read", arguments[arguments.indexOf("--allow-tool") + 1])
+                        assertFalse(arguments.contains("--allow-all-tools"))
+                    }
+                    return CommandResult(0, if (provider == AiProvider.CODEX)
+                        """{"type":"item.completed","item":{"type":"agent_message","text":"{\"findings\":[]}"}}"""
+                        else """{"type":"assistant.message","data":{"content":"{\"findings\":[]}"}}""", "")
+                }
+            }
+            val result = AiCli(provider, runner, root, CopilotOptions(model = "selected-model", timeoutMinutes = 4), null)
+                .call("Review these changes", Cancellation()) {}
+            assertTrue(called); assertTrue(result.getAsJsonArray("findings").isEmpty)
+        }
+    }
+    @Test fun `provider error events are reported even with a zero exit code`() {
+        for (provider in AiProvider.entries) {
+            val message = assertFailsWith<IllegalStateException> {
+                parseAiResult("""{"type":"turn.failed","error":{"message":"Model example is not available for this account"}}""", provider)
+            }.message.orEmpty()
+            assertContains(message, provider.label); assertContains(message, "Model example is not available")
+        }
+        assertFails { parseAiResult("{\"type\":\"turn.completed\"}", AiProvider.CODEX).getAsJsonArray("findings").size() }
+    }
+    @Test fun `failed CLI preserves provider authentication or model error`() {
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit) =
+                CommandResult(1, "", "Authentication failed: please run codex login")
+        }
+        assertContains(assertFails { AiCli(AiProvider.CODEX, runner, root, CopilotOptions(), null).call("review", Cancellation()) {} }.message.orEmpty(), "please run codex login")
+    }
+}

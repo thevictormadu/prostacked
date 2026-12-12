@@ -26,7 +26,13 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
     val baseBranch get() = base.selectedItem as? String ?: ""
     init {
         border = JBUI.Borders.empty(12); preferredSize = Dimension(620, 400)
-        add(column(row(JBLabel("Based on"), base), search), BorderLayout.NORTH)
+        add(JPanel(BorderLayout(0, JBUI.scale(10))).apply {
+            add(JPanel(BorderLayout(JBUI.scale(10), 0)).apply {
+                add(JBLabel("Based on").apply { labelFor = base }, BorderLayout.WEST)
+                add(base, BorderLayout.CENTER)
+            }, BorderLayout.NORTH)
+            add(search, BorderLayout.SOUTH)
+        }, BorderLayout.NORTH)
         val chosen = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             add(JBLabel("Layers · bottom to top"), BorderLayout.NORTH)
             add(JBScrollPane(layers))
