@@ -83,6 +83,17 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         service.state.openingPr?.let(service::openReview)
     }
     val stacksPanel = JPanel(BorderLayout())
+    private val automaticRefresh = VisibleWorkspaceRefresh(
+        listOf(pullRequestsPanel, stacksPanel),
+        eligible = { !service.demo && !service.state.busy && !service.state.offline && service.state.repository != null },
+        refresh = {
+            val all = filters.needsClosedPullRequests
+            service.refreshInBackground(all) {
+                (pullRequestsPanel.isShowing || stacksPanel.isShowing) && filters.needsClosedPullRequests == all
+            }
+        },
+        cancel = service::cancelBackgroundRefresh,
+    )
     private val unsubscribe: () -> Unit
 
     init {
@@ -375,10 +386,18 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             state.pulls.isEmpty() -> "No pull requests in this repository"
             else -> "No pull requests match these filters"
         }
-        if (stacks.elements().toList() != state.stacks) { stacks.clear(); state.stacks.forEach(stacks::addElement) }
+        if (stacks.elements().toList() != state.stacks) {
+            val selectedStack = stackList.selectedValue
+            stacks.clear(); state.stacks.forEach(stacks::addElement)
+            state.stacks.firstOrNull { candidate -> selectedStack != null &&
+                if (selectedStack.number != null) candidate.number == selectedStack.number
+                else candidate.number == null && candidate.base == selectedStack.base &&
+                    candidate.layers.map { it.branch } == selectedStack.layers.map { it.branch }
+            }?.let { stackList.setSelectedValue(it, false) }
+        }
         pullRequestsPanel.revalidate()
     }
-    override fun dispose() { unsubscribe() }
+    override fun dispose() { automaticRefresh.dispose(); unsubscribe() }
 }
 
 private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {

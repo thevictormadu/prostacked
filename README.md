@@ -84,3 +84,5 @@ This is the first local implementation, not a published Marketplace release. Aut
 - Fix sessions are interactive. Check the terminal for which tests actually ran; opening the terminal is not a claim that a fix or validation has completed.
 
 Private state is stored under the IDE system directory in `prostacked/`, outside your repository. The sandbox lives under `.intellijPlatform/sandbox/`. No telemetry or hosted ProStacked backend is used. GitHub and Copilot retain their own authentication and account policies.
+
+- **Automatic list refresh:** Pull requests and stacks refresh every 60 seconds while either ProStacked tab is visible. Refresh pauses during foreground operations, offline use, and demo mode, and stops when the panel is hidden. Filters, list selection, the open review, and comment drafts are preserved. Use Refresh in the review to reload its diff and conversations.

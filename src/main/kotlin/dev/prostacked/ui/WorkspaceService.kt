@@ -46,6 +46,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     private val editorFiles = mutableMapOf<ReviewTabKey, ReviewVirtualFile>()
     private val demoViewedFiles = mutableMapOf<Int, MutableSet<String>>()
     private var initialized = false
+    private var backgroundRefresh: Cancellation? = null
     fun github(repo: Repository = requireNotNull(state.repository)) = GitHubGateway(repo.root, runner)
     fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
     fun stackGateway(repo: Repository = requireNotNull(state.repository)) = StackGateway(repo, runner, github(repo))
@@ -65,6 +66,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
     private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
+        cancelBackgroundRefresh()
         cancellation = Cancellation(); val token = cancellation
         change { it.copy(busy = true, aiReviewRunning = aiReview, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
         scope.launch {
@@ -118,6 +120,42 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
         }
     }
+    fun cancelBackgroundRefresh() { backgroundRefresh?.cancel(); backgroundRefresh = null }
+
+    /** Refresh only browser data: keep the open review, editors, drafts, and foreground status intact. */
+    fun refreshInBackground(all: Boolean, stillVisible: () -> Boolean) {
+        val before = state; val repo = before.repository ?: return
+        if (demo || before.busy || before.offline || backgroundRefresh != null || !stillVisible()) return
+        val token = Cancellation(); backgroundRefresh = token
+        scope.launch {
+            val result = runCatching {
+                val readRunner = object : ProcessRunner() {
+                    override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                                     timeout: java.time.Duration, onLine: (String) -> Unit): CommandResult =
+                        runner.run(root, arguments, input, token, timeout, onLine)
+                }
+                val api = GitHubGateway(repo.root, readRunner)
+                val pulls = api.pulls(repo, if (all) "all" else "open")
+                token.check()
+                // Some GitHub hosts do not expose stacks; retain the last known stack list on failure.
+                val stacks = runCatching { cache.mergeStacks(StackGateway(repo, readRunner, api).remote(), before.stacks) }
+                    .getOrDefault(before.stacks)
+                token.check()
+                pulls to stacks
+            }
+            edt {
+                if (backgroundRefresh === token) {
+                    backgroundRefresh = null
+                    if (stillVisible()) result.onSuccess { (pulls, stacks) ->
+                        val next = refreshedWorkspaceLists(before, state, pulls, stacks)
+                        if (next != state) change { next }
+                    }
+                }
+                // A transient read failure keeps the current lists; the next visible tick retries.
+            }
+        }
+    }
+
     fun refresh(all: Boolean = false, includeStacks: Boolean = true) {
         val repo = state.repository ?: return
         if (demo) { message("Demo data · no GitHub requests or branch changes"); return }
@@ -453,6 +491,6 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }
     }
     fun dismissAssessment(threadId: String) { change { it.copy(assessments = it.assessments - threadId) } }
-    override fun dispose() { cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
+    override fun dispose() { cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
     companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
 }
