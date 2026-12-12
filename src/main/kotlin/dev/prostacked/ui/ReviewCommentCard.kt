@@ -70,8 +70,8 @@ internal open class ReviewCommentCard(
     }
 
     companion object {
-        val AI_OUTLINE = JBColor(0xB78A35, 0xA98443)
-        val AI_TEXT = JBColor(0x806016, 0xD7B66D)
+        val AI_OUTLINE = AiReviewStyle.purple
+        val AI_TEXT = AiReviewStyle.purple
         fun location(anchor: LineAnchor) = if (anchor.startLine == anchor.endLine) "line ${anchor.endLine}" else "lines ${anchor.startLine}–${anchor.endLine}"
         fun timestamp(value: String): String = runCatching {
             DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))

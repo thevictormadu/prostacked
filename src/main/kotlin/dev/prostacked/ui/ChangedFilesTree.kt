@@ -52,11 +52,13 @@ internal fun changedFilesTree(fileBackground: (String) -> Color? = { null }) = o
 /** The native tree supplies the full row width, independent of folder indentation. */
 internal class ChangedFilesRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
     private val name = ChangedFileNameRenderer()
+    var aiComments: Map<String, Int> = emptyMap()
+    private val ai = JBLabel(ProStackedIcons.ReviewAi).apply { accessibleContext.accessibleName = "AI comments" }
     private val added = JBLabel().apply { foreground = JBColor(0x267A43, 0x83C795) }
     private val removed = JBLabel().apply { foreground = JBColor(0xA6474E, 0xDA979C) }
     private val counts = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
         isOpaque = false
-        add(added); add(removed)
+        add(ai); add(added); add(removed)
     }
     init {
         isOpaque = false
@@ -68,11 +70,15 @@ internal class ChangedFilesRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), Tr
         name.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
         val file = ((value as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
         counts.isVisible = file != null
+        val aiCount = file?.path?.let { aiComments[it] } ?: 0
+        ai.isVisible = aiCount > 0
+        ai.toolTipText = "$aiCount AI-generated ${if (aiCount == 1) "comment" else "comments"} · open this file to review"
+        ai.accessibleContext.accessibleName = ai.toolTipText
         added.font = tree.font; removed.font = tree.font
         added.text = file?.let { "+${it.additions}" }.orEmpty()
         removed.text = file?.let { "−${it.deletions}" }.orEmpty()
         background = null
-        toolTipText = name.toolTipText
+        toolTipText = name.toolTipText + if (aiCount > 0) " · ${ai.toolTipText}" else ""
         return this
     }
 }

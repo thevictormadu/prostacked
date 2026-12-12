@@ -23,6 +23,8 @@ import javax.swing.tree.TreePath
 
 internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
     private val actions = WorkspaceActions(service)
+    private val aiAnimation = AiReviewAnimation { repaint() }
+    private var toolbar: ActionToolbar? = null
     private val title = JBLabel().apply { putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD, 16f) }
     private val numberLink = ActionLink("").apply {
         toolTipText = "View in browser"
@@ -55,7 +57,12 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
                     val state = service.state
                     val reason = disabledReason(state)
                     e.presentation.isEnabled = state.snapshot != null && available(state) && reason == null
-                    e.presentation.description = description + (reason?.let { "<br><br>Unavailable: $it" } ?: "")
+                    if (icon === aiAnimation.icon) {
+                        e.presentation.disabledIcon = if (state.aiReviewRunning) aiAnimation.icon else null
+                        e.presentation.text = if (state.aiReviewRunning) "Reviewing with AI…" else text
+                    }
+                    e.presentation.description = (if (icon === aiAnimation.icon && state.aiReviewRunning)
+                        "AI is reviewing this pull request. Comments will appear as private drafts. Use Cancel to stop the review." else description) + (reason?.let { "<br><br>Unavailable: $it" } ?: "")
                 }
                 override fun actionPerformed(e: AnActionEvent) {
                     val state = service.state
@@ -65,8 +72,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         action("Back to Pull Requests", "Return to the PR list, keeping your search, filters, and current checkout.", AllIcons.Actions.Back) { service.backToPullRequests() }
         group.addSeparator()
-        action("Review with Copilot", "Ask Copilot to review the PR changes and save suggested comments locally. Inspect them in Review unpublished comments before publishing.",
-            AllIcons.Actions.AiIntentionBulb, { !it.busy && !it.offline }) { service.reviewWithCopilot() }
+        action("Review with AI", "Ask AI to review the PR changes and save suggested comments locally. Inspect them in Review unpublished comments before publishing.",
+            aiAnimation.icon, { !it.busy && !it.offline }) { service.reviewWithAi() }
         action("Analyze feedback", "Ask Copilot to assess unresolved review comments, explain whether the feedback applies, and suggest replies. Open a conversation to see its assessment; this does not edit code or publish replies.",
             AllIcons.Actions.Find, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> !thread.resolved } == true }) {
             service.state.snapshot?.let { service.analyze(it.threads.filterNot(ReviewThread::resolved)) }
@@ -81,7 +88,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         action("Publish ready comments", "Preview the comments marked ready, choose a review outcome, and confirm sending them to GitHub. Other drafts remain unpublished.",
             ProStackedIcons.PublishComments, { !it.busy && !it.offline }) { actions.publish() }
         group.add(actions.moreActions())
-        val toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel }
+        val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel }
+        toolbar = reviewToolbar
         val heading = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(8, 12)
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -93,7 +101,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             }, BorderLayout.NORTH)
             add(column(branches, ActionLink("View Summary & Activity").apply { addActionListener { service.openSummary() } }, count))
         }
-        add(JPanel(BorderLayout()).apply { add(toolbar.component, BorderLayout.NORTH); add(heading) }, BorderLayout.NORTH)
+        add(JPanel(BorderLayout()).apply { add(reviewToolbar.component, BorderLayout.NORTH); add(heading) }, BorderLayout.NORTH)
         add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() })
         add(column(checks, draftCount).apply { border = JBUI.Borders.empty(10, 12) }, BorderLayout.SOUTH)
         tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { service.openDiff(it) } }
@@ -111,7 +119,15 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     private fun selectedFile() = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
     private fun render(state: WorkspaceState) {
+        val animationChanged = aiAnimation.isRunning != state.aiReviewRunning
+        aiAnimation.update(state.aiReviewRunning)
+        if (animationChanged) toolbar?.updateActionsImmediately()
         val s = state.snapshot ?: return
+        val allDrafts = service.drafts()
+        val indicators = aiCommentsByFile(s, allDrafts)
+        (tree.cellRenderer as ChangedFilesRenderer).let { renderer ->
+            if (renderer.aiComments != indicators) { renderer.aiComments = indicators; tree.repaint() }
+        }
         title.text = s.pr.title; title.toolTipText = title.text
         numberLink.text = "#${s.pr.number}"; numberLink.isEnabled = s.pr.url.isNotBlank()
         numberLink.accessibleContext.accessibleName = "Pull request #${s.pr.number}, view in browser"
@@ -139,8 +155,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val pending = s.checks.count { it.status !in setOf("completed", "success", "failure", "error") }
         checks.text = when { failed > 0 -> "$failed failing ${if (failed == 1) "check" else "checks"}"; pending > 0 -> "$pending checks pending"; s.checks.isEmpty() -> "No checks reported"; else -> "All reported checks passed" }
         checks.icon = if (failed > 0) AllIcons.General.Warning else if (pending > 0 || s.checks.isEmpty()) AllIcons.General.BalloonInformation else AllIcons.General.InspectionsOK
-        val drafts = service.drafts().filter { it.state != DraftState.PUBLISHED }
+        val drafts = allDrafts.filter { it.state != DraftState.PUBLISHED }
         draftCount.text = "${drafts.size} private drafts · ${drafts.count { it.state == DraftState.READY }} ready"
     }
-    override fun dispose() { unsubscribe() }
+    override fun dispose() { aiAnimation.dispose(); unsubscribe() }
 }

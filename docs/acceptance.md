@@ -26,7 +26,7 @@
 - Confirm Summary & Activity shows description, dated commits, reviews and comments, and that its Checks tab still exposes details and logs.
 - In light and dark themes, confirm ordinary changed-file rows have no gray blocks and only the selected row gets selection highlighting. Enable a file-scope color under Appearance & Behavior → File Colors, with Use in project view checked, and confirm matching local paths get that background; disable it and confirm the background disappears. Deleted or unavailable local paths must still appear without a scope background.
 - Check that OPEN, DRAFT, MERGED, and CLOSED badges retain their list styling in the changed-files header and summary. Hover the sidebar PR number for “View in browser”, then click it and verify the correct PR URL opens.
-- Hover every PR toolbar icon and verify the tooltip contains an explanation as well as its title. Review unpublished comments should explain that drafts are local and require publication. Analyze feedback evaluates unresolved comments; Review with Copilot reviews the PR diff.
+- Hover every PR toolbar icon and verify the tooltip contains an explanation as well as its title. Review unpublished comments should explain that drafts are local and require publication. Analyze feedback evaluates unresolved comments; Review with AI reviews the PR diff.
 - In demo mode, #142 has failing checks/requested changes and Merge must be disabled with a reason in its tooltip. #141 has passing checks and Merge should be enabled. Draft, closed, merged, offline, and unknown-readiness PRs must stay disabled. In a disposable real repository, verify missing required reviews and blocked protections disable Merge after refresh.
 - Click the three-dot icon: a native flyout should appear immediately, without a selection dialog. Mark PR ready appears only for open drafts, Close only for open PRs, and Reopen only for closed/unmerged PRs. Selecting an item closes the flyout; actions such as closing a PR still ask for confirmation.
 - Open each of State, Author, Label, Assignee, Review, Sort, and Quick Filters. Confirm the search field is visible before typing. Type a partial option name, check that the options narrow, clear the search to restore them, then use arrow keys and Enter to choose an option. Selecting an option must close the popup immediately.
@@ -55,3 +55,6 @@ Use a repository where you are authorized to post test comments and perform test
 15. Confirm tests are not represented as passed unless you actually ran them. Commit/push separately, then publish the chosen reply.
 
 No development automation executes these remote write scenarios on your behalf.
+
+- Start Review with AI: the purple sparkle rotates while the request runs and resets on success, failure or cancellation. Refresh and other background operations must not spin it. Demo mode simulates a short review.
+- AI-generated inline comments add a static purple sparkle before the changed-file counts. Its tooltip gives the AI comment count. Removing the final AI draft clears it unless a published AI comment remains. Switching PRs must not carry markers across files.

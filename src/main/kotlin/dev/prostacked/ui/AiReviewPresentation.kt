@@ -1,0 +1,58 @@
+package dev.prostacked.ui
+
+import com.intellij.openapi.Disposable
+import com.intellij.ui.JBColor
+import dev.prostacked.core.*
+import java.awt.Component
+import java.awt.Graphics
+import java.awt.Graphics2D
+import javax.swing.Icon
+import javax.swing.Timer
+
+internal object AiReviewStyle {
+    val purple = JBColor(0x7952B8, 0xB695F2)
+}
+
+/** One timer per toolbar, stopped on completion, failure, cancellation, or disposal. */
+internal class AiReviewAnimation(private val repaint: () -> Unit) : Disposable {
+    private var phase = 0.0
+    private var disposed = false
+    val icon = object : Icon {
+        override fun getIconWidth() = ProStackedIcons.ReviewAi.iconWidth
+        override fun getIconHeight() = ProStackedIcons.ReviewAi.iconHeight
+        override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
+            val copy = g.create() as Graphics2D
+            try {
+                copy.rotate(phase, x + iconWidth / 2.0, y + iconHeight / 2.0)
+                ProStackedIcons.ReviewAi.paintIcon(c, copy, x, y)
+            } finally { copy.dispose() }
+        }
+    }
+    private val timer = Timer(40) { phase = (phase + Math.PI / 30) % (2 * Math.PI); repaint() }
+    val isRunning get() = timer.isRunning
+    fun update(running: Boolean) {
+        if (disposed || running == timer.isRunning) return
+        if (running) timer.start() else { timer.stop(); phase = 0.0 }
+        repaint()
+    }
+    override fun dispose() { disposed = true; timer.stop(); phase = 0.0 }
+}
+
+/** Count visible AI comments, without double-counting a published local draft. */
+internal fun aiCommentsByFile(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>): Map<String, Int> {
+    val paths = snapshot.files.map { it.path }.toSet()
+    val counts = mutableMapOf<String, Int>()
+    fun add(path: String) { if (path in paths) counts[path] = (counts[path] ?: 0) + 1 }
+    val threads = snapshot.threads.filter { !it.outdated && it.line != null }
+    threads.forEach { thread ->
+        thread.comments.filter { it.isCopilotReview || hasKnownAiOrigin(it, drafts) }.forEach { add(thread.path) }
+    }
+    drafts.filter { it.pr == snapshot.pr.number && it.aiGenerated && it.state != DraftState.PUBLISHED }.forEach { draft ->
+        when (draft.kind) {
+            DraftKind.INLINE -> draft.anchor?.takeIf { it.commit == snapshot.pr.headSha }?.let { add(it.path) }
+            DraftKind.REPLY -> threads.firstOrNull { it.id == draft.threadId }?.let { add(it.path) }
+            else -> Unit
+        }
+    }
+    return counts
+}

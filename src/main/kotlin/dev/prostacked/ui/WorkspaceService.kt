@@ -24,6 +24,7 @@ internal data class WorkspaceState(
     val branch: String = "", val busy: Boolean = false, val message: String = "Choose a repository, then refresh.",
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
     val reviewDetails: Boolean = false, val selectedDiffPath: String? = null,
+    val aiReviewRunning: Boolean = false,
 )
 
 @Service(Service.Level.PROJECT)
@@ -53,15 +54,16 @@ internal class WorkspaceService(val project: Project) : Disposable {
     private fun edt(block: () -> Unit) { if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) block() } }
     fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
     fun message(text: String) = change { it.copy(message = text) }
-    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) {
+    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done)
+    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancellation = Cancellation(); val token = cancellation
-        change { it.copy(busy = true, message = label) }
+        change { it.copy(busy = true, aiReviewRunning = aiReview, message = label) }
         scope.launch {
             val result = runCatching { token.check(); work(token) }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
             edt {
-                change { it.copy(busy = false, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                change { it.copy(busy = false, aiReviewRunning = false, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, snapshot = it.snapshot?.takeIf { snap -> snap.pr.head == actualBranch }, assessments = emptyMap()) }
                 result.onSuccess(done)
                 LocalFileSystem.getInstance().refresh(true)
@@ -305,11 +307,20 @@ internal class WorkspaceService(val project: Project) : Disposable {
             errors
         }) { errors -> if (errors.isNotEmpty()) message(errors.joinToString("\n")); done() }
     }
-    fun reviewWithCopilot() {
+    fun reviewWithAi() {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
-        if (demo) { save(newDraft(DraftKind.INLINE, "Consider rejecting a null request before reading Email.", LineAnchor(snapshot.pr.headSha, snapshot.files.first().path, DiffSide.RIGHT, 8, 8), ai = true)); return }
-        task("Reviewing PR with Copilot", { token -> copilot(repo).review(snapshot, state.account, repo, token, ::message) }) { drafts ->
-            drafts.forEach(::save); message("${drafts.size} private Copilot drafts added. Review them before marking ready.")
+        val account = state.account
+        runTask("Reviewing PR with AI", true, { token ->
+            if (demo) {
+                // Simulate a short review so the preview demonstrates the running state and cancellation.
+                repeat(8) { token.check(); Thread.sleep(100) }
+                token.check()
+                listOf(ReviewDraft(account = account, repo = repo.slug, pr = snapshot.pr.number, kind = DraftKind.INLINE,
+                    body = "Consider rejecting a null request before reading Email.", aiGenerated = true,
+                    anchor = LineAnchor(snapshot.pr.headSha, "src/AuthService.cs", DiffSide.RIGHT, 8, 8)))
+            } else copilot(repo).review(snapshot, account, repo, token, ::message)
+        }) { drafts ->
+            drafts.forEach(::save); message("${drafts.size} private AI drafts added. Review them before marking ready.")
         }
     }
     fun fix(thread: ReviewThread) {
