@@ -43,7 +43,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         isOpaque = false
         toolTipText = "Choose comments, add a summary, and submit your review to GitHub"
     }
-    private val tree = changedFilesTree { path ->
+    private val tree = changedFilesTree(service.project, { service.state.repository?.root }) { path ->
         val colors = FileColorManager.getInstance(service.project)
         if (!colors.isEnabled || !colors.isEnabledForProjectView) null else {
             val root = service.state.repository?.root

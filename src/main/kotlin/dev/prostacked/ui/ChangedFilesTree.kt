@@ -2,6 +2,12 @@ package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Iconable
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.util.IconUtil
+import java.nio.file.Path
+import javax.swing.Icon
 import com.intellij.ui.JBColor
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.SimpleTextAttributes
@@ -38,7 +44,8 @@ internal fun changedFilesRoot(files: List<ChangedFile>): DefaultMutableTreeNode 
     return root
 }
 /** Let the native tree paint selections and configured scope backgrounds across the row. */
-internal fun changedFilesTree(fileBackground: (String) -> Color? = { null }) = object : Tree() {
+internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Path? = { null },
+                              fileBackground: (String) -> Color? = { null }) = object : Tree() {
     override fun isFileColorsEnabled() = true
     override fun getFileColorFor(value: Any): Color? =
         (value as? FileTreeEntry)?.path?.takeIf(String::isNotEmpty)?.let(fileBackground)
@@ -46,12 +53,12 @@ internal fun changedFilesTree(fileBackground: (String) -> Color? = { null }) = o
     isRootVisible = false; showsRootHandles = true
     putClientProperty(RenderingHelper.SHRINK_LONG_RENDERER, true)
     selectionModel.selectionMode = javax.swing.tree.TreeSelectionModel.SINGLE_TREE_SELECTION
-    cellRenderer = ChangedFilesRenderer()
+    cellRenderer = ChangedFilesRenderer { entry -> projectFileIcon(project, repositoryRoot(), entry) }
 }
 
 /** The native tree supplies the full row width, independent of folder indentation. */
-internal class ChangedFilesRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
-    private val name = ChangedFileNameRenderer()
+internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallbackFileIcon) : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
+    private val name = ChangedFileNameRenderer(fileIcon)
     var comments: Map<String, FileCommentIndicators> = emptyMap()
     private val published = JBLabel().apply { icon = AllIcons.General.Balloon; iconTextGap = JBUI.scale(4) }
     private val drafts = JBLabel()
@@ -93,13 +100,13 @@ internal class ChangedFilesRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), Tr
     }
 }
 
-private class ChangedFileNameRenderer : ColoredTreeCellRenderer() {
+private class ChangedFileNameRenderer(private val fileIcon: (FileTreeEntry) -> Icon) : ColoredTreeCellRenderer() {
     init { isOpaque = false; isIconOpaque = false }
 
     override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean) {
         val entry = ((value as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry) ?: return
         val file = entry.file
-        icon = if (file == null) AllIcons.Nodes.Folder else FileTypeManager.getInstance().getFileTypeByFileName(file.path).icon
+        icon = fileIcon(entry)
         val color = when (file?.status) {
             null -> tree.foreground
             "added" -> JBColor(0x267A43, 0x83C795)
@@ -110,3 +117,21 @@ private class ChangedFileNameRenderer : ColoredTreeCellRenderer() {
         toolTipText = file?.let { "${it.path} · ${it.status}${it.previousPath?.let { old -> " · previously $old" }.orEmpty()}" } ?: entry.path
     }
 }
+
+/** Native deferred icons include project/language providers and IDE decorations without indexing in the renderer. */
+private fun projectFileIcon(project: Project?, root: Path?, entry: FileTreeEntry): Icon {
+    if (project != null && !project.isDisposed && root != null && entry.path.isNotBlank() && entry.file?.status != "removed") {
+        val base = root.toAbsolutePath().normalize()
+        val path = base.resolve(entry.path).normalize()
+        if (path.startsWith(base)) {
+            // Do not refresh the filesystem while painting rows; use the IDE's current VFS state.
+            val file = LocalFileSystem.getInstance().findFileByNioFile(path)
+            if (file != null && file.isValid && file.isDirectory == (entry.file == null))
+                return IconUtil.getIcon(file, Iconable.ICON_FLAG_READ_STATUS, project)
+        }
+    }
+    return fallbackFileIcon(entry)
+}
+
+private fun fallbackFileIcon(entry: FileTreeEntry): Icon = if (entry.file == null) AllIcons.Nodes.Folder
+else FileTypeManager.getInstance().getFileTypeByFileName(entry.name).icon ?: AllIcons.FileTypes.Unknown
