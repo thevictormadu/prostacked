@@ -137,9 +137,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         if (animationChanged) toolbar?.updateActionsImmediately()
         val s = state.snapshot ?: return
         val allDrafts = service.drafts()
-        val indicators = aiCommentsByFile(s, allDrafts)
+        val indicators = fileCommentIndicators(s, allDrafts)
         (tree.cellRenderer as ChangedFilesRenderer).let { renderer ->
-            if (renderer.aiComments != indicators) { renderer.aiComments = indicators; tree.repaint() }
+            if (renderer.comments != indicators) { renderer.comments = indicators; tree.repaint() }
         }
         title.text = s.pr.title; title.toolTipText = title.text
         numberLink.text = "#${s.pr.number}"; numberLink.isEnabled = s.pr.url.isNotBlank()
