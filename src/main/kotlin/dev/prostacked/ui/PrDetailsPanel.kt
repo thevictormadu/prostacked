@@ -77,9 +77,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             AllIcons.Vcs.Merge, disabledReason = { it.mergeActionBlockedReason() }) { actions.merge() }
         group.addSeparator()
         action("Review unpublished comments", "Inspect, edit, or discard saved comments and AI suggestions. Mark comments ready to include them in the next publication; they stay local until you publish.",
-            AllIcons.Actions.Edit) { DraftsDialog(service).show() }
+            ProStackedIcons.ReviewComments) { DraftsDialog(service).show() }
         action("Publish ready comments", "Preview the comments marked ready, choose a review outcome, and confirm sending them to GitHub. Other drafts remain unpublished.",
-            AllIcons.Actions.Upload, { !it.busy && !it.offline }) { actions.publish() }
+            ProStackedIcons.PublishComments, { !it.busy && !it.offline }) { actions.publish() }
         group.add(actions.moreActions())
         val toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply { targetComponent = this@PrDetailsPanel }
         val heading = JPanel(BorderLayout()).apply {
