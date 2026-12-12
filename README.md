@@ -1,0 +1,77 @@
+# ProStacked
+
+A native Rider plugin for GitHub pull requests, native GitHub stacks, private review drafts, and Copilot-assisted feedback.
+
+## Preview the live UI without installing
+
+On this Mac:
+
+```sh
+./scripts/preview.sh
+```
+
+Or run Gradle directly:
+
+```sh
+JAVA_HOME=/Applications/Rider.app/Contents/jbr/Contents/Home ./gradlew runIde -Pdemo=true -PlocalPlatform=/Applications/Rider.app/Contents
+```
+
+This builds the plugin and launches a **separate sandboxed Rider** with the sample project and sample PR data. It does not install anything into your normal Rider profile. macOS may name the JVM process **Main**. First launch may show Rider onboarding/licensing screens; complete those yourself if prompted.
+
+After rebuilding the plugin, close the existing sandbox window before running the preview command again. Otherwise Rider can reuse the existing process and continue displaying the previous plugin UI.
+
+Open **View → Tool Windows → ProStacked** if the tool window is hidden. Demo mode opens a sample PR summary automatically and shows its changed files in the tool window. Select a file to open its full-width diff in a separate tab. You can explore the activity history, diffs, inline conversations, draft composition, Markdown preview, sample AI assessments, and the stack overview. Demo mode never changes real branches, calls Copilot, or publishes to GitHub. Drafts created in demo mode are stored separately from real drafts.
+
+## Navigation
+
+- **Tool-window header:** ProStacked, Pull Requests, and Stacks use native Rider tabs. The single Refresh icon reloads pull requests, stacks, and the active review. The project repository is selected automatically.
+- **PR browser:** search, then State / Author / Label / Assignee / Review / Sort dropdown filters, then New Pull Request. Every filter popup opens with a visible search field; start typing to narrow its options, use arrow keys to navigate, and Enter to select. Filters combine. Selected values use compact labels with individual clear icons. The funnel opens native Quick Filters (Open, Your pull requests, Assigned to you, Review requests) and Clear Filters; clearing filters keeps your search text and sort order. Author, label, and assignee choices come from loaded PRs; selecting All, Closed, or Merged also loads closed PRs.
+- **PR rows:** title, state badge, and comment count on the first line; number, creation date, and author below. Missing comment counts display an em dash rather than an assumed zero. Long titles truncate while the badge and count remain visible.
+- **Pull Requests tab:** single-click selects; double-click checks out the PR branch, replaces the list with a changed-file tree, and opens Summary & Activity in the main editor. Right-click offers Checkout and Review, View Pull Request in Browser, and Copy Pull Request URL. Shift+F10 opens the same menu for the selected PR.
+- **Inside a PR:** the back-arrow icon returns to the PR list with search and filters preserved; it does not change the checkout. The icon toolbar above the file tree contains Copilot review, feedback analysis, review requests, merge, drafts, publication, and more actions. Tooltips identify every icon.
+- **Editor tabs:** Summary & Activity contains the description, commit/review/event history, conversations, and checks. Selecting a changed file opens a separate **Diff for Pull Request #…** tab. Selecting another file updates that diff tab. View Summary & Activity returns to the summary. Tabs for inactive checkouts cannot create comments.
+- **Stacks tab:** double-click a stack to view its ordered layers. Double-click a layer **only checks out its branch**. Open its PR from Pull Requests when you want diff/comments.
+- A review becomes inactive when the checkout changes. Comments always target the published PR commit, with local edits displayed separately.
+- Select lines in a published diff and right-click to add a multiline comment or code suggestion. Click an inline conversation to reply, analyze, fix, or draft a response.
+- Comments autosave privately. **Mark ready** does not contact GitHub. **Publish ready** shows the exact publication preview first.
+
+## Run against a real repository
+
+Requirements: Rider 2026.1.4+, JDK 21+, Git, and authenticated GitHub CLI. GitHub.com repositories are supported. Optional stack operations require the native `github/gh-stack` CLI extension; AI actions require an installed and authenticated GitHub Copilot CLI.
+
+```sh
+gh auth login
+gh extension install github/gh-stack
+./gradlew runIde -PlocalPlatform=/Applications/Rider.app/Contents
+```
+
+Open your repository in that sandboxed IDE, then open ProStacked. It uses the project's Git root automatically (the first root when the project contains multiple repositories). For a different installation, pass `-PlocalPlatform=/path/to/Rider` (on macOS the `Contents` directory), or set `RIDER_HOME` when using the preview script.
+
+The plugin uses `gh api` for GitHub REST/GraphQL and `gh stack` for native stack operations. Copilot reads context and proposes structured file edits; ProStacked validates paths and exact pre-edit contents before applying changes to the current checkout. It does not let the model commit, push, publish, or execute shell commands. A new fix session requires a clean checkout; subsequent fixes can build on that session. Use Rider to inspect, test, and commit the changes. Undo refuses to erase edits you made afterward.
+
+## Build and test
+
+```sh
+./gradlew test buildPlugin verifyPluginProjectConfiguration -PlocalPlatform=/Applications/Rider.app/Contents
+./gradlew verifyPlugin -PlocalPlatform=/Applications/Rider.app/Contents
+```
+
+The installable ZIP is `build/distributions/prostacked-0.1.0.zip`. Optional installation: Rider Settings → Plugins → gear menu → Install Plugin from Disk. This is unnecessary for the sandbox preview.
+
+Tests cover private draft persistence and transitions, account isolation, stale anchors, multiline ranges, publication reconciliation after lost responses, partial failure, pending reviews from another client, checkout protection, stack order, subprocess argument safety, and validated/undoable Copilot edits. See `build/reports/tests/test/index.html` and `build/reports/pluginVerifier/` for results.
+
+## Current boundaries
+
+This is the first local implementation, not a published Marketplace release. Automated tests use disposable Git repositories and fake GitHub/Copilot responses; no real review comments or merges were sent during development. Validate remote mutations in a disposable GitHub repository using [the acceptance checklist](docs/acceptance.md) before using them on important work.
+
+- The native diff works in side-by-side and unified modes. Detached C#/F#/VB snapshots currently use plain-text highlighting to avoid Rider 2026.1 backend document registration errors; diff coloring and review anchors remain available.
+- Stack creation adopts existing **local branches with compatible ancestry**. It rejects ambiguous ordering instead of silently rebasing unrelated histories. Remote stacks can be checked out through their layers.
+- PRs created by stack publication have editable titles, descriptions, and draft status. Existing PR descriptions are preserved. Advanced stack restructuring is not included.
+- Direct user review requests are included in the Review requested filter; team-based requests remain visible in All/Open.
+- GitHub checks and available Actions logs are viewable. External CI providers open their own details page.
+- Private drafts and previously opened review content remain available from the local cache when reconnecting offline. Uncached files require a connection.
+- Activity history uses GitHub timeline events. If history cannot be loaded, the summary explicitly shows the error and falls back to discussion comments; offline reviews created by older versions may not contain timeline data.
+- Remote Development, GitHub Enterprise Server, other Git forges, and cross-fork stacks are outside this release. Ordinary fork PR checkout uses GitHub CLI.
+- Copilot fixes do not automatically run tests. The UI explicitly reports this.
+
+Private state is stored under the IDE system directory in `prostacked/`, outside your repository. The sandbox lives under `.intellijPlatform/sandbox/`. No telemetry or hosted ProStacked backend is used. GitHub and Copilot retain their own authentication and account policies.

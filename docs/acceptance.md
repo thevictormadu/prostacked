@@ -1,0 +1,50 @@
+# Acceptance checks
+
+## Demo UI (no remote writes)
+
+1. Close any previous sandbox, then run `./scripts/preview.sh`; confirm sample PR #142 opens Summary & Activity in the main editor, while changed files appear in the ProStacked panel. No diff should open until you select a file.
+2. Open Stacks → Stack #12. Double-click the database layer. Confirm the checked-out label changes and no PR review opens.
+3. Open Pull Requests → #141. Confirm its summary opens. Click Back to Pull Requests and open #142. Confirm the filters and search survive back navigation.
+4. Select src/AuthService.cs in the changed-file tree. Confirm a separate Diff for Pull Request #142 tab opens at full editor width, with no inner file-list column. Select two diff lines, right-click, and add a comment. Close/reopen the draft drawer; confirm the text is preserved.
+5. Edit the draft, preview Markdown, and mark it ready. Confirm no publication occurs.
+6. Click the inline thread → Analyze; inspect the sample assessment and generate a private reply.
+7. Switch the native diff between side-by-side and unified views. Check comment locations.
+8. Resize the window and exercise keyboard list navigation and Enter to open/check out.
+
+### PR browser redesign
+
+- Confirm the native title bar contains Pull Requests and Stacks tabs, plus one Refresh icon that reloads pull requests and stacks. There is no project dropdown or separate top-level Refresh/Cancel button row.
+- Confirm the PR tab orders search, dropdown filters, New Pull Request, and the list. In a narrow panel filters should wrap rather than disappear.
+- Check the two-line PR rows, right-aligned badges and comment counts, selected-row contrast, and title truncation. Repeat in light and dark themes.
+- Select State → All to see open, draft, merged, and closed demo badges. Select Author → Me plus Label → backend; only #142 should remain. Clear Filters in the funnel menu removes the active filters; use Open to return to open PRs.
+- Select Review → Ready to merge; only #141 should remain. Sort by Most commented with State → All; #140 should be first.
+- Search by title, author, branch, and PR number. Confirm an empty result explains that no PRs match the filters.
+- Confirm the six default dropdown links fit one row at a 480px content width. At narrower widths they should wrap only as needed. Check individual clear icons and the native popup checkmarks, hover selection, keyboard navigation, and Quick Filters shortcuts.
+- Open a PR and verify toolbar icons have tooltips and invoke the correct actions. Select multiple files in sequence and confirm the newest selection wins even if content is still loading. Go back to the PR list without changing checkout. Open another PR and verify the old summary/diff becomes inactive. Reopen the original PR to reactivate it.
+- Confirm Summary & Activity shows description, dated commits, reviews and comments, and that its Checks tab still exposes details and logs.
+- Open each of State, Author, Label, Assignee, Review, Sort, and Quick Filters. Confirm the search field is visible before typing. Type a partial option name, check that the options narrow, clear the search to restore them, then use arrow keys and Enter to choose an option. Selecting an option must close the popup immediately.
+- In a disposable real repository, compare displayed comment counts with GitHub. The header Refresh action must reload both PR and stack lists. Right-click a different PR from the selected one and verify all three menu actions target the clicked PR; repeat using Shift+F10 on the selected PR. Right-clicking blank list space must not act on the previous selection.
+
+The browser redesign has automated filter/data tests and passes the plugin verifier. These visual checks remain manual; the native UI automation tool cannot attach to the sandbox's Java process on this Mac.
+
+## Disposable real GitHub repository (manual)
+
+Use a repository where you are authorized to post test comments and perform test merges.
+
+1. Create two dependent feature branches and PRs. Verify the PR list, filters, review/check status, and failed-job logs.
+2. Double-click a PR while a different branch is checked out. Confirm checkout completes before the review opens.
+3. Make an unrelated uncommitted edit and attempt checkout. Confirm the plugin asks you to commit/shelve and leaves the edit intact.
+4. Switch branches externally. Confirm the old review becomes inactive.
+5. Add single-line, multiline, deleted-line, general, reply, and suggestion drafts. Restart Rider and confirm drafts persist.
+6. Mark selected drafts ready and publish a Comment review. Verify their GitHub anchors and that unselected drafts remain private.
+7. Start a pending review in GitHub's browser UI. Verify ProStacked refuses to submit it accidentally.
+8. Change the PR head. Verify stale inline drafts require re-anchoring before publication.
+9. Interrupt a publication response, then retry. Verify accepted comments are reconciled by their durable markers.
+10. Request review, resolve/reopen a thread, close/reopen a disposable PR, and exercise merge/queue behavior under repository protection rules.
+11. Select branches to create a stack, inspect the layer order, publish PRs, and test separate rebase/push/sync actions.
+12. Create a rebase conflict. Resolve in Rider and Continue; repeat and Abort. Confirm recovery and branch ownership across worktrees.
+13. Install/authenticate Copilot CLI. Review a PR and analyze existing feedback. Verify all output remains private.
+14. Run a fix on a clean checkout, inspect the diff, and undo it. Make a subsequent manual edit and verify undo refuses to erase it.
+15. Confirm tests are not represented as passed unless you actually ran them. Commit/push separately, then publish the chosen reply.
+
+No development automation executes these remote write scenarios on your behalf.

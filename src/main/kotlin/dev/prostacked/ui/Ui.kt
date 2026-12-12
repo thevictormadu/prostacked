@@ -1,0 +1,31 @@
+package dev.prostacked.ui
+
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBUI
+import java.awt.BorderLayout
+import java.awt.FlowLayout
+import javax.swing.*
+
+internal fun button(text: String, action: () -> Unit) = JButton(text).apply { addActionListener { runCatching(action).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") } } }
+internal fun row(vararg components: java.awt.Component) = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply { components.forEach(::add) }
+internal fun column(vararg components: java.awt.Component) = JPanel().apply {
+    layout = BoxLayout(this, BoxLayout.Y_AXIS); components.forEach { if (it is JComponent) it.alignmentX = 0f; add(it) }
+}
+internal fun prose(value: String, editable: Boolean = false) = JBTextArea(value).apply {
+    isEditable = editable; lineWrap = true; wrapStyleWord = true; border = JBUI.Borders.empty(8)
+    if (!editable) { isOpaque = false; caretPosition = 0 }
+}
+internal fun padded(component: JComponent) = JPanel(BorderLayout()).apply { border = JBUI.Borders.empty(10); add(component) }
+internal class FormDialog(project: Project, titleText: String, private val content: JComponent, ok: String = "Continue") : DialogWrapper(project) {
+    init { title = titleText; setOKButtonText(ok); init() }
+    override fun createCenterPanel(): JComponent = content
+}
+internal fun showText(project: Project, title: String, body: String) {
+    FormDialog(project, title, JBScrollPane(prose(body)).apply { preferredSize = java.awt.Dimension(760, 480) }, "Done").show()
+}
+internal fun confirm(project: Project, title: String, text: String, action: String): Boolean =
+    FormDialog(project, title, JBScrollPane(prose(text)).apply { preferredSize = java.awt.Dimension(600, 250) }, action).showAndGet()

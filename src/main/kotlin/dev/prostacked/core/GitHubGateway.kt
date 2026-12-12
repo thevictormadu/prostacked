@@ -1,0 +1,166 @@
+package dev.prostacked.core
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonParser
+import com.google.gson.JsonObject
+import java.net.URLEncoder
+import java.nio.file.Path
+import java.util.Base64
+
+open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
+    open fun api(endpoint: String, method: String = "GET", body: JsonObject? = null): JsonElement {
+        val args = mutableListOf("gh", "api", "--hostname", "github.com", "-X", method, endpoint,
+            "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10")
+        if (body != null) args.addAll(listOf("--input", "-"))
+        val result = runner.run(root, args, body?.let(json::toJson)).checked("GitHub $method ${endpoint.substringBefore('?')}")
+        return if (result.isBlank()) JsonObject() else JsonParser.parseString(result)
+    }
+    fun pages(endpoint: String, collection: String? = null): List<JsonObject> {
+        val all = mutableListOf<JsonObject>()
+        var page = 1
+        while (true) {
+            val response = api(endpoint + (if ('?' in endpoint) "&" else "?") + "per_page=100&page=$page")
+            val items = if (collection == null) response.asJsonArray.map { it.obj() } else response.obj().items(collection)
+            all.addAll(items)
+            if (items.size < 100) break
+            page++
+        }
+        return all
+    }
+    fun graphql(query: String, variables: JsonObject): JsonObject {
+        val response = api("graphql", "POST", objectOf("query" to query, "variables" to variables)).obj()
+        check(!response.has("errors")) { "GitHub GraphQL: ${response.get("errors")}" }
+        return response.child("data")
+    }
+    fun account(): String = api("user").obj().str("login")
+    fun repository(): Repository {
+        val value = JsonParser.parseString(runner.run(root, listOf("gh", "repo", "view", "--json", "nameWithOwner,url")).checked("Find repository")).obj()
+        require(value.str("url").startsWith("https://github.com/")) { "This release supports GitHub.com repositories." }
+        val parts = value.str("nameWithOwner").split('/')
+        require(parts.size == 2)
+        val git = GitWorkspace(root, runner)
+        val remote = git.remotes().firstOrNull { name -> git.git("remote", "get-url", name).removeSuffix(".git").endsWith(parts.joinToString("/")) } ?: "origin"
+        return Repository(root, parts[0], parts[1], remote)
+    }
+    private fun pr(o: JsonObject): PullRequest = PullRequest(o.int("number"), o.str("title"), o.str("body"),
+        o.child("user").str("login"), o.child("head").str("ref"), o.child("base").str("ref"),
+        o.child("head").str("sha"), o.child("base").str("sha"),
+        if (o.bool("merged") || o.str("merged_at").isNotBlank()) "merged" else o.str("state"), o.bool("draft"),
+        o.str("html_url"), o.str("node_id"), o.child("head").child("repo").str("full_name"), o.str("mergeable_state"),
+        createdAt = o.str("created_at"), updatedAt = o.str("updated_at"),
+        labels = o.items("labels").map { it.str("name") }, assignees = o.items("assignees").map { it.str("login") })
+    open fun pull(repo: Repository, number: Int) = pr(api("repos/${repo.slug}/pulls/$number").obj())
+    fun pulls(repo: Repository, state: String = "open"): List<PullRequest> {
+        val rows = pages("repos/${repo.slug}/pulls?state=$state&sort=updated&direction=desc")
+        val summaries = runCatching { summaries(repo, state) }.getOrDefault(emptyMap())
+        return rows.map { row ->
+            val summary = summaries[row.int("number")]
+            pr(row).copy(reviewDecision = summary?.str("reviewDecision").orEmpty(),
+                checksStatus = summary?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(),
+                requestedReviewers = row.items("requested_reviewers").map { it.str("login") },
+                commentCount = summary?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
+        }
+    }
+    private fun summaries(repo: Repository, state: String): Map<Int, JsonObject> {
+        val values = mutableMapOf<Int, JsonObject>(); var cursor: String? = null
+        val states = if (state == "open") "[OPEN]" else "[OPEN,CLOSED,MERGED]"
+        do {
+            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequests(first:100,after:\$cursor,states:$states,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number totalCommentsCount reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}pageInfo{hasNextPage endCursor}}}}"
+            val c = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "cursor" to cursor)).child("repository").child("pullRequests")
+            c.items("nodes").forEach { values[it.int("number")] = it }
+            cursor = c.child("pageInfo").str("endCursor").takeIf { c.child("pageInfo").bool("hasNextPage") }
+        } while (cursor != null)
+        return values
+    }
+    fun jobLog(url: String): String {
+        val match = Regex("https://github\\.com/([^/]+/[^/]+)/actions/runs/\\d+/job/(\\d+).*").matchEntire(url)
+            ?: error("This check uses an external provider. Open Details for its full output.")
+        return runner.run(root, listOf("gh", "api", "--hostname", "github.com", "repos/${match.groupValues[1]}/actions/jobs/${match.groupValues[2]}/logs"))
+            .checked("Fetch job log")
+    }
+
+    fun files(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/files").map {
+        ChangedFile(it.str("filename"), it.str("previous_filename").ifBlank { null }, it.str("status"), it.int("additions"), it.int("deletions"), it.str("patch").ifBlank { null })
+    }
+    private fun comment(o: JsonObject) = ReviewComment(o.long("id"), o.str("node_id"), o.child("user").str("login"), o.str("body"), o.str("html_url"), o.str("created_at"))
+    open fun reviewComments(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/comments").map(::comment)
+    open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
+    fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
+    open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
+    private val commentFields = "nodes { databaseId id author { login } body url createdAt } pageInfo { hasNextPage endCursor }"
+    fun threads(repo: Repository, number: Int): List<ReviewThread> {
+        val result = mutableListOf<ReviewThread>(); var cursor: String? = null
+        do {
+            val query = "query(\$owner:String!,\$name:String!,\$number:Int!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){reviewThreads(first:100,after:\$cursor){nodes{id path line startLine diffSide isResolved isOutdated comments(first:100){$commentFields}} pageInfo{hasNextPage endCursor}}}}}"
+            val connection = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "number" to number, "cursor" to cursor))
+                .child("repository").child("pullRequest").child("reviewThreads")
+            connection.items("nodes").forEach { t ->
+                var comments = t.child("comments")
+                val values = mutableListOf<ReviewComment>()
+                while (true) {
+                    values.addAll(comments.items("nodes").map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt")) })
+                    if (!comments.child("pageInfo").bool("hasNextPage")) break
+                    comments = graphql("query(\$id:ID!,\$cursor:String){node(id:\$id){... on PullRequestReviewThread{comments(first:100,after:\$cursor){$commentFields}}}}",
+                        objectOf("id" to t.str("id"), "cursor" to comments.child("pageInfo").str("endCursor"))).child("node").child("comments")
+                }
+                result.add(ReviewThread(t.str("id"), t.str("path"), t.int("line").takeIf { it > 0 }, t.int("startLine").takeIf { it > 0 },
+                    if (t.str("diffSide") == "LEFT") DiffSide.LEFT else DiffSide.RIGHT, t.bool("isResolved"), t.bool("isOutdated"), values))
+            }
+            cursor = connection.child("pageInfo").str("endCursor").takeIf { connection.child("pageInfo").bool("hasNextPage") }
+        } while (cursor != null)
+        return result
+    }
+    fun checks(repo: Repository, pr: PullRequest): List<CheckResult> {
+        val runs = pages("repos/${repo.slug}/commits/${pr.headSha}/check-runs", "check_runs").map {
+            CheckResult(it.str("name"), it.str("status"), it.str("conclusion"), it.str("details_url"), it.child("output").str("summary") + "\n" + it.child("output").str("text"))
+        }
+        val statuses = pages("repos/${repo.slug}/commits/${pr.headSha}/statuses").distinctBy { it.str("context") }.map {
+            CheckResult(it.str("context"), it.str("state"), it.str("state"), it.str("target_url"), it.str("description"))
+        }
+        return runs + statuses
+    }
+    fun content(repo: Repository, path: String, sha: String): String {
+        val encoded = path.split('/').joinToString("/") { URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20") }
+        val o = api("repos/${repo.slug}/contents/$encoded?ref=$sha").obj()
+        check(o.str("encoding") == "base64") { "This file is too large or unavailable as text. Open it on GitHub." }
+        val bytes = Base64.getMimeDecoder().decode(o.str("content"))
+        check(bytes.none { it == 0.toByte() }) { "Binary files cannot be reviewed as text." }
+        return String(bytes, Charsets.UTF_8)
+    }
+    fun requestReview(repo: Repository, number: Int, users: List<String>, teams: List<String>) =
+        api("repos/${repo.slug}/pulls/$number/requested_reviewers", "POST", objectOf("reviewers" to users, "team_reviewers" to teams))
+    fun state(repo: Repository, number: Int, open: Boolean) = api("repos/${repo.slug}/pulls/$number", "PATCH", objectOf("state" to if (open) "open" else "closed"))
+    fun markReady(pr: PullRequest) = graphql("mutation(\$id:ID!){markPullRequestReadyForReview(input:{pullRequestId:\$id}){pullRequest{id}}}", objectOf("id" to pr.nodeId))
+    fun resolve(thread: ReviewThread) = graphql("mutation(\$id:ID!){${if (thread.resolved) "unresolveReviewThread" else "resolveReviewThread"}(input:{threadId:\$id}){thread{id}}}", objectOf("id" to thread.id))
+    fun merge(repo: Repository, pr: PullRequest, method: String): String {
+        require(method in setOf("merge", "squash", "rebase"))
+        val current = pull(repo, pr.number)
+        check(current.headSha == pr.headSha) { "The PR changed. Refresh and review it before merging." }
+        return runner.run(root, listOf("gh", "pr", "merge", pr.number.toString(), "--repo", repo.slug, "--$method", "--match-head-commit", pr.headSha))
+            .checked("Merge PR #${pr.number}")
+    }
+    fun createPull(repo: Repository, head: String, base: String, title: String, body: String, draft: Boolean) =
+        pr(api("repos/${repo.slug}/pulls", "POST", objectOf("head" to head, "base" to base, "title" to title, "body" to body, "draft" to draft)).obj())
+    fun updatePull(repo: Repository, number: Int, title: String, body: String, base: String) =
+        api("repos/${repo.slug}/pulls/$number", "PATCH", objectOf("title" to title, "body" to body, "base" to base))
+    fun viewed(pr: PullRequest, path: String, viewed: Boolean) = graphql("mutation(\$id:ID!,\$path:String!){${if (viewed) "markFileAsViewed" else "unmarkFileAsViewed"}(input:{pullRequestId:\$id,path:\$path}){pullRequest{id}}}", objectOf("id" to pr.nodeId, "path" to path))
+    open fun postComment(repo: Repository, draft: ReviewDraft): String {
+        val endpoint = when (draft.kind) {
+            DraftKind.REPLY -> "repos/${repo.slug}/pulls/${draft.pr}/comments/${draft.replyTo}/replies"
+            DraftKind.GENERAL -> "repos/${repo.slug}/issues/${draft.pr}/comments"
+            else -> error("Inline comments are published as a review.")
+        }
+        return api(endpoint, "POST", objectOf("body" to draft.publishedBody)).obj().long("id").toString()
+    }
+    open fun postReview(repo: Repository, pr: PullRequest, drafts: List<ReviewDraft>): String {
+        val summary = drafts.firstOrNull { it.kind == DraftKind.REVIEW }
+        val comments = drafts.filter { it.kind == DraftKind.INLINE }.map { d ->
+            val a = requireNotNull(d.anchor)
+            objectOf("path" to a.path, "side" to a.side.name, "line" to a.endLine, "body" to d.publishedBody).apply {
+                if (a.startLine != a.endLine) { addProperty("start_line", a.startLine); addProperty("start_side", a.side.name) }
+            }
+        }
+        return api("repos/${repo.slug}/pulls/${pr.number}/reviews", "POST", objectOf("commit_id" to pr.headSha,
+            "event" to (summary?.reviewEvent ?: "COMMENT"), "body" to (summary?.publishedBody ?: ""), "comments" to comments)).obj().long("id").toString()
+    }
+}

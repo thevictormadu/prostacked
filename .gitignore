@@ -1,0 +1,9 @@
+/.gradle/
+/.intellijPlatform/
+/build/
+/.idea/
+*.iml
+/local.properties
+
+/demo-project/.idea/
+/demo-project/.rider/

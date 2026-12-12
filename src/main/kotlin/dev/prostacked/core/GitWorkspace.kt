@@ -1,0 +1,47 @@
+package dev.prostacked.core
+
+import java.nio.channels.FileChannel
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+
+class GitWorkspace(val root: Path, val runner: ProcessRunner) {
+    fun git(vararg args: String): String = runner.run(root, listOf("git") + args).checked("Git ${args.firstOrNull().orEmpty()}").trimEnd()
+    fun raw(vararg args: String): String = runner.run(root, listOf("git") + args).checked("Git ${args.firstOrNull().orEmpty()}")
+    fun branch(): String = git("symbolic-ref", "--quiet", "--short", "HEAD")
+    fun head(): String = git("rev-parse", "HEAD")
+    fun dirty(): Boolean = git("status", "--porcelain=v1", "--untracked-files=normal").isNotBlank()
+    fun ensureClean() { check(!dirty()) { "Your checkout has local changes. Commit or shelve them in Rider, then retry. No files were discarded." } }
+    fun ensureBranch(pr: PullRequest) { check(branch() == pr.head) { "Checkout changed. Double-click this PR to check out and review its branch." } }
+    fun branches(): List<String> = git("for-each-ref", "--format=%(refname:short)", "refs/heads").lines().filter { it.isNotBlank() }
+    fun remotes(): List<String> = git("remote").lines().filter { it.isNotBlank() }
+    fun commonDir(): Path = root.resolve(git("rev-parse", "--git-common-dir")).normalize().toAbsolutePath()
+    fun <T> exclusive(block: () -> T): T = FileChannel.open(commonDir().resolve("prostacked-operation.lock"),
+        StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+        val lock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }
+        check(lock != null) { "Another ProStacked operation is running in this clone." }
+        lock.use { block() }
+    }
+    fun checkout(pr: PullRequest, repo: Repository, cancel: Cancellation) = exclusive {
+        if (branch() != pr.head) ensureClean()
+        if (branch() != pr.head || head() != pr.headSha) {
+            ensureClean()
+            runner.run(root, listOf("gh", "pr", "checkout", pr.number.toString(), "--repo", repo.slug), cancellation = cancel).checked("Checkout PR #${pr.number}")
+        }
+        ensureBranch(pr)
+        // Divergence is allowed for inspecting local commits, but the published diff is labelled separately.
+    }
+    fun checkoutBranch(name: String) = exclusive {
+        require(name in branches()) { "Select an existing local branch." }; ensureClean()
+        git("switch", "--", name)
+    }
+    fun validateStack(base: String, layers: List<String>) {
+        require(layers.isNotEmpty() && layers.distinct().size == layers.size) { "Select distinct branches in dependency order." }
+        require(base !in layers) { "The trunk cannot also be a stack layer." }
+        val existing = branches().toSet()
+        require((layers + base).all { it in existing }) { "All selections must be existing local branches." }
+        (listOf(base) + layers).zipWithNext().forEach { (parent, child) ->
+            val result = runner.run(root, listOf("git", "merge-base", "--is-ancestor", parent, child))
+            require(result.code == 0) { "$child does not descend from $parent. Rebase/order the branches first; ProStacked will not silently rewrite them." }
+        }
+    }
+}

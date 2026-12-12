@@ -1,0 +1,15 @@
+<idea-plugin>
+  <id>dev.prostacked</id>
+  <name>ProStacked</name>
+  <vendor>ProStacked</vendor>
+  <description><![CDATA[GitHub pull requests, native stacks, private review drafts and Copilot-assisted feedback in a checkout-bound Rider workspace. Requires GitHub CLI; stack and AI capabilities use gh-stack and Copilot CLI.]]></description>
+  <depends>com.intellij.modules.platform</depends>
+  <depends>Git4Idea</depends>
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="ProStacked" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
+    <fileEditorProvider implementation="dev.prostacked.ui.ReviewEditorProvider"/>
+    <diff.DiffExtension implementation="dev.prostacked.ui.ReviewDiffExtension"/>
+    <postStartupActivity implementation="dev.prostacked.ui.DemoStartup"/>
+    <notificationGroup id="ProStacked" displayType="BALLOON"/>
+  </extensions>
+</idea-plugin>

@@ -1,0 +1,273 @@
+package dev.prostacked.ui
+
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.util.messages.Topic
+import dev.prostacked.core.*
+import git4idea.repo.GitRepositoryManager
+import kotlinx.coroutines.*
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.swing.SwingUtilities
+
+internal data class WorkspaceState(
+    val repository: Repository? = null, val account: String = "", val pulls: List<PullRequest> = emptyList(),
+    val stacks: List<PrStack> = emptyList(), val snapshot: ReviewSnapshot? = null, val stack: PrStack? = null,
+    val branch: String = "", val busy: Boolean = false, val message: String = "Choose a repository, then refresh.",
+    val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
+    val reviewDetails: Boolean = false, val selectedDiffPath: String? = null,
+)
+
+@Service(Service.Level.PROJECT)
+internal class WorkspaceService(val project: Project) : Disposable {
+    val demo = java.lang.Boolean.getBoolean("prostacked.demo")
+    val runner = ProcessRunner()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val listeners = CopyOnWriteArrayList<(WorkspaceState) -> Unit>()
+    private var cancellation = Cancellation()
+    @Volatile var state = WorkspaceState(); private set
+    val dataDir: Path = Path.of(PathManager.getSystemPath(), "prostacked", if (demo) "demo" else "live")
+    private val cache = WorkspaceCache(dataDir.resolve("workspaces"))
+    val store = ReviewStore(dataDir.resolve("drafts"))
+    private val editorFiles = mutableMapOf<ReviewTabKey, ReviewVirtualFile>()
+    private var initialized = false
+    fun github(repo: Repository = requireNotNull(state.repository)) = GitHubGateway(repo.root, runner)
+    fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
+    fun stackGateway(repo: Repository = requireNotNull(state.repository)) = StackGateway(repo, runner, github(repo))
+    private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+    fun copilot(repo: Repository = requireNotNull(state.repository)) = CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"))
+    fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
+        .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
+    fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
+    private fun edt(block: () -> Unit) { if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) block() } }
+    fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
+    fun message(text: String) = change { it.copy(message = text) }
+    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) {
+        if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
+        cancellation = Cancellation(); val token = cancellation
+        change { it.copy(busy = true, message = label) }
+        scope.launch {
+            val result = runCatching { token.check(); work(token) }
+            val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
+            edt {
+                change { it.copy(busy = false, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, snapshot = it.snapshot?.takeIf { snap -> snap.pr.head == actualBranch }, assessments = emptyMap()) }
+                result.onSuccess(done)
+                LocalFileSystem.getInstance().refresh(true)
+            }
+        }
+    }
+    fun cancel() { cancellation.cancel(); message("Cancelling… any partial code changes remain available for inspection.") }
+    fun connect(root: Path) {
+        if (demo) { change { DemoData.state(root) }; return }
+        task("Loading GitHub pull requests", { _ ->
+            val cached = cache.read(root)
+            try {
+                val api = GitHubGateway(root, runner); val repo = api.repository(); val account = api.account()
+                val pulls = api.pulls(repo)
+                val remoteStacks = runCatching { StackGateway(repo, runner, api).remote() }.getOrDefault(emptyList())
+                val stacks = cache.mergeStacks(remoteStacks, cached?.stacks.orEmpty())
+                cache.write(repo, account, pulls, stacks)
+                WorkspaceState(repo, account, pulls, stacks, branch = runCatching { GitWorkspace(root, runner).branch() }.getOrDefault("Detached HEAD"), message = "Double-click a PR to check out and review.")
+            } catch (e: Exception) {
+                if (cached == null) throw e
+                WorkspaceState(Repository(root, cached.owner, cached.name, cached.remote), cached.account, cached.pulls, cached.stacks,
+                    branch = runCatching { GitWorkspace(root, runner).branch() }.getOrDefault("Detached HEAD"), offline = true,
+                    message = "Offline cache · ${e.message}. Private drafts remain available; reconnect before publishing.")
+            }
+        }) { loaded -> change { loaded }; startWatcher() }
+    }
+    fun rememberStack(stack: PrStack, branch: String) {
+        val repo = state.repository ?: return
+        val stacks = cache.mergeStacks(state.stacks, listOf(stack))
+        cache.write(repo, state.account, state.pulls, stacks)
+        change { it.copy(stacks = stacks, stack = stack, snapshot = null, branch = branch) }
+    }
+    private fun startWatcher() {
+        if (initialized) return; initialized = true
+        scope.launch {
+            while (isActive) {
+                delay(3000)
+                val current = state; val repo = current.repository ?: continue
+                if (current.busy || demo) continue
+                val branch = runCatching { git(repo).branch() }.getOrDefault("Detached HEAD")
+                if (branch != current.branch) change {
+                    it.copy(branch = branch, snapshot = null, assessments = emptyMap(), message = "Checked out: $branch. Open its PR from Pull Requests to review.")
+                }
+            }
+        }
+    }
+    fun refresh(all: Boolean = false, includeStacks: Boolean = true) {
+        val repo = state.repository ?: return
+        if (demo) { message("Demo data · no GitHub requests or branch changes"); return }
+        if (state.offline) { connect(repo.root); return }
+        task(if (includeStacks) "Refreshing pull requests and stacks" else "Refreshing pull requests", { _ ->
+            val api = github(repo)
+            val pulls = api.pulls(repo, if (all) "all" else "open")
+            val stacks = if (includeStacks) cache.mergeStacks(runCatching { stackGateway(repo).remote() }.getOrDefault(state.stacks), state.stacks) else state.stacks
+            cache.write(repo, state.account, pulls, stacks)
+            val old = state.snapshot
+            val snapshot = if (old != null && git(repo).branch() == old.pr.head) load(repo, old.pr.number) else null
+            Triple(pulls, stacks, snapshot)
+        }) { (prs, stacks, snapshot) -> change { it.copy(pulls = prs, stacks = stacks, snapshot = snapshot, revision = it.revision + 1) } }
+    }
+    private fun load(repo: Repository, number: Int): ReviewSnapshot {
+        val api = github(repo); val remotePr = api.pull(repo, number)
+        val mergeBase = api.api("repos/${repo.slug}/compare/${remotePr.baseSha}...${remotePr.headSha}").obj().child("merge_base_commit").str("sha")
+        check(mergeBase.isNotBlank()) { "GitHub did not return the PR merge base." }
+        val pr = remotePr.copy(baseSha = mergeBase)
+        git(repo).ensureBranch(pr)
+        val activity = runCatching { api.activity(repo, number) }
+        val snapshot = ReviewSnapshot(pr, api.files(repo, number), api.threads(repo, number), api.conversation(repo, number), api.checks(repo, pr), git(repo).head(),
+            activity.getOrNull(), activity.exceptionOrNull()?.message)
+        store.invalidate(state.account, repo.slug, number, pr.headSha)
+        Files.createDirectories(dataDir.resolve("cache"))
+        Files.writeString(dataDir.resolve("cache/${key(repo.root)}-$number.json"), json.toJson(snapshot))
+        return snapshot
+    }
+    fun openReview(pr: PullRequest) {
+        val repo = state.repository ?: return
+        if (demo) {
+            change { it.copy(snapshot = DemoData.snapshot(pr), stack = null, branch = pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary(); return
+        }
+        FileDocumentManager.getInstance().saveAllDocuments()
+        task("Checking out ${pr.head}", { token ->
+            if (state.offline) {
+                if (git(repo).branch() != pr.head) git(repo).checkoutBranch(pr.head)
+                val path = dataDir.resolve("cache/${key(repo.root)}-${pr.number}.json")
+                check(Files.exists(path)) { "This PR has not been cached. Reconnect to load its review." }
+                val cached = json.fromJson(Files.readString(path), ReviewSnapshot::class.java)
+                git(repo).ensureBranch(cached.pr)
+                return@task cached.copy(localHead = git(repo).head())
+            }
+            val fresh = github(repo).pull(repo, pr.number)
+            git(repo).checkout(fresh, repo, token)
+            load(repo, pr.number)
+        }) { snapshot ->
+            change { it.copy(snapshot = snapshot, stack = null, branch = snapshot.pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary()
+        }
+    }
+    fun openStack(stack: PrStack) { change { it.copy(stack = stack) }; openTab(ReviewTabKind.STACK) }
+    fun checkoutLayer(layer: StackLayer) {
+        val repo = state.repository ?: return
+        if (demo) { change { it.copy(branch = layer.branch, snapshot = null, message = "Demo checkout: ${layer.branch}. Open its PR from Pull Requests to review.") }; return }
+        FileDocumentManager.getInstance().saveAllDocuments()
+        task("Checking out ${layer.branch}", { token ->
+            if (layer.branch in git(repo).branches()) git(repo).checkoutBranch(layer.branch)
+            else stackGateway(repo).checkout(layer, token)
+            git(repo).branch()
+        }) { branch -> change { it.copy(branch = branch, snapshot = null, assessments = emptyMap(), message = "Checked out $branch. Open its PR from Pull Requests to review.") } }
+    }
+    fun backToPullRequests() = change { it.copy(reviewDetails = false) }
+    fun openSummary() { change { it.copy(reviewDetails = true) }; openTab(ReviewTabKind.SUMMARY) }
+    fun openDiff(file: ChangedFile, focus: Boolean = false) {
+        val snapshot = state.snapshot ?: return
+        if (snapshot.files.none { it.path == file.path }) return
+        change { it.copy(selectedDiffPath = file.path, reviewDetails = true) }
+        openTab(ReviewTabKind.DIFF, focus)
+    }
+    private fun openTab(kind: ReviewTabKind, focus: Boolean = true) = edt {
+        val repo = state.repository ?: return@edt
+        val pr = if (kind == ReviewTabKind.STACK) null else state.snapshot?.pr ?: return@edt
+        val key = ReviewTabKey(repo.root.toString(), repo.slug, pr?.number, kind)
+        val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr) }
+        FileEditorManager.getInstance(project).openFile(file, focus)
+    }
+    fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, local: Boolean, done: (Result<Pair<String, String>>) -> Unit): Job {
+        val repo = requireNotNull(state.repository)
+        return scope.launch {
+            val result = runCatching {
+                if (demo) DemoData.contents(file)
+                else {
+                    git(repo).ensureBranch(snapshot.pr)
+                    if (!local) diffContents(repo, snapshot, file)
+                    else {
+                        val before = runCatching { git(repo).raw("show", "HEAD:${file.path}") }.getOrDefault("")
+                        val path = repo.root.resolve(file.path)
+                        before to if (Files.exists(path)) Files.readString(path) else ""
+                    }
+                }
+            }
+            if (isActive) edt { done(result) }
+        }
+    }
+    fun diffContents(repo: Repository, snapshot: ReviewSnapshot, file: ChangedFile): Pair<String, String> {
+        val name = key(Path.of("${repo.slug}/${snapshot.pr.baseSha}/${snapshot.pr.headSha}/${file.path}"))
+        val path = dataDir.resolve("contents/$name.json")
+        if (Files.exists(path)) {
+            val content = com.google.gson.JsonParser.parseString(Files.readString(path)).obj()
+            return content.str("before") to content.str("after")
+        }
+        check(!state.offline) { "This file was not cached. Reconnect to load its published diff." }
+        val api = github(repo)
+        val before = if (file.status == "added") "" else api.content(repo, file.previousPath ?: file.path, snapshot.pr.baseSha)
+        val after = if (file.status == "removed") "" else api.content(repo, file.path, snapshot.pr.headSha)
+        Files.createDirectories(path.parent)
+        Files.writeString(path, json.toJson(objectOf("before" to before, "after" to after)))
+        return before to after
+    }
+    fun drafts(): List<ReviewDraft> {
+        val s = state; val repo = s.repository ?: return emptyList(); val pr = s.snapshot?.pr ?: return emptyList()
+        return store.list(s.account, repo.slug, pr.number)
+    }
+    fun save(draft: ReviewDraft) { store.save(draft); change { it.copy(revision = it.revision + 1) } }
+    fun remove(draft: ReviewDraft) { store.remove(draft); change { it.copy(revision = it.revision + 1) } }
+    fun newDraft(kind: DraftKind, body: String, anchor: LineAnchor? = null, thread: ReviewThread? = null, ai: Boolean = false): ReviewDraft {
+        val repo = requireNotNull(state.repository); val snapshot = requireNotNull(state.snapshot) { "The checkout changed. Reopen this PR before commenting." }; val pr = snapshot.pr
+        require(anchor == null || anchor.commit == pr.headSha) { "The published PR changed. Refresh before commenting." }
+        require(thread == null || snapshot.threads.any { it.id == thread.id }) { "This thread belongs to a different review." }
+        return ReviewDraft(account = state.account, repo = repo.slug, pr = pr.number, kind = kind, anchor = anchor,
+            threadId = thread?.id, replyTo = thread?.comments?.firstOrNull()?.id, body = body, aiGenerated = ai)
+    }
+    fun guarded(label: String, action: (Repository, ReviewSnapshot, Cancellation) -> Unit) {
+        if (demo) { message("Demo mode: this action would write to GitHub or your checkout. Use a real repository to run it."); return }
+        if (state.offline) { message("Reconnect to GitHub before publishing or changing PR state."); return }
+        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
+        task(label, { token -> git(repo).exclusive { git(repo).ensureBranch(snapshot.pr); check(github(repo).account() == state.account) { "GitHub account changed. Reconnect first." }; action(repo, snapshot, token) } }) { refresh() }
+    }
+    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}) {
+        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
+        if (demo) {
+            change { it.copy(assessments = it.assessments + threads.associate { t -> t.id to Assessment(t.id, "Recommended fix", "The request body can be null before its fields are accessed.", listOf("src/AuthService.cs:8"), "Thanks for catching this. I'll add an explicit null guard and cover it with a test.") }) }; done(); return
+        }
+        task("Analyzing ${threads.size} review threads", { cancel ->
+            val results = mutableMapOf<String, Assessment>(); val errors = mutableListOf<String>()
+            threads.forEachIndexed { index, thread ->
+                cancel.check(); message("Analyzing ${index + 1}/${threads.size}: ${thread.path}")
+                runCatching { copilot(repo).analyze(snapshot, thread, cancel, ::message) }.onSuccess {
+                    results[thread.id] = it; change { old -> old.copy(assessments = old.assessments + (thread.id to it)) }
+                }.onFailure { errors.add("${thread.path}: ${it.message}") }
+            }
+            errors
+        }) { errors -> if (errors.isNotEmpty()) message(errors.joinToString("\n")); done() }
+    }
+    fun reviewWithCopilot() {
+        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
+        if (demo) { save(newDraft(DraftKind.INLINE, "Consider rejecting a null request before reading Email.", LineAnchor(snapshot.pr.headSha, snapshot.files.first().path, DiffSide.RIGHT, 8, 8), ai = true)); return }
+        task("Reviewing PR with Copilot", { token -> copilot(repo).review(snapshot, state.account, repo, token, ::message) }) { drafts ->
+            drafts.forEach(::save); message("${drafts.size} private Copilot drafts added. Review them before marking ready.")
+        }
+    }
+    fun fix(thread: ReviewThread) {
+        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
+        if (demo) { message("Demo: a fix would edit the checked-out branch and remain uncommitted."); return }
+        FileDocumentManager.getInstance().saveAllDocuments()
+        task("Fixing feedback with Copilot", { token -> copilot(repo).fix(snapshot, thread, token, ::message) }) { receipt ->
+            change { it.copy(revision = it.revision + 1, message = "Changed ${receipt.edits.size} files locally. Inspect Local changes, then commit in Rider. No tests were run.") }
+        }
+    }
+    fun undoFix() {
+        if (demo) return
+        task("Undoing Copilot session", { _ -> copilot().undo() }) { change { it.copy(revision = it.revision + 1) } }
+    }
+    override fun dispose() { cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
+    companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
+}
