@@ -188,34 +188,8 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         service.task("Reading current local stack", { _ -> service.stackGateway().current() }) { showText(project, "Current local stack", it) }
     }
     fun stackOperation(stack: PrStack, operation: String) = StackWorkspaceActions(service).operation(stack, operation)
-    fun publishStack(stack: PrStack) {
-        val repo = service.state.repository ?: return
-        if (service.demo) { showText(project, "Create/update stack PRs", "Each layer gets an editable title, description, and draft toggle. Publication pushes the branches and links their PRs as a native GitHub stack."); return }
-        val titles = stack.layers.map { layer -> JBTextField(layer.title.ifBlank { layer.branch.substringAfterLast('/').replace('-', ' ') }) }
-        val bodies = stack.layers.map { prose("", true).apply { rows = 4; columns = 60 } }
-        val drafts = stack.layers.map { JCheckBox("Draft", true) }
-        val rows = stack.layers.mapIndexed { i, layer -> column(JBLabel("${i+1}. ${layer.branch} → ${if (i == 0) stack.base else stack.layers[i-1].branch}"), titles[i], JBScrollPane(bodies[i]), drafts[i]) }
-        val form = JBScrollPane(column(prose("Push the stack, create missing PRs, and link them on GitHub. Existing PR titles/descriptions remain unchanged."), *rows.toTypedArray())).apply { preferredSize = Dimension(760, 600) }
-        if (!FormDialog(project, "Publish stack PRs", form, "Push and publish PRs").showAndGet()) return
-        if (titles.any { it.text.isBlank() }) { service.message("Every PR needs a title."); return }
-        service.task("Publishing stack PRs", { token ->
-            check(service.git(repo).branch() in stack.layers.map { it.branch }) { "Check out a layer of this stack first." }
-            service.stackGateway(repo).operation("push", token, stack = stack)
-            service.git(repo).exclusive {
-                val api = service.github(repo)
-                val existing = api.pulls(repo)
-                val numbers = stack.layers.mapIndexed { i, layer ->
-                    token.check()
-                    val base = if (i == 0) stack.base else stack.layers[i-1].branch
-                    val old = existing.firstOrNull { it.head == layer.branch && it.headRepository == repo.slug }
-                    if (old != null) { check(old.base == base) { "#${old.number} targets ${old.base}, expected $base. Update its base before linking." }; old.number }
-                    else api.createPull(repo, layer.branch, base, titles[i].text, bodies[i].text, drafts[i].isSelected).number
-                }
-                if (stack.number == null) service.stackGateway(repo).link(numbers)
-                else api.api("repos/${repo.slug}/stacks/${stack.number}/add", "POST", objectOf("pull_requests" to numbers))
-            }
-        }) { service.refresh() }
-    }
+    fun publishStack(stack: PrStack) = StackWorkspaceActions(service).push(stack)
+
     fun mergeStack(stack: PrStack, through: Int) {
         val repo = service.state.repository ?: return
         val method = JComboBox(arrayOf("squash", "merge", "rebase"))

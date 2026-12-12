@@ -44,7 +44,79 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         if (service.demo) show((service.state.stacks.flatMap { listOf(it.base) + it.layers.map { layer -> layer.branch } } + "main").distinct())
         else service.task("Loading local branches", { _ -> service.git(repo).branches() }, ::show)
     }
+    fun push(stack: PrStack) {
+        val repo = service.state.repository ?: return
+        if (service.state.busy || service.state.offline) return
+        fun show(details: StackDetails) {
+            if (service.state.repository != repo || service.state.stack?.let { sameStack(it, stack) } != true) return
+            val panel = StackPushPanel(repo, details)
+            val dialog = object : DialogWrapper(service.project) {
+                init { title = "Push Stack"; setOKButtonText("Push Stack"); init(); setOKActionEnabled(panel.validationError() == null) }
+                override fun createCenterPanel(): JComponent = panel
+                override fun doValidate(): ValidationInfo? = panel.validationError()?.let { ValidationInfo(it, panel) }
+            }
+            if (!dialog.showAndGet() || service.state.busy || service.state.repository != repo) return
+            val readiness = panel.readiness
+            if (service.demo) {
+                service.change { state -> state.copy(pulls = state.pulls.map { pr -> readiness[pr.head]?.let { pr.copy(draft = !it) } ?: pr },
+                    stackDetails = details.copy(layers = details.layers.map { layer -> readiness[layer.layer.branch]?.let { layer.copy(draft = !it) } ?: layer })) }
+                service.message("Demo: stack pushed and review states updated. No GitHub changes were made.")
+                return
+            }
+            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
+            service.stackTask("Pushing stack", { token -> StackSubmission(repo, service.runner).submit(stack, readiness, token, service::message) }) { result ->
+                if (result.warnings.isNotEmpty()) stackNotice("Stack pushed with warnings", result.warnings.joinToString("\n"))
+                service.message(if (result.warnings.isEmpty()) "Stack pushed and review states updated." else "Stack pushed; some review states could not be updated.")
+                service.refresh()
+            }
+        }
+        if (service.demo) show(service.state.stackDetails ?: StackDetails(stack, stack.layers.map { layer ->
+            StackLayerDetails(layer, service.state.pulls.firstOrNull { it.number == layer.pr }?.draft)
+        }, service.state.branch))
+        else service.task("Loading stack review states", { token -> StackDetailsLoader(repo, service.runner, token).load(stack) }, ::show)
+    }
+    fun unstack(stack: PrStack, onGitHub: Boolean = true) {
+        val repo = service.state.repository ?: return
+        if (service.state.busy || service.state.offline) return
+        fun show(preview: StackRemovalPreview) {
+            if (service.state.repository != repo || service.state.stack?.let { sameStack(it, stack) } != true) return
+            val panel = StackUnstackPanel(repo, preview)
+            if (!onGitHub) panel.github.doClick()
+            val dialog = object : DialogWrapper(service.project) {
+                init { title = "Unstack"; setOKButtonText("Unstack"); init() }
+                override fun createCenterPanel(): JComponent = panel
+            }
+            if (!dialog.showAndGet() || service.state.busy || service.state.repository != repo) return
+            val options = panel.options
+            if (service.demo) {
+                if (options.closePulls) service.change { state -> state.copy(pulls = state.pulls.map { pr ->
+                    if (preview.openPulls.any { it.number == pr.number }) pr.copy(state = "closed") else pr
+                }) }
+                if (options.deleteLocal && service.state.branch in preview.localHeads) service.change { it.copy(branch = stack.base) }
+                service.forgetStack(stack)
+                service.message("Demo: unstacked. No Git or GitHub changes were made."); return
+            }
+            com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
+            service.stackTask("Unstacking", { token -> StackRemoval(repo, service.runner).execute(preview, options, token, service::message) }) { result ->
+                if (result.unstacked) service.forgetStack(stack)
+                if (result.error != null) stackNotice("Unstack stopped", result.error)
+                service.message(result.error ?: "Stack unstacked; selected cleanup actions completed.")
+                service.refresh()
+            }
+        }
+        if (service.demo) show(StackRemovalPreview(stack, service.state.branch,
+            stack.layers.associate { it.branch to "demo" }, stack.layers.associate { it.branch to "demo" },
+            stack.layers.mapNotNull { layer -> layer.pr?.let { StackRemovalPull(layer.branch, it, "demo") } }))
+        else service.task("Loading unstack options", { token -> StackRemoval(repo, service.runner).prepare(stack, token) }, ::show)
+    }
+    private fun stackNotice(title: String, detail: String) {
+        com.intellij.notification.NotificationGroupManager.getInstance().getNotificationGroup("ProStacked")
+            .createNotification(title, com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(detail).replace("\n", "<br>"),
+                com.intellij.notification.NotificationType.WARNING).notify(service.project)
+    }
     fun operation(stack: PrStack, action: String, mode: StackRebaseMode = StackRebaseMode.WHOLE, selected: String? = null) {
+        if (action == "push") { push(stack); return }
+        if (action in setOf("unstack", "unstack-local")) { unstack(stack, action == "unstack"); return }
         if (service.state.busy) return
         val repo = service.state.repository ?: return
         if (service.demo) { service.message("Demo: ${if (action == "rebase") mode.label else action}. No Git or GitHub changes were made."); return }
@@ -64,10 +136,11 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             "unstack" -> "Remove the stack grouping locally and on GitHub. Branches and pull requests are kept. GitHub may retain merged or queued PRs in their stack."
             else -> "Remove local stack tracking only. Branches, commits and the GitHub stack are kept."
         }
-        if (!confirm(service.project, title, "${stack.layers.joinToString("\n") { it.branch }}\n\n$description", title)) return
+        if (action != "sync" && !confirm(service.project, title, "${stack.layers.joinToString("\n") { it.branch }}\n\n$description", title)) return
         if (service.state.repository != repo || service.state.busy) return
         com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().saveAllDocuments()
         service.stackTask(title, { token ->
+            service.message(displayStackCommand(listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)))
             service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null)
         }) { output ->
             service.message(output.takeLast(3000))
