@@ -44,6 +44,16 @@ class StackWorkflowTest {
         git.git("-c", "commit.gpgsign=false", "commit", "-m", "one")
         assertFails { validateStackPlan(git, "main", listOf("one", "two")) }
     }
+    @Test fun `first layer may fork from older trunk but added layers must contain their parent`() {
+        val git = repo()
+        Files.writeString(temp.resolve("file.txt"), "advanced main\n"); git.git("add", ".")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "advance trunk")
+        val before = git.head()
+        validateStackPlan(git, "main", listOf("one", "two"))
+        assertFails { validateStackPlan(git, "main", listOf("one"), allowStaleTrunk = false) }
+        assertFails { validateStackPlan(git, "main", listOf("new-layer", "one")) }
+        assertEquals(before, git.head()); assertEquals("main", git.branch())
+    }
     @Test fun `wrong local stack refuses writes and scoped rebase checks out selected layer`() {
         val git = repo(); git.git("switch", "two")
         val commands = mutableListOf<List<String>>()

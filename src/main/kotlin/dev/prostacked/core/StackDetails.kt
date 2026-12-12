@@ -28,7 +28,7 @@ fun stackOperationArguments(action: String, remote: String, mode: StackRebaseMod
     else -> error("Unknown stack action: $action")
 }
 
-fun validateStackPlan(git: GitWorkspace, base: String, branches: List<String>) {
+fun validateStackPlan(git: GitWorkspace, base: String, branches: List<String>, allowStaleTrunk: Boolean = true) {
     require(branches.isNotEmpty() && branches.distinct().size == branches.size) { "Add distinct branches in dependency order." }
     require(base !in branches) { "The base cannot also be a stack layer." }
     (branches + base).forEach { name ->
@@ -38,10 +38,14 @@ fun validateStackPlan(git: GitWorkspace, base: String, branches: List<String>) {
     val existing = git.branches().toSet()
     require(base in existing) { "Select an existing local base branch." }
     var parent = base
-    branches.forEach { branch ->
+    branches.forEachIndexed { index, branch ->
         if (branch in existing) {
             val result = git.runner.run(git.root, listOf("git", "merge-base", "--is-ancestor", "refs/heads/$parent", "refs/heads/$branch"))
-            require(result.code == 0) { "$branch does not descend from $parent. Reorder or rebase the existing branches first." }
+            val staleTrunk = allowStaleTrunk && index == 0 && result.code == 1 &&
+                git.runner.run(git.root, listOf("git", "merge-base", "refs/heads/$base", "refs/heads/$branch")).code == 0
+            require(result.code == 0 || staleTrunk) {
+                "$branch does not descend from $parent. Reorder or rebase the existing branches first."
+            }
             parent = branch
         } // A new branch starts at its parent's tip, so the next existing branch must descend from that same tip.
     }

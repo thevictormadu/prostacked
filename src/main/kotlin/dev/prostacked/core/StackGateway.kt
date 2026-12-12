@@ -25,7 +25,7 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         git.ensureClean()
         require(branch !in stack.layers.map { it.branch } && branch != stack.base) { "That branch is already in the stack." }
         val top = requireNotNull(stack.layers.lastOrNull()).branch
-        validateStackPlan(git, top, listOf(branch)); cancel.check()
+        validateStackPlan(git, top, listOf(branch), allowStaleTrunk = false); cancel.check()
         git.git("switch", "--", top)
         requireCurrent(stack)
         runner.run(repo.root, listOf("gh", "stack", "add", branch), cancellation = cancel).checked("Add stack layer")
