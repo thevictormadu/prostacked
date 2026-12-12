@@ -182,64 +182,12 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             }
         }
     }
-    fun createStack() {
-        val repo = service.state.repository ?: return
-        if (service.demo) { stackForm(listOf("main", "feature/database", "feature/auth-api", "feature/signup")); return }
-        service.task("Loading local branches", { _ -> service.git(repo).branches() }, ::stackForm)
-    }
-    private fun stackForm(branches: List<String>) {
-        val repo = service.state.repository ?: return
-        val base = JComboBox(branches.toTypedArray()).apply { selectedItem = branches.firstOrNull { it == "main" } ?: branches.firstOrNull() }
-        val available = JBList<String>(*branches.toTypedArray())
-        val order = DefaultListModel<String>(); val chosen = JBList(order)
-        fun move(delta: Int) { val i = chosen.selectedIndex; if (i >= 0 && i + delta in 0 until order.size()) { val value = order.remove(i); order.add(i + delta, value); chosen.selectedIndex = i + delta } }
-        val form = JPanel(BorderLayout()).apply {
-            preferredSize = Dimension(820, 500)
-            add(column(row(JBLabel("Trunk"), base), prose("Select existing branches, then arrange the dependency order. The first layer is closest to the trunk. This creates a local stack only.")), BorderLayout.NORTH)
-            add(JSplitPane(JSplitPane.HORIZONTAL_SPLIT, JBScrollPane(available), JBScrollPane(chosen)).apply { resizeWeight = 0.5 })
-            add(row(button("Add selected →") { available.selectedValuesList.filter { it != base.selectedItem && !order.contains(it) }.forEach(order::addElement) },
-                button("Remove") { chosen.selectedValuesList.forEach(order::removeElement) }, button("Up") { move(-1) }, button("Down") { move(1) },
-                button("Preview commits") {
-                    val layers = order.elements().toList()
-                    if (service.demo) showText(project, "Stack preview", (listOf(base.selectedItem as String) + layers).joinToString(" → "))
-                    else service.task("Previewing stack", { _ ->
-                        service.git(repo).validateStack(base.selectedItem as String, layers)
-                        (listOf(base.selectedItem as String) + layers).zipWithNext().joinToString("\n\n") { (a,b) -> "$a → $b\n${service.git(repo).git("log", "--oneline", "$a..$b")}\n${service.git(repo).git("diff", "--stat", "$a...$b")}" }
-                    }) { showText(project, "Stack preview", it) }
-                }), BorderLayout.SOUTH)
-        }
-        if (FormDialog(project, "Create stack from branches", form, "Create local stack").showAndGet()) {
-            val layers = order.elements().toList()
-            if (service.demo) { service.message("Demo stack selection: ${layers.joinToString(" → ")}. No branches were changed."); return }
-            if (layers.any { name -> service.state.stacks.any { stack -> stack.layers.any { it.branch == name } } }) { service.message("A selected branch already belongs to a stack."); return }
-            val stack = PrStack(null, base.selectedItem as String, layers.map { StackLayer(it, null) })
-            FileDocumentManager.getInstance().saveAllDocuments()
-            service.task("Creating local stack", { token -> service.stackGateway(repo).create(stack.base, layers, token); service.git(repo).branch() }) { branch ->
-                service.rememberStack(stack, branch); service.openStack(stack)
-            }
-        }
-    }
+    fun createStack() = StackWorkspaceActions(service).create()
     fun localStack() {
         if (service.demo) { service.state.stacks.firstOrNull()?.let(service::openStack); return }
         service.task("Reading current local stack", { _ -> service.stackGateway().current() }) { showText(project, "Current local stack", it) }
     }
-    fun stackOperation(stack: PrStack, operation: String) {
-        if (service.demo) { service.message("Demo: $operation would operate on the selected stack."); return }
-        val repo = service.state.repository ?: return
-        if (service.state.branch !in stack.layers.map { it.branch }) { service.message("Check out a layer of this stack before running $operation."); return }
-        if (operation in setOf("sync", "abort", "push", "rebase") && !confirm(project, "${operation.replaceFirstChar { it.uppercase() }} stack",
-            "${stack.layers.joinToString("\n") { it.branch }}\n\n" + when(operation) {
-                "sync" -> "Fetch, rebase, and push this stack to GitHub. Local branches will not be pruned."
-                "abort" -> "Abort the in-progress stack rebase and restore its recorded branch states."
-                "push" -> "Push branch updates using the native stack CLI's protected atomic push. This does not create PRs."
-                else -> "Rebase stack branches locally. Conflicts pause for resolution in Rider. This does not push."
-            }, operation.replaceFirstChar { it.uppercase() })) return
-        FileDocumentManager.getInstance().saveAllDocuments()
-        service.task("Stack $operation", { token ->
-            check(service.git(repo).branch() in stack.layers.map { it.branch }) { "Checkout changed." }
-            service.stackGateway(repo).operation(operation, token, service::message)
-        }) { output -> showText(project, "Stack $operation result", output); service.refresh() }
-    }
+    fun stackOperation(stack: PrStack, operation: String) = StackWorkspaceActions(service).operation(stack, operation)
     fun publishStack(stack: PrStack) {
         val repo = service.state.repository ?: return
         if (service.demo) { showText(project, "Create/update stack PRs", "Each layer gets an editable title, description, and draft toggle. Publication pushes the branches and links their PRs as a native GitHub stack."); return }
@@ -252,7 +200,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         if (titles.any { it.text.isBlank() }) { service.message("Every PR needs a title."); return }
         service.task("Publishing stack PRs", { token ->
             check(service.git(repo).branch() in stack.layers.map { it.branch }) { "Check out a layer of this stack first." }
-            service.stackGateway(repo).operation("push", token)
+            service.stackGateway(repo).operation("push", token, stack = stack)
             service.git(repo).exclusive {
                 val api = service.github(repo)
                 val existing = api.pulls(repo)

@@ -31,6 +31,7 @@ internal data class WorkspaceState(
     val openingPr: PullRequest? = null,
     val analyzingThread: String? = null, val fixingThread: String? = null,
     val feedbackFixStatus: Map<String, String> = emptyMap(),
+    val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
 )
 
 @Service(Service.Level.PROJECT)
@@ -65,6 +66,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
     fun message(text: String) = change { it.copy(message = text) }
     fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
+    fun <T> stackTask(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) =
+        runTask(label, false, work, failed = { state.stack?.let(::refreshStackDetails) }, done = done)
     private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancelBackgroundRefresh()
@@ -103,7 +106,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     }
     fun rememberStack(stack: PrStack, branch: String) {
         val repo = state.repository ?: return
-        val stacks = cache.mergeStacks(state.stacks, listOf(stack))
+        val stacks = state.stacks.filterNot { sameStack(it, stack) } + stack
         cache.write(repo, state.account, state.pulls, stacks)
         change { it.copy(stacks = stacks, stack = stack, snapshot = null, branch = branch) }
     }
@@ -169,7 +172,11 @@ internal class WorkspaceService(val project: Project) : Disposable {
             val old = state.snapshot
             val snapshot = if (old != null && git(repo).branch() == old.pr.head) load(repo, old.pr.number) else null
             Triple(pulls, stacks, snapshot)
-        }) { (prs, stacks, snapshot) -> change { it.copy(pulls = prs, stacks = stacks, snapshot = snapshot, revision = it.revision + 1) } }
+        }) { (prs, stacks, snapshot) ->
+            val selected = state.stack?.let { previous -> stacks.firstOrNull { sameStack(it, previous) } }
+            change { it.copy(pulls = prs, stacks = stacks, snapshot = snapshot, stack = selected, revision = it.revision + 1) }
+            selected?.let(::refreshStackDetails)
+        }
     }
     fun refreshReview(key: ReviewTabKey) {
         val previous = state.snapshotFor(key) ?: return
@@ -230,7 +237,34 @@ internal class WorkspaceService(val project: Project) : Disposable {
             change { it.copy(snapshot = snapshot, openingPr = null, stack = null, branch = snapshot.pr.head, assessments = emptyMap(), reviewDetails = true, selectedDiffPath = null) }; openSummary()
         }
     }
-    fun openStack(stack: PrStack) { change { it.copy(stack = stack) }; openTab(ReviewTabKind.STACK) }
+    fun openStack(stack: PrStack) {
+        change { it.copy(stack = stack, stackDetails = null, stackDetailsError = null) }
+        refreshStackDetails(stack)
+    }
+    fun backToStacks() { change { it.copy(stack = null, stackDetails = null, stackDetailsError = null) } }
+    fun refreshStackDetails(stack: PrStack) {
+        val repo = state.repository ?: return
+        if (state.busy || state.stack?.let { sameStack(it, stack) } != true) return
+        if (demo) {
+            val details = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
+                val pr = state.pulls.firstOrNull { it.number == layer.pr }
+                StackLayerDetails(layer, pr?.draft, 12 + index * 9, index, pr?.checksStatus.orEmpty(), index == 0)
+            }, state.branch)
+            change { it.copy(stackDetails = details, stackDetailsError = null) }; return
+        }
+        change { it.copy(stackDetailsError = null) }
+        runTask("Loading stack details", false, { token -> StackDetailsLoader(repo, runner, token).load(stack) },
+            failed = { error -> if (state.stack?.let { sameStack(it, stack) } == true) change { it.copy(stackDetailsError = error.message) } }) { details ->
+            if (state.repository == repo && state.stack?.let { sameStack(it, stack) } == true)
+                change { it.copy(stack = stack, stackDetails = details, stackDetailsError = null) }
+        }
+    }
+    fun forgetStack(stack: PrStack) {
+        val repo = state.repository ?: return
+        val remaining = state.stacks.filterNot { sameStack(it, stack) }
+        cache.write(repo, state.account, state.pulls, remaining)
+        change { it.copy(stacks = remaining, stack = null, stackDetails = null, stackDetailsError = null) }
+    }
     fun checkoutLayer(layer: StackLayer) {
         val repo = state.repository ?: return
         if (demo) { change { it.copy(branch = layer.branch, snapshot = null, message = "Demo checkout: ${layer.branch}. Open its PR from Pull Requests to review.") }; return }

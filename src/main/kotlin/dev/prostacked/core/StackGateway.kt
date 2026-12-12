@@ -13,23 +13,44 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
     }
     fun current(): String = runner.run(repo.root, listOf("gh", "stack", "view", "--json")).checked("Read local stack")
     fun create(base: String, branches: List<String>, cancel: Cancellation): String = git.exclusive {
-        git.ensureClean(); git.validateStack(base, branches)
+        git.ensureClean(); validateStackPlan(git, base, branches); cancel.check()
+        if (git.branch() != base) git.git("switch", "--", base)
         runner.run(repo.root, listOf("gh", "stack", "init", "--base", base) + branches, cancellation = cancel).checked("Create local stack")
     }
     fun checkout(layer: StackLayer, cancel: Cancellation): String = git.exclusive {
         git.ensureClean()
         runner.run(repo.root, listOf("gh", "stack", "checkout", layer.branch), cancellation = cancel).checked("Checkout stack layer")
     }
-    fun operation(action: String, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
-        val args = when (action) {
-            "rebase" -> listOf("rebase")
-            "push" -> listOf("push", "--remote", repo.remote)
-            "sync" -> listOf("sync", "--remote", repo.remote)
-            "continue" -> listOf("rebase", "--continue")
-            "abort" -> listOf("rebase", "--abort")
-            else -> error("Unknown stack action")
+    fun addLayer(stack: PrStack, branch: String, cancel: Cancellation): String = git.exclusive {
+        git.ensureClean()
+        require(branch !in stack.layers.map { it.branch } && branch != stack.base) { "That branch is already in the stack." }
+        val top = requireNotNull(stack.layers.lastOrNull()).branch
+        validateStackPlan(git, top, listOf(branch)); cancel.check()
+        git.git("switch", "--", top)
+        requireCurrent(stack)
+        runner.run(repo.root, listOf("gh", "stack", "add", branch), cancellation = cancel).checked("Add stack layer")
+    }
+    private fun requireCurrent(stack: PrStack) {
+        val actual = JsonParser.parseString(current()).asJsonObject
+        require(actual.str("trunk") == stack.base && actual.items("branches").map { it.str("name") } == stack.layers.map { it.branch }) {
+            "The CLI's local stack differs from this view. Check out a layer and refresh the stack before continuing."
+        }
+    }
+    fun operation(action: String, cancel: Cancellation, progress: (String) -> Unit = {},
+                  stack: PrStack? = null, mode: StackRebaseMode = StackRebaseMode.WHOLE, fromBranch: String? = null): String = git.exclusive {
+        val args = stackOperationArguments(action, repo.remote, mode)
+        if (stack != null && action in setOf("continue", "abort"))
+            require(stackRebaseInProgress(git, stack)) { "There is no paused rebase belonging to this stack. Refresh before continuing." }
+        if (stack != null && action !in setOf("continue", "abort")) {
+            require(git.branch() in stack.layers.map { it.branch }) { "Check out a layer of this stack first." }
+            requireCurrent(stack)
         }
         if (action !in setOf("continue", "abort")) git.ensureClean()
+        cancel.check()
+        if (fromBranch != null && action == "rebase" && mode in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK)) {
+            require(stack != null && fromBranch in stack.layers.map { it.branch }) { "Select a stack layer." }
+            git.git("switch", "--", fromBranch)
+        }
         val before = runCatching { current() }.getOrDefault("")
         val output = runner.run(repo.root, listOf("gh", "stack") + args, cancellation = cancel,
             timeout = Duration.ofMinutes(15), onLine = progress).checked("Stack $action")

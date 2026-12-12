@@ -17,7 +17,11 @@ class WorkspaceCache(private val directory: Path) {
         try { Files.move(temporary, path(repo.root), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
         catch (_: java.nio.file.AtomicMoveNotSupportedException) { Files.move(temporary, path(repo.root), StandardCopyOption.REPLACE_EXISTING) }
     }
-    fun mergeStacks(remote: List<PrStack>, local: List<PrStack>): List<PrStack> = remote + local.filter { candidate ->
+    fun mergeStacks(remote: List<PrStack>, local: List<PrStack>): List<PrStack> = remote.map { stack ->
+        val pending = local.firstOrNull { it.number == stack.number && stack.number != null }?.layers.orEmpty()
+            .filter { it.pr == null && stack.layers.none { remoteLayer -> remoteLayer.branch == it.branch } }
+        stack.copy(layers = stack.layers + pending)
+    } + local.filter { candidate ->
         candidate.number == null && remote.none { r -> r.layers.any { rl -> candidate.layers.any { it.branch == rl.branch } } }
     }
 }

@@ -82,7 +82,15 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     private val openingPanel = PrOpeningPanel(service::backToPullRequests, service::cancel) {
         service.state.openingPr?.let(service::openReview)
     }
-    val stacksPanel = JPanel(BorderLayout())
+    val stacksPanel = JPanel(CardLayout())
+    private val stackBrowserPanel = JPanel(BorderLayout())
+    private val stackDetailsPanel = StackOverviewPanel(service)
+    private val stackSearch = SearchTextField(false).apply {
+        textEditor.emptyText.text = "Search stacks by branch, title, or number"
+        textEditor.accessibleContext.accessibleName = "Search stacks"
+    }
+    private val stackCounts = JBLabel().apply { foreground = muted() }
+    private val createStack = button("New Stack…") { WorkspaceActions(service).createStack() }.apply { icon = AllIcons.General.Add }
     private val automaticRefresh = VisibleWorkspaceRefresh(
         listOf(pullRequestsPanel, stacksPanel),
         eligible = { !service.demo && !service.state.busy && !service.state.offline && service.state.repository != null },
@@ -135,10 +143,19 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         pullRequestsPanel.add(prBrowserPanel, "list")
         pullRequestsPanel.add(prDetailsPanel, "details")
         pullRequestsPanel.add(openingPanel, "opening")
-        stacksPanel.add(row(button("Create stack…") { WorkspaceActions(service).createStack() },
-            button("Current local stack") { WorkspaceActions(service).localStack() }), BorderLayout.NORTH)
-        stacksPanel.add(listScrollPane(stackList))
-        stacksPanel.add(statusBar(), BorderLayout.SOUTH)
+        stackList.cellRenderer = StackListRenderer { service.state.branch }
+        stackList.fixedCellWidth = 0
+        stackList.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        stackBrowserPanel.add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {
+            border = JBUI.Borders.empty(10, 12, 6, 12)
+            add(stackSearch, BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply { add(createStack, BorderLayout.WEST); add(stackCounts, BorderLayout.EAST) })
+        }, BorderLayout.NORTH)
+        stackBrowserPanel.add(listScrollPane(stackList))
+        stackBrowserPanel.add(statusBar(), BorderLayout.SOUTH)
+        stacksPanel.add(stackBrowserPanel, "list"); stacksPanel.add(stackDetailsPanel, "details")
+        Disposer.register(this, stackDetailsPanel)
+        stackSearch.addDocumentListener(object : DocumentAdapter() { override fun textChanged(e: DocumentEvent) { renderLists(service.state) } })
 
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) { filters = filters.copy(query = search.text); renderLists(service.state) }
@@ -175,7 +192,11 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             }
         })
         stackList.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) stackList.selectedValue?.let(service::openStack) }
+            override fun mouseClicked(e: MouseEvent) {
+                val index = stackList.locationToIndex(e.point)
+                if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && stackList.getCellBounds(index, index).contains(e.point))
+                    stackList.selectedValue?.let(service::openStack)
+            }
         })
         stackList.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "overview")
         stackList.actionMap.put("overview", object : AbstractAction() {
@@ -188,6 +209,8 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
                 state.reviewDetails && state.snapshot?.pr?.head == state.branch -> "details"
                 else -> "list"
             })
+            (stacksPanel.layout as CardLayout).show(stacksPanel, if (state.stack == null) "list" else "details")
+            createStack.isEnabled = !state.busy && state.repository != null
             createPr.isEnabled = !state.busy && state.repository != null && !state.offline
             cancelButtons.forEach { it.isVisible = state.busy }
             statusLabels.forEach {
@@ -386,10 +409,13 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             state.pulls.isEmpty() -> "No pull requests in this repository"
             else -> "No pull requests match these filters"
         }
-        if (stacks.elements().toList() != state.stacks) {
+        val visibleStacks = filterStacks(state.stacks, stackSearch.text)
+        stackCounts.text = "${visibleStacks.size} ${if (visibleStacks.size == 1) "stack" else "stacks"}"
+        stackList.emptyText.text = if (state.stacks.isEmpty()) "No stacks yet. Create a stack from your branches." else "No stacks match your search"
+        if (stacks.elements().toList() != visibleStacks) {
             val selectedStack = stackList.selectedValue
-            stacks.clear(); state.stacks.forEach(stacks::addElement)
-            state.stacks.firstOrNull { candidate -> selectedStack != null &&
+            stacks.clear(); visibleStacks.forEach(stacks::addElement)
+            visibleStacks.firstOrNull { candidate -> selectedStack != null &&
                 if (selectedStack.number != null) candidate.number == selectedStack.number
                 else candidate.number == null && candidate.base == selectedStack.base &&
                     candidate.layers.map { it.branch } == selectedStack.layers.map { it.branch }

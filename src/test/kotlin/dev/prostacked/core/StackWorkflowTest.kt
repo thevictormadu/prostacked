@@ -1,0 +1,127 @@
+package dev.prostacked.core
+
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import kotlin.test.*
+
+class StackWorkflowTest {
+    @TempDir lateinit var temp: Path
+    private fun repo(): GitWorkspace = GitWorkspace(temp, ProcessRunner()).also {
+        it.git("init", "-b", "main"); it.git("config", "user.email", "test@example.invalid"); it.git("config", "user.name", "Test")
+        Files.writeString(temp.resolve("file.txt"), "base\n"); it.git("add", "."); it.git("-c", "commit.gpgsign=false", "commit", "-m", "base")
+        it.git("branch", "one"); it.git("branch", "two")
+    }
+    private val stack = PrStack(4, "main", listOf(StackLayer("one", 1), StackLayer("two", 2)))
+    private fun fake(actual: PrStack = stack, commands: MutableList<List<String>> = mutableListOf()) = object : ProcessRunner() {
+        override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+            cancellation.check()
+            if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+            commands.add(arguments)
+            return if (arguments.take(3) == listOf("gh", "stack", "view")) CommandResult(0,
+                json.toJson(objectOf("trunk" to actual.base, "branches" to actual.layers.map { mapOf("name" to it.branch) })), "")
+            else if (arguments.take(2) == listOf("gh", "api") && "graphql" in arguments) CommandResult(1, "", "unavailable")
+            else CommandResult(0, "ok", "")
+        }
+    }
+    @Test fun `rebase modes preserve exact CLI scopes and sync never prunes`() {
+        assertEquals(listOf("rebase", "--remote", "origin"), stackOperationArguments("rebase", "origin"))
+        listOf(StackRebaseMode.UPSTACK to "--upstack", StackRebaseMode.DOWNSTACK to "--downstack", StackRebaseMode.LAYERS to "--no-trunk").forEach { (mode, flag) ->
+            assertEquals(listOf("rebase", "--remote", "upstream", flag), stackOperationArguments("rebase", "upstream", mode))
+        }
+        assertEquals(listOf("sync", "--remote", "origin"), stackOperationArguments("sync", "origin"))
+        assertEquals(listOf("unstack", "--local"), stackOperationArguments("unstack-local", "origin"))
+        assertFails { stackOperationArguments("arbitrary", "origin") }
+    }
+    @Test fun `plans accept explicitly new branches but reject duplicates invalid refs and inverted ancestry`() {
+        val git = repo()
+        validateStackPlan(git, "main", listOf("one", "new-layer", "two"))
+        for (plan in listOf(listOf("one", "one"), listOf("main"), listOf("--bad"), listOf("bad name")))
+            assertFails { validateStackPlan(git, "main", plan) }
+        git.git("switch", "one"); Files.writeString(temp.resolve("file.txt"), "changed\n"); git.git("add", ".")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "one")
+        assertFails { validateStackPlan(git, "main", listOf("one", "two")) }
+    }
+    @Test fun `wrong local stack refuses writes and scoped rebase checks out selected layer`() {
+        val git = repo(); git.git("switch", "two")
+        val commands = mutableListOf<List<String>>()
+        val runner = fake(stack.copy(base = "wrong"), commands)
+        val repository = Repository(temp, "acme", "app")
+        assertFails { StackGateway(repository, runner, GitHubGateway(temp, runner)).operation("push", Cancellation(), stack = stack) }
+        assertTrue(commands.none { it.getOrNull(2) == "push" })
+        val correct = fake(stack, commands)
+        StackGateway(repository, correct, GitHubGateway(temp, correct)).operation("rebase", Cancellation(), stack = stack,
+            mode = StackRebaseMode.DOWNSTACK, fromBranch = "one")
+        assertEquals("one", git.branch())
+        assertTrue(listOf("gh", "stack", "rebase", "--remote", "origin", "--downstack") in commands)
+    }
+    @Test fun `dirty checkout prevents add and new stack commands`() {
+        val git = repo(); Files.writeString(temp.resolve("file.txt"), "uncommitted")
+        val commands = mutableListOf<List<String>>(); val runner = fake(commands = commands)
+        val gateway = StackGateway(Repository(temp, "acme", "app"), runner, GitHubGateway(temp, runner))
+        assertFails { gateway.addLayer(stack, "three", Cancellation()) }
+        assertFails { gateway.create("main", listOf("new"), Cancellation()) }
+        assertEquals("main", git.branch()); assertTrue(commands.isEmpty())
+    }
+    @Test fun `detail loading is read only reports unavailable checks and detects stale parent`() {
+        val git = repo(); Files.writeString(temp.resolve("file.txt"), "new base\n"); git.git("add", ".")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "advance base")
+        val before = git.head(); val commands = mutableListOf<List<String>>()
+        val details = StackDetailsLoader(Repository(temp, "acme", "app"), fake(commands = commands), Cancellation()).load(stack)
+        assertTrue(details.layers.first().needsRebase == true)
+        assertTrue(details.layers.all { it.checks.isEmpty() }); assertNotNull(details.warning)
+        assertEquals("main", git.branch()); assertEquals(before, git.head()); assertFalse(git.dirty())
+        assertTrue(commands.all { it.take(2) == listOf("gh", "api") && "graphql" in it })
+    }
+    @Test fun `PR metadata is fetched in one batch with independent draft and check states`() {
+        repo()
+        var requests = 0
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                requests++
+                assertTrue(input.orEmpty().contains("pr1:pullRequest(number:1)"))
+                assertTrue(input.orEmpty().contains("pr2:pullRequest(number:2)"))
+                return CommandResult(0, """{"data":{"repository":{
+                  "pr1":{"title":"First","state":"OPEN","isDraft":true,"additions":5,"deletions":2,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}},
+                  "pr2":{"title":"Second","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
+                }}}""", "")
+            }
+        }
+        val details = StackDetailsLoader(Repository(temp, "acme", "app"), runner, Cancellation()).load(stack)
+        assertEquals(1, requests); assertNull(details.warning)
+        assertEquals(listOf(true, false), details.layers.map { it.draft })
+        assertEquals(listOf("FAILURE", "SUCCESS"), details.layers.map { it.checks })
+        assertEquals(listOf(5, 8), details.layers.map { it.additions })
+        assertEquals(listOf(2, 1), details.layers.map { it.deletions })
+    }
+    @Test fun `add layer selects the top and create uses the selected base before CLI writes`() {
+        val git = repo(); val calls = mutableListOf<List<String>>(); val runner = fake(commands = calls)
+        val gateway = StackGateway(Repository(temp, "acme", "app"), runner, GitHubGateway(temp, runner))
+        gateway.addLayer(stack, "new-layer", Cancellation())
+        assertEquals("two", git.branch()); assertTrue(listOf("gh", "stack", "add", "new-layer") in calls)
+        gateway.create("main", listOf("brand-new"), Cancellation())
+        assertEquals("main", git.branch()); assertTrue(listOf("gh", "stack", "init", "--base", "main", "brand-new") in calls)
+    }
+    @Test fun `rebase recovery is scoped to the stack recorded in the journal`() {
+        val git = repo(); val journal = git.commonDir().resolve("gh-stack-rebase-state")
+        Files.writeString(journal, """{"originalBranch":"unrelated","stackTrunk":"main"}""")
+        assertFalse(stackRebaseInProgress(git, stack))
+        val commands = mutableListOf<List<String>>(); val runner = fake(commands = commands)
+        val gateway = StackGateway(Repository(temp, "acme", "app"), runner, GitHubGateway(temp, runner))
+        assertFails { gateway.operation("abort", Cancellation(), stack = stack) }; assertTrue(commands.isEmpty())
+        Files.writeString(journal, """{"originalBranch":"two","stackTrunk":"main"}""")
+        assertTrue(stackRebaseInProgress(git, stack))
+        gateway.operation("continue", Cancellation(), stack = stack)
+        assertTrue(listOf("gh", "stack", "rebase", "--continue") in commands)
+    }
+    @Test fun `remote refresh retains newly added unpublished layers`() {
+        val pending = stack.copy(layers = stack.layers + StackLayer("three", null))
+        val cache = WorkspaceCache(temp)
+        assertEquals(pending, cache.mergeStacks(listOf(stack), listOf(pending)).single())
+        val published = pending.copy(layers = pending.layers.dropLast(1) + StackLayer("three", 3))
+        assertEquals(published, cache.mergeStacks(listOf(published), listOf(pending)).single())
+    }
+}
