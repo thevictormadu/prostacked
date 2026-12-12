@@ -34,6 +34,8 @@ class InlineCommentCardTest {
             assertTrue(published.isEmpty())
             button(card, "Publish comment").doClick()
             assertEquals(listOf(saves.single().id), published)
+            assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Publishing…" })
+            assertFalse(button(card, "Publish").isEnabled)
             render(card, "inline-pending-comment")
         }
     }
@@ -50,7 +52,7 @@ class InlineCommentCardTest {
             card.update(saved, true, true)
             assertEquals("Still typing", text.text)
             render(card, "inline-comment-editor")
-            button(card, "Cancel").doClick()
+            closeEditor(card).doClick()
             assertTrue(writes.isEmpty())
             button(card, "Edit").doClick()
             assertEquals("Saved comment", descendants(card).filterIsInstance<JTextArea>().single().text)
@@ -69,11 +71,12 @@ class InlineCommentCardTest {
             val fresh = InlineCommentCard(draft(), { null }, true, { error("Must not save") }, {}, { null }, { cancelled++ })
             assertFalse(button(fresh, "Suggest a change").isEnabled)
             assertFalse(button(fresh, "Add comment").isEnabled)
-            button(fresh, "Cancel").doClick()
+            closeEditor(fresh).doClick()
             assertEquals(1, cancelled)
         }
     }
     private fun button(root: Container, text: String) = descendants(root).filterIsInstance<JButton>().first { it.text == text }
+    private fun closeEditor(root: Container) = descendants(root).filterIsInstance<JButton>().first { it.accessibleContext.accessibleName == "Cancel editing" }
     private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
     private fun render(card: JPanel, name: String) {
         card.setSize(640, 240)

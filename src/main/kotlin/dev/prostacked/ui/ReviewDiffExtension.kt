@@ -17,10 +17,7 @@ import com.intellij.openapi.editor.markup.*
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
-import com.intellij.ui.components.*
-import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
-import java.awt.BorderLayout
 import javax.swing.*
 
 internal data class DiffReviewContext(val service: WorkspaceService, val file: ChangedFile, val snapshot: ReviewSnapshot,
@@ -46,6 +43,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     private val unsaved = mutableSetOf<String>()
     private val threads = mutableListOf<Inlay<*>>()
     private var shownThreads: List<ReviewThread>? = null
+    private var shownAiComments = emptySet<Long>()
     private val gutters = mutableMapOf<Editor, Pair<CommentTarget, RangeHighlighter>>()
     private var disposed = false
     private fun editor(side: DiffSide): Editor? = when (viewer) {
@@ -82,20 +80,27 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         if (!active()) return
         val service = review.service
         val snapshot = service.state.snapshot ?: return
-        val published = snapshot.threads.filter { it.path == review.file.path && !it.outdated && !it.resolved && it.line != null }
-        if (shownThreads != published) {
+        val published = snapshot.threads.filter { it.path == review.file.path && !it.outdated && it.line != null }
+        val allDrafts = service.drafts()
+        val knownAiComments = published.flatMap { it.comments }.filter { hasKnownAiOrigin(it, allDrafts) }.map { it.id }.toSet()
+        if (shownThreads != published || shownAiComments != knownAiComments) {
             threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); shownThreads = published
+            shownAiComments = knownAiComments
             published.forEach { thread ->
                 val anchor = LineAnchor(snapshot.pr.headSha, thread.path, thread.side, thread.startLine ?: thread.line!!, thread.line!!)
-                val body = column(*thread.comments.flatMap { listOf(JBLabel(it.author), inlineCommentBody(it.body, source(anchor), anchor)) }.toTypedArray(),
-                    row(ActionLink("Reply").apply { addActionListener {
+                val body = PublishedReviewThreadCard(thread, anchor, { source(anchor) },
+                    thread.comments.map { it.id }.filter { it in knownAiComments }.toSet(),
+                    { editor(anchor.side)?.colorsScheme?.defaultBackground ?: com.intellij.ui.JBColor.PanelBackground },
+                    reply = {
                         if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
-                    } }, ActionLink("Analyze / fix feedback").apply { addActionListener { if (active()) review.thread(thread) } }))
-                body.border = BorderFactory.createCompoundBorder(JBUI.Borders.customLine(com.intellij.ui.JBColor.border()), JBUI.Borders.empty(10))
-                attach(anchor, body)?.let(threads::add)
+                    }, analyze = { if (active()) review.thread(thread) })
+                attach(anchor, body)?.let { inlay ->
+                    threads.add(inlay)
+                    body.resized = { SwingUtilities.invokeLater { if (inlay.isValid) inlay.update() } }
+                }
             }
         }
-        val stored = service.drafts().filter { draft ->
+        val stored = allDrafts.filter { draft ->
             draft.state != DraftState.PUBLISHED && when (draft.kind) {
                 DraftKind.INLINE -> draft.anchor?.let { it.path == review.file.path && it.commit == snapshot.pr.headSha } == true
                 DraftKind.REPLY -> published.any { it.id == draft.threadId }

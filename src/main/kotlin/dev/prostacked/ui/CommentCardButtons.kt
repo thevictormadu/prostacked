@@ -1,0 +1,20 @@
+package dev.prostacked.ui
+
+import com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI
+import com.intellij.ui.JBColor
+import com.intellij.util.ui.JBUI
+import javax.swing.BorderFactory
+import javax.swing.JButton
+
+/** Transparent corners and no native shadow against the raised card surface. */
+internal fun commentCardButton(caption: String, primary: Boolean = false) = JButton(caption).apply {
+    isOpaque = false
+    putClientProperty("JButton.paintShadow", false)
+    if (primary) putClientProperty(DarculaButtonUI.DEFAULT_STYLE_KEY, true)
+    else {
+        isContentAreaFilled = false
+        border = BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(JBColor { if (hasFocus()) JBColor(0x3574F0, 0x3574F0) else JBColor.border() }, JBUI.scale(1), true),
+            JBUI.Borders.empty(5, 12))
+    }
+}

@@ -34,4 +34,10 @@ class InlineCommentBodyTest {
         assertTrue(html.indexOf("Middle") < html.indexOf("second"))
         assertEquals(2, Regex("<tr bgcolor=").findAll(html).count())
     }
+
+    @Test fun `publication markers stay hidden while code examples are preserved`() {
+        val marker = "<!-- prostacked:1234-abcd -->"
+        assertFalse("prostacked:" in inlineCommentHtml("Published comment\n\n$marker", null, anchor))
+        assertTrue("prostacked:" in inlineCommentHtml("```text\n$marker\n```", null, anchor))
+    }
 }

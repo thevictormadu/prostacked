@@ -5,6 +5,7 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.LineAnchor
 import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.HtmlBlock
 import org.commonmark.node.Node
 import org.commonmark.parser.Parser
 import org.commonmark.renderer.NodeRenderer
@@ -48,7 +49,15 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
             }
         }
     }.build()
-    val body = renderer.render(Parser.builder().build().parse(markdown)).replace(Regex("<img[^>]*>"), "[image]")
+    val document = Parser.builder().build().parse(markdown)
+    var child = document.firstChild
+    while (child != null) {
+        val next = child.next
+        // Publication receipts are hidden metadata, not comment prose. Keep code examples intact.
+        if (child is HtmlBlock && Regex("<!-- prostacked:[A-Za-z0-9-]+ -->\\s*").matches(child.literal)) child.unlink()
+        child = next
+    }
+    val body = renderer.render(document).replace(Regex("<img[^>]*>"), "[image]")
     return "<html><head><style>body { color: $foreground; margin: 0; } p { margin-top: 4px; margin-bottom: 8px; } td { color: $foreground; } a { color: #6c9cfa; }</style></head><body>$body</body></html>"
 }
 
