@@ -86,7 +86,7 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
     }
     override fun dispose() { unsubscribe(); super.dispose() }
 }
-internal class DraftsDialog(private val service: WorkspaceService) : DialogWrapper(service.project) {
+internal class DraftsDialog(private val service: WorkspaceService, initialDraftId: String? = null) : DialogWrapper(service.project) {
     private val model = DefaultListModel<ReviewDraft>()
     private val list = JBList(model)
     private val preview = prose("")
@@ -106,6 +106,10 @@ internal class DraftsDialog(private val service: WorkspaceService) : DialogWrapp
             val selected = list.selectedValuesList.map { it.id }.toSet()
             model.clear(); service.drafts().filter { it.state != DraftState.PUBLISHED }.forEach(model::addElement)
             list.selectedIndices = (0 until model.size()).filter { model[it].id in selected }.toIntArray()
+        }
+        initialDraftId?.let { id ->
+            val index = (0 until model.size()).firstOrNull { model[it].id == id }
+            if (index != null) { list.selectedIndex = index; list.ensureIndexIsVisible(index) }
         }
     }
     override fun createCenterPanel(): JComponent = JPanel(BorderLayout()).apply {

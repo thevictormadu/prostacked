@@ -13,7 +13,7 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 
 internal data class ReviewSubmissionChoice(val ids: Set<String>, val summary: String, val event: String)
-internal fun reviewIncludedByDefault(draft: ReviewDraft) = draft.state != DraftState.PUBLISHED &&
+internal fun reviewIncludedByDefault(draft: ReviewDraft) = draft.state !in setOf(DraftState.PUBLISHED, DraftState.NEEDS_RECHECK) &&
     (!draft.aiGenerated || draft.state != DraftState.DRAFT)
 internal fun reviewExcerpt(body: String): String = body.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
     .replace(Regex("\\s+"), " ").trim().let { if (it.length > 155) it.take(152) + "…" else it }
@@ -28,7 +28,7 @@ internal class ReviewSubmissionPanel(
     private val submit: (ReviewSubmissionChoice) -> String?,
     close: () -> Unit,
 ) : JPanel(BorderLayout(0, JBUI.scale(10))) {
-    private val selected = initial.ids.toMutableSet()
+    private val selected = initial.ids.filterTo(mutableSetOf()) { id -> drafts.any { it.id == id && it.state != DraftState.NEEDS_RECHECK } }
     val summary = JBTextArea(initial.summary, 3, 30).apply {
         lineWrap = true; wrapStyleWord = true
         emptyText.text = "Review summary (optional)"
@@ -76,6 +76,7 @@ internal class ReviewSubmissionPanel(
             val include = JCheckBox().apply {
                 isOpaque = false
                 isSelected = draft.id in selected
+                isEnabled = draft.state != DraftState.NEEDS_RECHECK
                 toolTipText = if (draft.aiGenerated && draft.state == DraftState.DRAFT) "Include this AI draft in your review" else "Include this comment"
                 accessibleContext.accessibleName = "$toolTipText: ${reviewExcerpt(draft.body)}"
                 addActionListener { if (isSelected) selected.add(draft.id) else selected.remove(draft.id); changed() }
@@ -98,8 +99,9 @@ internal class ReviewSubmissionPanel(
                     addActionListener { navigate(draft) }
                 }, BorderLayout.NORTH)
                 add(excerpt)
-                if (draft.aiGenerated || draft.kind in setOf(DraftKind.GENERAL, DraftKind.REPLY)) add(JBLabel(
-                    if (draft.aiGenerated && draft.state == DraftState.DRAFT) "AI draft · include after reviewing"
+                if (draft.state == DraftState.NEEDS_RECHECK || draft.aiGenerated || draft.kind in setOf(DraftKind.GENERAL, DraftKind.REPLY)) add(JBLabel(
+                    if (draft.state == DraftState.NEEDS_RECHECK) "Needs recheck · open to relocate or discard this draft"
+                    else if (draft.aiGenerated && draft.state == DraftState.DRAFT) "AI draft · include after reviewing"
                     else if (draft.aiGenerated) "AI comment" else "Published separately from the review"
                 ).apply { font = JBUI.Fonts.smallFont(); foreground = if (draft.aiGenerated) AiReviewStyle.purple else JBColor.GRAY }, BorderLayout.SOUTH)
             }

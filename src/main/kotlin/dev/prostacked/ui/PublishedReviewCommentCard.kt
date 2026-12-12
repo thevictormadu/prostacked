@@ -28,6 +28,8 @@ internal class PublishedReviewCommentCard(
     private var removed = false
     private val editor = JBTextArea(editablePublishedBody(comment.body), 5, 40).apply {
         lineWrap = true; wrapStyleWord = true
+        font = JBUI.Fonts.label()
+        border = JBUI.Borders.empty(10, 12)
         accessibleContext.accessibleName = "Edit published comment"
     }
     var resized: () -> Unit = {}
@@ -53,17 +55,25 @@ internal class PublishedReviewCommentCard(
         if (removed) { isVisible = false; revalidate(); repaint(); resized(); return }
         val enabled = active && !waiting
         val links = mutableListOf<JComponent>()
-        if (editing) links.add(commentCardButton("").apply {
+        if (editing) links.add(object : JButton() {
+            override fun getPreferredSize() = JBUI.size(24, 24)
+            override fun getMinimumSize() = preferredSize
+            override fun getMaximumSize() = preferredSize
+        }.apply {
+            isOpaque = false; isContentAreaFilled = false; isBorderPainted = false
+            border = JBUI.Borders.empty(); margin = JBUI.emptyInsets()
+            putClientProperty("JButton.paintShadow", false)
+            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
             icon = com.intellij.util.IconUtil.scale(AllIcons.Actions.Close, null, 1.5f)
             toolTipText = "Cancel editing"; accessibleContext.accessibleName = toolTipText
             isEnabled = enabled
             addActionListener { editing = false; error = null; editor.text = editablePublishedBody(comment.body); render() }
         }) else if (change != null) {
-            if (canEditPublished(comment, account)) links.add(ActionLink("Edit").apply {
+            if (canEditPublished(comment, account)) links.add(ActionLink("Edit").apply { autoHideOnDisable = false;
                 isEnabled = enabled; toolTipText = "Edit this published comment on GitHub"
                 addActionListener { editor.text = editablePublishedBody(comment.body); editing = true; error = null; render(); editor.requestFocusInWindow() }
             })
-            if (canDeletePublished(comment, account)) links.add(ActionLink("Delete").apply {
+            if (canDeletePublished(comment, account)) links.add(ActionLink("Delete").apply { autoHideOnDisable = false;
                 isEnabled = enabled; toolTipText = "Delete this published comment from GitHub after confirmation"
                 addActionListener {
                     confirmation(this, "Delete Comment", "Delete this published comment from GitHub? This cannot be undone. Your review decision and other comments stay unchanged.", "Delete") { submit(null) }
@@ -80,7 +90,12 @@ internal class PublishedReviewCommentCard(
         val footer = column().apply { isOpaque = false }
         error?.let { footer.add(prose(it)) }
         if (editing) {
-            footer.add(prose("Save changes updates this comment on GitHub. Your submitted review decision stays unchanged."))
+            footer.add(JBTextArea("Changes are saved to GitHub. Your review decision stays unchanged.").apply {
+                isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
+                font = JBUI.Fonts.smallFont()
+                foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+                border = JBUI.Borders.empty(2, 2, 8, 2)
+            })
             footer.add(JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
                 isOpaque = false
                 add(commentCardButton(if (waiting) "Saving…" else "Save changes", primary = true).apply {

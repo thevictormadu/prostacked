@@ -28,6 +28,8 @@ class FeedbackActionsTest {
             view.update(null, true, false, true, false, null)
             assertFalse(links().single { it.text == "Analyzing…" }.isEnabled)
             assertTrue(links().all { !it.isEnabled })
+            assertTrue(links().all { it.isVisible }, "Disabled actions must remain visible while analyzing")
+            assertNotNull(links().single { it.text == "Analyzing…" }.disabledIcon)
             view.update(Assessment(thread.id, "Recommended fix", "The percentage must be applied to the subtotal.", listOf("Pricing.kt:6"), "Thanks, I will correct it."),
                 false, false, false, false, "Changes are local and uncommitted.")
             assertTrue(children(view).filterIsInstance<JEditorPane>().any { it.text.contains("Pricing.kt:6") && it.text.contains("local and uncommitted") })

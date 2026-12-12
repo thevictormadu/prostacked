@@ -89,7 +89,7 @@ internal class InlineCommentCard(
                     save(updated); draft = updated; saved = true; editing = false; notice = null; render()
                 } }
             }
-            val suggest = ActionLink("Suggest a change").apply {
+            val suggest = ActionLink("Suggest a change").apply { autoHideOnDisable = false;
                 isEnabled = active && code() != null
                 toolTipText = if (code() == null) "Suggestions require lines on the published right-hand side." else "Insert a suggestion block containing the selected code."
                 addActionListener {
@@ -124,9 +124,9 @@ internal class InlineCommentCard(
                 else -> "Pending"
             }
             val actions = if (draft.state == DraftState.PUBLISHED) emptyList() else listOf(
-                ActionLink("Edit").apply { isEnabled = active; addActionListener { editing = true; editor.text = draft.body; render(); focusEditor() } },
-                ActionLink("Delete").apply { isEnabled = active; addActionListener { confirm(this, "Delete this unpublished comment?", "Delete") { remove(draft) } } },
-                ActionLink("Publish").apply {
+                ActionLink("Edit").apply { autoHideOnDisable = false; isEnabled = active; addActionListener { editing = true; editor.text = draft.body; render(); focusEditor() } },
+                ActionLink("Delete").apply { autoHideOnDisable = false; isEnabled = active; addActionListener { confirm(this, "Delete this unpublished comment?", "Delete") { remove(draft) } } },
+                ActionLink("Publish").apply { autoHideOnDisable = false;
                     isEnabled = publishEnabled && draft.state !in setOf(DraftState.PUBLISHING, DraftState.NEEDS_RECHECK, DraftState.PUBLISHED)
                     toolTipText = "Publish only this comment to GitHub."
                     addActionListener { confirm(this, "Publish this comment to ${draft.repo} #${draft.pr}?", "Publish comment") {

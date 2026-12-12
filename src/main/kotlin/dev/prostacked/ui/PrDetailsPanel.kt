@@ -173,8 +173,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         publishReview.icon = if (publishing) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
         publishReview.disabledIcon = publishReview.icon
         publishReview.isEnabled = !state.busy && !state.offline
-        val drafts = allDrafts.filter { it.state != DraftState.PUBLISHED }
-        draftCount.text = "${drafts.size} private drafts · ${drafts.count { it.state == DraftState.READY }} ready"
+        val pendingComments = pendingReviewComments(s, allDrafts)
+        draftCount.text = pendingComments.text
+        draftCount.isVisible = pendingComments.total > 0
+        draftCount.toolTipText = pendingComments.description
+        draftCount.accessibleContext.accessibleName = pendingComments.description
     }
     override fun dispose() { aiAnimation.dispose(); analyzeAnimation.dispose(); unsubscribe() }
 }

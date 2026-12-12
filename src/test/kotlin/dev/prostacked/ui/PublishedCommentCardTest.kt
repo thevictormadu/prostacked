@@ -22,6 +22,11 @@ class PublishedCommentCardTest {
             click(view, "Edit")
             val editor = children(view).filterIsInstance<JTextArea>().single { it.isEditable }
             assertEquals("Original", editor.text)
+            assertTrue(editor.insets.left >= 10 && editor.insets.top >= 8)
+            val close = children(view).filterIsInstance<JButton>().single { it.toolTipText == "Cancel editing" }
+            assertEquals(close.preferredSize.width, close.preferredSize.height)
+            assertFalse(close.isContentAreaFilled)
+            assertFalse(close.isBorderPainted)
             editor.text = "Updated suggestion"
             click(view, "Save changes"); assertEquals("Updated suggestion", sent)
             assertFalse(children(view).filterIsInstance<JButton>().single { it.text == "Saving…" }.isEnabled)

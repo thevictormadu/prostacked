@@ -34,7 +34,7 @@ internal class PublishedReviewThreadCard(
             render()
         }
     }
-    private fun action(text: String, ai: Boolean = false, running: Boolean = false, enabled: Boolean = true, aiIcon: javax.swing.Icon = ProStackedIcons.AnalyzeAi, description: String, run: () -> Unit) = ActionLink(text).apply {
+    private fun action(text: String, ai: Boolean = false, running: Boolean = false, enabled: Boolean = true, aiIcon: javax.swing.Icon = ProStackedIcons.AnalyzeAi, description: String, run: () -> Unit) = ActionLink(text).apply { autoHideOnDisable = false;
         icon = if (running && aiIcon === ProStackedIcons.AnalyzeAi) analyzeAnimation.icon else if (ai) aiIcon else null
         if (ai) foreground = AiReviewStyle.purple
         disabledIcon = if (running) icon else null
@@ -52,7 +52,7 @@ internal class PublishedReviewThreadCard(
             add(object : ReviewCommentCard(editorBackground) {
                 init {
                     add(commentHeader("Resolved thread", "Resolved", knownAiComments.isNotEmpty() || thread.comments.any { it.isCopilotReview },
-                        "${thread.comments.size} comments · ${location(anchor)}", listOf(ActionLink("Expand").apply {
+                        "${thread.comments.size} comments · ${location(anchor)}", listOf(ActionLink("Expand").apply { autoHideOnDisable = false;
                             addActionListener { expanded = true; render() }
                         })))
                 }
@@ -82,7 +82,7 @@ internal class PublishedReviewThreadCard(
                     init {
                         setAiEmphasis(true)
                         add(commentHeader("AI assessment", result.verdict, true, "Reply saved as a private draft", listOf(
-                            ActionLink("Dismiss").apply {
+                            ActionLink("Dismiss").apply { autoHideOnDisable = false;
                                 icon = com.intellij.icons.AllIcons.Actions.Close
                                 toolTipText = "Dismiss this assessment after confirmation; your reply draft is kept"
                                 isEnabled = !presentation.busy
@@ -99,7 +99,7 @@ internal class PublishedReviewThreadCard(
                 })
             }
             if (presentation.assessment == null && presentation.fixStatus != null) add(prose(presentation.fixStatus!!))
-            if (thread.resolved) add(ActionLink("Collapse resolved thread").apply { addActionListener { expanded = false; render() } })
+            if (thread.resolved) add(ActionLink("Collapse resolved thread").apply { autoHideOnDisable = false; addActionListener { expanded = false; render() } })
         }
         revalidate(); repaint(); resized()
     }

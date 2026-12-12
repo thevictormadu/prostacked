@@ -25,7 +25,9 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             includeUnpublished -> true
             ids.isEmpty() -> d.state == DraftState.READY
             else -> d.id in ids
-        } }
+        } }.map { draft ->
+            if (needsReviewRecheck(draft, snapshot)) draft.copy(state = DraftState.NEEDS_RECHECK) else draft
+        }
         val key = "${repository.root}:${repository.slug}:$account:${snapshot.pr.number}"
         val existingSummary = candidates.firstOrNull { it.kind == DraftKind.REVIEW }
         val remembered = reviewChoices[key]
@@ -41,6 +43,10 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val panel = ReviewSubmissionPanel(candidates, initial, snapshot.pr.author.equals(account, true), navigate = { draft ->
             if (current()) {
                 popup.cancel()
+                if (needsReviewRecheck(draft, snapshot)) {
+                    DraftsDialog(service, draft.id).show()
+                    return@ReviewSubmissionPanel
+                }
                 val path = draft.anchor?.path ?: snapshot.threads.firstOrNull { it.id == draft.threadId }?.path
                 val file = snapshot.files.firstOrNull { it.path == path }
                 if (file != null) service.openDiff(file, focus = true) else service.openSummary()
