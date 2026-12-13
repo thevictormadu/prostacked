@@ -22,9 +22,9 @@ internal class StackPushPanel(private val repo: Repository, private val details:
     val readiness get() = readyControls.mapValues { it.value.isSelected }
     init {
         border = JBUI.Borders.empty(4)
-        val intro = JTextArea("Every active layer is pushed and missing pull requests are created.\nChecked PRs will be ready for review; unchecked PRs will be drafts.").apply {
+        val intro = JTextArea("Checkout: ${details.branch} · Remote: ${repo.remote} (${repo.slug})\nEvery active layer is pushed and missing pull requests are created.\nChecked PRs will be ready for review; unchecked PRs will be drafts.").apply {
             isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-            font = UIManager.getFont("Label.font"); rows = 3
+            font = UIManager.getFont("Label.font"); rows = 4
         }
         add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             isOpaque = false; add(intro)

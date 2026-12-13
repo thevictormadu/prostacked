@@ -56,6 +56,11 @@ internal class InlineCommentCard(
     private fun cancelEditing() {
         if (!saved) cancelNew() else { editing = false; editor.text = draft.body; render() }
     }
+    fun focusCard() {
+        isFocusable = true
+        scrollRectToVisible(java.awt.Rectangle(0, 0, width, height))
+        requestFocusInWindow()
+    }
     fun focusEditor() { SwingUtilities.invokeLater { editor.requestFocusInWindow() } }
     fun update(value: ReviewDraft, canEdit: Boolean, canPublish: Boolean) {
         val changed = draft != value || active != canEdit || publishEnabled != canPublish || renderedCode != code()
@@ -83,7 +88,7 @@ internal class InlineCommentCard(
             add(if (draft.aiGenerated) commentHeader("You", "Pending", true, draft.anchor?.let(ReviewCommentCard::location), listOf(close))
                 else JPanel(BorderLayout()).apply { isOpaque = false; add(close, BorderLayout.EAST) }, BorderLayout.NORTH)
             add(JBScrollPane(editor).apply { border = JBUI.Borders.empty(); isOpaque = false; viewport.isOpaque = false })
-            val primary = commentCardButton(if (saved) "Save" else "Add comment", primary = true).apply {
+            val primary = commentCardButton(if (saved) "Save" else "Save draft", primary = true).apply {
                 saveButton = this; isEnabled = active && editor.text.isNotBlank()
                 addActionListener { attempt {
                     val updated = draft.edit(editor.text)

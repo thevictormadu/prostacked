@@ -10,12 +10,13 @@ class ReviewNavigationTest {
     private val repo = Repository(Path.of("/work/app"), "acme", "app")
     private val pr = PullRequest(7, "Authentication", "", "alex", "feature/auth", "main", "head", "base", "open", false, "", "", repo.slug)
     private val snapshot = ReviewSnapshot(pr, emptyList(), emptyList(), emptyList(), emptyList(), "head")
-    private val key = ReviewTabKey(repo.root.toString(), repo.slug, 7, ReviewTabKind.DIFF)
+    private val key = ReviewTabKey(repo.root.toString(), repo.slug, 7, ReviewTabKind.DIFF, "")
     private val state = WorkspaceState(repository = repo, snapshot = snapshot, branch = pr.head, reviewDetails = true)
 
-    @Test fun `old review tabs cannot bind to another checkout repository or pull request`() {
+    @Test fun `published tabs survive checkout but cannot bind to another account repository or PR`() {
         assertEquals(snapshot, state.snapshotFor(key))
-        assertNull(state.copy(branch = "main").snapshotFor(key))
+        assertEquals(snapshot, state.copy(branch = "main").snapshotFor(key))
+        assertNull(state.copy(account = "different").snapshotFor(key))
         assertNull(state.copy(snapshot = snapshot.copy(pr = pr.copy(number = 8))).snapshotFor(key))
         assertNull(state.copy(repository = repo.copy(name = "another-app")).snapshotFor(key))
         assertNull(state.copy(repository = repo.copy(root = Path.of("/another/worktree"))).snapshotFor(key))

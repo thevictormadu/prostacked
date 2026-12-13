@@ -27,9 +27,13 @@ import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 
 internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
-    private val actions = WorkspaceActions(service)
+    private val actions = service.reviewActions
     private val aiAnimation = AiReviewAnimation { repaint() }
-    private val analyzeAnimation = AiReviewAnimation(ProStackedIcons.AnalyzeAi) { repaint() }
+    private val aiReview = button("Review with AI", service::reviewWithAi).apply {
+        icon = aiAnimation.icon
+        toolTipText = "Generate private draft comments for this PR"
+    }
+    private val back = ActionLink("Pull Requests") { service.backFromReview() }
     private var toolbar: ActionToolbar? = null
     private val heading = PrDetailsHeader(
         { service.state.snapshot?.pr?.url?.takeIf(String::isNotBlank)?.let(BrowserUtil::browse) },
@@ -59,32 +63,22 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                 add(JBLabel("Changes from ").apply { font = font.deriveFont(java.awt.Font.BOLD) }); add(commitSelector)
             })
-            add(heading.count, BorderLayout.EAST)
+            add(row(heading.count, aiReview), BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(commitCaption)
     }
     private val checks = CheckStatusPanel()
-    private val draftCount = JBLabel().apply {
-        icon = object : Icon {
-            override fun getIconWidth() = JBUI.scale(8)
-            override fun getIconHeight() = JBUI.scale(8)
-            override fun paintIcon(c: java.awt.Component?, g: java.awt.Graphics, x: Int, y: Int) {
-                val graphics = g.create() as java.awt.Graphics2D
-                graphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON)
-                graphics.color = com.intellij.ui.JBColor(0xB07800, 0xE8B960)
-                graphics.fillOval(x, y, iconWidth, iconHeight); graphics.dispose()
-            }
-        }
-        iconTextGap = JBUI.scale(5)
-    }
+    private val drafts = DraftQueuePanel(service)
+    private val pages = JPanel(java.awt.CardLayout())
+    private val draftCount = ActionLink("Drafts (0)") { service.showDrafts() }
     private val publishReview = JButton("Submit review").apply {
-        addActionListener { actions.publish(includeUnpublished = true, anchor = this) }
+        addActionListener { actions.publish(this) }
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
         putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
         isOpaque = false
         toolTipText = "Choose comments, add a summary, and submit your review to GitHub"
     }
-    private val postPullRequest = button("Post Pull Request", actions::postPullRequest).apply {
+    private val postPullRequest = button("Mark PR ready for review", actions::postPullRequest).apply {
         isVisible = false
         toolTipText = "Mark this draft pull request ready for review on GitHub"
     }
@@ -107,43 +101,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val unsubscribe: () -> Unit
     init {
         val group = DefaultActionGroup()
-        fun action(text: String, description: String, icon: Icon, available: (WorkspaceState) -> Boolean = { true },
-                   disabledReason: (WorkspaceState) -> String? = { null }, run: (AnActionEvent) -> Unit) {
-            group.add(object : DumbAwareAction(text, description, icon), TooltipDescriptionProvider {
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                override fun update(e: AnActionEvent) {
-                    val state = service.state
-                    val reason = disabledReason(state)
-                    e.presentation.isEnabled = state.snapshot != null && available(state) && reason == null
-                    if (icon === aiAnimation.icon || icon === analyzeAnimation.icon) {
-                        val running = if (icon === aiAnimation.icon) state.aiReviewRunning else state.analyzingThread != null
-                        e.presentation.disabledIcon = if (running) icon else null
-                        e.presentation.text = if (running) { if (icon === aiAnimation.icon) "Reviewing with AI…" else "Analyzing feedback…" } else text
-                    }
-                    e.presentation.description = (if (icon === aiAnimation.icon && state.aiReviewRunning)
-                        "AI is reviewing this pull request. Comments will appear as private drafts. Use Cancel to stop the review." else description) + (reason?.let { "<br><br>Unavailable: $it" } ?: "")
-                }
-                override fun actionPerformed(e: AnActionEvent) {
-                    val state = service.state
-                    if (state.snapshot != null && available(state) && disabledReason(state) == null) run(e)
-                }
-            })
-        }
-        action("Back to Pull Requests", "Return to the PR list, keeping your search, filters, and current checkout.", AllIcons.Actions.Back) { service.backToPullRequests() }
-        group.addSeparator()
         group.add(ReviewContextAction(service) { toolbar?.component })
-        action("Review with AI", "Ask AI to review the PR changes and save suggested comments locally. Inspect them in the diff before publishing your review.",
-            aiAnimation.icon, { !it.busy && !it.offline }) { service.reviewWithAi() }
-        action("Analyze feedback", "Use AI to analyze current published review conversations against the PR and relevant codebase, explain whether feedback applies, and save editable reply drafts. Outdated comments and local drafts are skipped; nothing is published or fixed automatically.",
-            analyzeAnimation.icon, { !it.busy && !it.offline && it.snapshot?.threads?.any { thread -> thread.eligibleForBulkAnalysis } == true }) {
-            service.state.snapshot?.let { service.analyze(it.threads, excludeOutdated = true) }
-        }
-        action("Request review", "Choose GitHub users or teams and send them a request to review this pull request.",
-            AllIcons.General.User, { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && !it.snapshot.pr.draft }) { event ->
-            actions.requestReview(event.inputEvent?.component as? JComponent ?: this@PrDetailsPanel)
-        }
-        action("Merge pull request", "Choose a merge method and confirm merging or queueing the PR. For a stack PR, preview the layers to merge. GitHub merge requirements are checked again before proceeding.",
-            AllIcons.Vcs.Merge, disabledReason = { it.mergeActionBlockedReason() }) { actions.merge() }
         group.add(actions.moreActions { toolbar?.component })
         val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply {
             targetComponent = this@PrDetailsPanel
@@ -152,13 +110,16 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         toolbar = reviewToolbar
         val toolbarRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             border = JBUI.Borders.empty(0, 0, 0, 8)
+            add(back, BorderLayout.WEST)
             add(reviewToolbar.component)
             add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
                 add(draftCount); add(publishReview)
             }, BorderLayout.EAST)
         }
         add(JPanel(BorderLayout()).apply { add(toolbarRow, BorderLayout.NORTH); add(heading); add(commitRow, BorderLayout.SOUTH) }, BorderLayout.NORTH)
-        add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() })
+        pages.add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() }, "files")
+        pages.add(drafts, "drafts")
+        add(pages)
         add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.empty(10, 12)
             add(operationProgress); add(checks)
@@ -179,7 +140,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     private fun resolveBasePull(state: WorkspaceState) {
         val pr = state.snapshot?.pr ?: return
-        val key = listOf(state.repository, pr.number, pr.base, state.offline, state.pulls)
+        val key = listOf(state.repository, state.account, pr.number, pr.base, state.offline, state.pulls)
         if (key == baseLookupKey && state.pulls === baseLookupPulls) return
         baseLookup?.cancel(); baseLookupKey = key; baseLookupPulls = state.pulls
         val generation = ++baseLookupGeneration
@@ -192,7 +153,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             heading.base.icon = null
             baseLookupMessage = when {
                 result.isFailure -> "Could not look up this branch. Refresh to retry."
-                basePull != null -> "Check out ${pr.base} and review PR #${basePull!!.number}"
+                basePull != null -> "Review published PR #${basePull!!.number} for ${pr.base}"
                 state.offline -> "No cached pull request for this branch. Reconnect to check GitHub."
                 else -> "No pull request for this branch"
             }
@@ -229,7 +190,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     private fun updateCommits(state: WorkspaceState) {
         val pr = state.snapshot?.pr ?: return
-        val key = listOf(state.repository, pr.number, pr.headSha)
+        val key = listOf(state.repository, state.account, pr.number, pr.headSha)
         if (commitKey != key) {
             commitLookup?.cancel(); commitPopup?.cancel()
             commitKey = key; commitChoices = emptyList(); commitChanges = null
@@ -300,10 +261,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         operationStatus.text = state.message
         operationStatus.toolTipText = state.message
         operationStatus.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
-        val animationChanged = aiAnimation.isRunning != state.aiReviewRunning || analyzeAnimation.isRunning != (state.analyzingThread != null)
         aiAnimation.update(state.aiReviewRunning)
-        analyzeAnimation.update(state.analyzingThread != null)
-        if (animationChanged) toolbar?.updateActionsImmediately()
+        aiReview.disabledIcon = aiAnimation.icon.takeIf { state.aiReviewRunning }
+        aiReview.isEnabled = !state.busy && !state.offline
+        aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
+        back.text = if (state.stackOrigin != null) "Back to stack" else "Pull Requests"
         val s = state.snapshot ?: return
         updateCommits(state)
         val allDrafts = service.drafts()
@@ -314,7 +276,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val displayedFiles = commitChanges?.files ?: s.files
         heading.update(s.pr, displayedFiles.size)
         resolveBasePull(state)
-        // Viewed flags do not affect the tree presentation; preserve expansion when they change.
+        // Repaint status without rebuilding the model and collapsing folders.
+        (tree.cellRenderer as ChangedFilesRenderer).let { renderer ->
+            val statuses = displayedFiles.associate { it.path to it.viewed }
+            if (renderer.viewed != statuses) { renderer.viewed = statuses; tree.repaint() }
+        }
         val treeFiles = displayedFiles.map { it.copy(viewed = null) }
         if (renderedPr != s.pr.number || renderedFiles != treeFiles) {
             updatingTree = true
@@ -333,10 +299,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         checks.update(s.checks)
         val pendingComments = pendingReviewComments(s, allDrafts)
-        draftCount.text = pendingComments.text
-        draftCount.isVisible = pendingComments.total > 0
+        draftCount.text = "Drafts (${pendingComments.total})"
+        (pages.layout as java.awt.CardLayout).show(pages, if (state.showDrafts) "drafts" else "files")
+        if (state.showDrafts) drafts.update(s)
         draftCount.toolTipText = pendingComments.description
-        draftCount.accessibleContext.accessibleName = draftCount.toolTipText
+        draftCount.accessibleContext.accessibleName = draftCount.text
         val publishing = state.busy && state.message == "Publishing review"
         publishReview.text = if (publishing) "Publishing…" else "Submit review"
         publishReview.icon = if (publishing) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
@@ -346,9 +313,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         (postPullRequest.parent as? JComponent)?.isVisible = postPullRequest.isVisible
         postPullRequest.isEnabled = !state.busy && !state.offline
         val posting = state.busy && state.message == "Marking PR ready"
-        postPullRequest.text = if (posting) "Posting…" else "Post Pull Request"
+        postPullRequest.text = if (posting) "Posting…" else "Mark PR ready for review"
         postPullRequest.icon = if (posting) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
         postPullRequest.disabledIcon = postPullRequest.icon
     }
-    override fun dispose() { disposed = true; commitLookup?.cancel(); commitPopup?.cancel(); aiAnimation.dispose(); analyzeAnimation.dispose(); baseLookup?.cancel(); baseMenu?.cancel(); unsubscribe() }
+    override fun dispose() { disposed = true; aiAnimation.dispose(); commitLookup?.cancel(); commitPopup?.cancel(); baseLookup?.cancel(); baseMenu?.cancel(); unsubscribe() }
 }

@@ -18,7 +18,7 @@ data class StackSubmissionResult(val output: String, val warnings: List<String>)
 /** The CLI owns branch publication, PR creation, base updates, and native stack grouping. */
 class StackSubmission(private val repo: Repository, private val delegate: ProcessRunner) {
     fun submit(stack: PrStack, readiness: Map<String, Boolean>, token: Cancellation,
-               progress: (String) -> Unit = {}): StackSubmissionResult {
+               progress: (String) -> Unit = {}, expectedCheckout: String? = null): StackSubmissionResult {
         val runner = object : ProcessRunner() {
             override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
                              timeout: Duration, onLine: (String) -> Unit) = delegate.run(root, arguments, input, token, timeout, onLine)
@@ -39,6 +39,7 @@ class StackSubmission(private val repo: Repository, private val delegate: Proces
             require(readiness.keys == stack.layers.filter(::canSetStackReadiness).map { it.branch }.toSet()) {
                 "Review the readiness of every active layer before pushing."
             }
+            if (expectedCheckout != null) require(git.branch() == expectedCheckout) { "Checkout changed. Reopen Push Stack to review the targets." }
             git.ensureClean()
             require(git.branch() in stack.layers.map { it.branch }) { "Check out a layer of this stack first." }
             val before = current(); validate(before)
@@ -49,12 +50,20 @@ class StackSubmission(private val repo: Repository, private val delegate: Proces
             val submit = stackSubmitCommand(repo.remote)
             progress(displayStackCommand(submit))
             val output = runner.run(repo.root, submit, timeout = Duration.ofMinutes(15), onLine = progress).checkedStackOutput("Push stack")
-            token.check()
-            val after = current(); validate(after)
+            val after = try {
+                token.check()
+                current().also(::validate)
+            } catch (error: Exception) {
+                return@exclusive StackSubmissionResult(output, listOf("Branches were submitted. Refresh before updating PR readiness. ${error.message}"))
+            }
             val warnings = mutableListOf<String>()
             val api = GitHubGateway(repo.root, runner)
-            stack.layers.filter { it.branch in readiness }.forEach { layer ->
-                token.check()
+            val completed = mutableListOf<String>()
+            for (layer in stack.layers.filter { it.branch in readiness }) {
+                if (runCatching { token.check() }.isFailure) {
+                    warnings.add("Stopped before ${layer.branch}. Inspect remaining PR states before retrying.")
+                    break
+                }
                 val number = after.items("branches").first { it.str("name") == layer.branch }.child("pr").int("number")
                 if (number <= 0) warnings.add("${layer.branch}: no PR was returned by the CLI; readiness was not changed.")
                 else try {
@@ -72,14 +81,14 @@ class StackSubmission(private val repo: Repository, private val delegate: Proces
                             val command = stackReadyCommand(repo.slug, number, ready)
                             progress(displayStackCommand(command))
                             runner.run(repo.root, command, onLine = progress).checked("Update PR #$number review state")
+                            completed.add("${layer.branch} · PR #$number marked ${if (ready) "ready" else "draft"}")
                         }
                     }
                 } catch (error: Exception) {
-                    token.check()
-                    warnings.add("PR #$number: ${error.message}")
+                    warnings.add("${layer.branch} · PR #$number: ${error.message}. Refresh to verify its state.")
                 }
             }
-            StackSubmissionResult(output, warnings)
+            StackSubmissionResult((listOf(output) + completed).joinToString("\n"), warnings)
         }
     }
 }

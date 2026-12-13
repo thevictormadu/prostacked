@@ -46,8 +46,8 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
             addTab("Tools & connection", form {
                 note("Tool paths and AI provider settings apply to this machine. Leave paths blank to discover installed tools.")
                 row("GitHub CLI executable", gh); row("Git executable", git)
-                note("Sign in to GitHub with gh auth login in a terminal.")
-                row("AI provider", aiSettings)
+                note("Manual review uses Git and GitHub CLI. Sign in with gh auth login. Stack authoring and AI are optional.")
+                row("Optional AI provider", aiSettings)
                 val check = JButton("Check connection").apply {
                     cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                     addActionListener { checkConnection(this) }
@@ -115,19 +115,34 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
         button.disabledIcon = button.icon
         ApplicationManager.getApplication().executeOnPooledThread {
             val runner = ProcessRunner { state.overrides() }
-            val root = Path.of(project.basePath ?: System.getProperty("user.home"))
-            val lines = listOf("Git" to listOf("git", "--version"), "GitHub CLI" to listOf("gh", "--version"),
-                "GitHub account" to listOf("gh", "api", "user", "--jq", ".login"),
-                "Stacks" to listOf("gh", "stack", "--help"), "${state.provider.label} CLI" to listOf(state.provider.executable, "--version")).map { (label, args) ->
-                runCatching {
-                    val output = runner.run(root, args, timeout = Duration.ofSeconds(20))
-                    if (output.code == 0) "$label: ${if (label == "Stacks") "available" else output.stdout.lineSequence().firstOrNull().orEmpty().take(150)}"
-                    else "$label: unavailable${if (label == "GitHub account") "; run gh auth login" else "; check installation and path"}"
-                }.getOrElse { "$label: unavailable; check executable path" }
+            val root = dev.prostacked.ui.WorkspaceService.get(project).state.repository?.root
+                ?: Path.of(project.basePath ?: System.getProperty("user.home"))
+            fun checkTool(label: String, vararg args: String): Pair<Boolean, String> {
+                val result = runCatching { runner.run(root, args.toList(), timeout = Duration.ofSeconds(20)) }.getOrNull()
+                val ready = result?.code == 0
+                val detail = when {
+                    ready && label == "Stacks" -> "available"
+                    ready -> result.stdout.lineSequence().firstOrNull().orEmpty().take(150)
+                    label == "GitHub account" -> "run gh auth login"
+                    label == "Repository" -> "check repository access and the GitHub remote"
+                    label == "Stacks" -> "install with gh extension install github/gh-stack"
+                    else -> "check installation and executable path"
+                }
+                return ready to "$label: $detail"
             }
+            val required = listOf(checkTool("Git", "git", "--version"), checkTool("GitHub CLI", "gh", "--version"),
+                checkTool("GitHub account", "gh", "api", "user", "--jq", ".login"),
+                checkTool("Repository", "gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"))
+            val summary = if (required.all { it.first }) "Manual review ready" else "Manual review needs setup"
+            val manual = (listOf(summary) + required.map { it.second }).joinToString("\n")
+            SwingUtilities.invokeLater {
+                if (!disposed && !project.isDisposed) connectionStatus.text = "$manual\nChecking optional tools…"
+            }
+            val stacks = checkTool("Stacks", "gh", "stack", "--help").second
+            val ai = checkTool(state.provider.label, state.provider.executable, "--version").second
             SwingUtilities.invokeLater {
                 if (!disposed && !project.isDisposed) {
-                    connectionStatus.text = (lines + "${state.provider.label} model access is verified when an AI action runs; this check makes no AI request.").joinToString("\n")
+                    connectionStatus.text = "$manual\nOptional capabilities\n$stacks\n$ai\nModel access is checked when you run an AI action."
                     button.isEnabled = true
                     button.icon = null; button.disabledIcon = null
                 }

@@ -30,6 +30,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         isVisible = false
         addActionListener { commentsPane.isVisible = !commentsPane.isVisible; updateCommentsToggle(); revalidate(); repaint() }
     }
+    private val submit = JButton("Submit review").apply { addActionListener { service.reviewActions.publish(this) } }
     private val commentsPane = JPanel(BorderLayout()).apply { isVisible = false }
     private var displayedThreads: List<ReviewThread>? = null
     private var commentsPath: String? = null
@@ -37,6 +38,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
     private var disposed = false
     private var job: Job? = null
     private var generation = 0
+    private var sourceRequest: SimpleDiffRequest? = null
     private var renderedKey = ""
     private val unsubscribe: () -> Unit
     init {
@@ -44,7 +46,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         add(JPanel(BorderLayout(com.intellij.util.ui.JBUI.scale(12), 0)).apply {
             border = com.intellij.util.ui.JBUI.Borders.emptyRight(10)
             add(JPanel(BorderLayout()).apply { add(viewed, BorderLayout.WEST); add(filename) })
-            add(commentsLink, BorderLayout.EAST)
+            add(row(commentsLink, submit), BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(diff.component)
         add(commentsPane, BorderLayout.EAST)
@@ -96,7 +98,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
                 }
             }
         }
-        val refresh = object : DumbAwareAction("Refresh diff", "Reload this pull request's files, comments, and checks from GitHub.", AllIcons.Actions.Refresh), TooltipDescriptionProvider {
+        val refresh = object : DumbAwareAction("Refresh PR", "Reload this pull request's files, comments, and checks from GitHub.", AllIcons.Actions.Refresh), TooltipDescriptionProvider {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) {
                 val state = service.state
@@ -110,12 +112,45 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
                 if (!state.offline) service.refreshReview(tab.key)
             }
         }
+        val edit = object : DumbAwareAction("Edit source…", "Open this location in the PR checkout.", AllIcons.Actions.Edit) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) {
+                val state = service.state
+                e.presentation.isEnabled = !disposed && !state.busy && !state.offline && sourceRequest != null &&
+                    state.snapshotFor(tab.key)?.files?.any { it.path == state.selectedDiffPath && it.status != "removed" } == true
+            }
+            override fun actionPerformed(e: AnActionEvent) {
+                val request = sourceRequest ?: return
+                val viewer = e.getData(com.intellij.diff.tools.util.DiffDataKeys.DIFF_VIEWER)
+                val (side, position) = when (viewer) {
+                    is com.intellij.diff.tools.util.side.TwosideTextDiffViewer -> {
+                        val caret = viewer.currentEditor.caretModel.logicalPosition
+                        viewer.currentSide to com.intellij.diff.util.LineCol(caret.line, caret.column)
+                    }
+                    is com.intellij.diff.tools.fragmented.UnifiedDiffViewer -> {
+                        val caret = viewer.editor.caretModel.logicalPosition
+                        val mapped = viewer.transferLineFromOnesideStrict(caret.line) ?: return
+                        mapped.second to com.intellij.diff.util.LineCol(mapped.second.select(mapped.first), caret.column)
+                    }
+                    else -> return
+                }
+                val content = side.select(request.contents) as? com.intellij.diff.contents.DocumentContent ?: return
+                service.withReviewCheckout("Edit source") {
+                    if (!disposed && request === sourceRequest && service.state.snapshotFor(tab.key) != null) {
+                        val target = content.getNavigatable(position)
+                        if (target?.canNavigate() == true) target.navigate(true)
+                        else service.message("The source file is unavailable in this checkout.")
+                    }
+                }
+            }
+        }
         return listOf(step(-1, "Previous file", AllIcons.Actions.Back), picker,
-            step(1, "Next file", AllIcons.Actions.Forward), Separator.getInstance(), refresh)
+            step(1, "Next file", AllIcons.Actions.Forward), Separator.getInstance(), edit, refresh)
     }
     private fun render(state: WorkspaceState) {
         if (disposed) return
         val snapshot = state.snapshotFor(tab.key)
+        submit.isEnabled = snapshot != null && !state.busy && !state.offline
         val file = snapshot?.files?.firstOrNull { it.path == state.selectedDiffPath }
         val fileThreads = snapshot?.threads.orEmpty().filter { it.path == file?.path }
         commentsLink.isVisible = fileThreads.any { it.comments.isNotEmpty() }
@@ -139,9 +174,9 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         }
         viewed.isEnabled = snapshot != null && file?.viewed != null && !state.busy && !state.offline
         if (snapshot == null || file == null) {
-            job?.cancel(); generation++; renderedKey = ""; filename.text = ""; filename.icon = null
+            sourceRequest = null; job?.cancel(); generation++; renderedKey = ""; filename.text = ""; filename.icon = null
             diff.setRequest(MessageDiffRequest("PR #${tab.key.pr}", if (snapshot == null)
-                "This PR is no longer the active checkout. Reopen it from Pull Requests to review."
+                "Select this published review to resume."
                 else "Select a changed file in the ProStacked panel."))
             return
         }
@@ -149,6 +184,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         filename.text = file.path
         // Draft updates must not recreate the viewer and interrupt inline editing.
         if (key == renderedKey) return
+        sourceRequest = null
         renderedKey = key
         job?.cancel(); val requestGeneration = ++generation
         filename.icon = com.intellij.ui.AnimatedIcon.Default.INSTANCE
@@ -164,17 +200,19 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         val factory = DiffContentFactory.getInstance()
         // Give Rider the project and original path so historical documents are registered as
         // diff snapshots. Detached, file-type-only documents cannot bind to its .NET backend.
-        // Both sides navigate to the current path (also for renames). The native pencil action
-        // translates the selected diff line into the local document without editing the snapshot.
+        // Both sides use the destination path for native line translation after checkout.
         val path = VcsUtil.getFilePath(java.nio.file.Path.of(tab.key.root).resolve(file.path).toString(), false)
         val request = SimpleDiffRequest("PR #${snapshot.pr.number} · ${file.path}",
             factory.create(service.project, value.first, path), factory.create(service.project, value.second, path),
             "PR base", "Published PR")
         request.putUserData(DiffUserDataKeys.FORCE_READ_ONLY, true)
-        request.putUserData(DiffUserDataKeys.GO_TO_SOURCE_DISABLE, file.status == "removed")
-        fun current() = service.state.snapshotFor(tab.key)?.pr?.headSha == snapshot.pr.headSha
+        request.putUserData(DiffUserDataKeys.GO_TO_SOURCE_DISABLE, true)
+        fun current() = service.state.snapshotFor(tab.key)?.pr?.let {
+            it.headSha == snapshot.pr.headSha && it.baseSha == snapshot.pr.baseSha && it.base == snapshot.pr.base
+        } == true && service.state.selectedDiffPath == file.path
         request.putUserData(DiffReviewContext.KEY, DiffReviewContext(service, file, snapshot, ::current,
             { thread -> if (current()) ThreadDialog(service, thread).show() }))
+        sourceRequest = request
         diff.setRequest(request)
     }
     private fun updateCommentsToggle() {

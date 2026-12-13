@@ -54,7 +54,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         else -> null
     }
     private val editors = listOfNotNull(editor(DiffSide.LEFT), editor(DiffSide.RIGHT)).distinct()
-    private val managers = editors.filterIsInstance<EditorImpl>().associateWith { EditorComponentInlaysManager(it).also { manager -> Disposer.register(this, manager) } }
+    private val managers = editors.filterIsInstance<EditorImpl>().associateWith { EditorComponentInlaysManager(it) }
     private val unsubscribe: () -> Unit
     init {
         editors.forEach(::installMouseActions)
@@ -157,6 +157,11 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                 val position = LogicalPosition(line, 0)
                 e.caretModel.moveToLogicalPosition(position)
                 e.scrollingModel.scrollTo(position, ScrollType.CENTER)
+                target.draftId?.let { id ->
+                    val first = displayLine(target.side, target.startLine)
+                    if (first in 0..line) e.selectionModel.setSelection(e.document.getLineStartOffset(first), e.document.getLineEndOffset(line))
+                    cards[id]?.panel?.focusCard()
+                }
             }
         }
     }
@@ -269,5 +274,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         gutters.keys.toList().forEach(::clearGutter)
         cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose) }; cards.clear()
         threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear()
+        // Removing an inlay removes it from the manager. Empty its live map before disposing the manager.
+        managers.values.forEach(Disposer::dispose)
     }
 }

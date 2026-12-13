@@ -67,6 +67,21 @@ class PublishServiceTest {
         assertEquals(DraftState.PUBLISHED,store.list("me","acme/app",7).first{it.id==a.id}.state)
         api.failReplies=false;publish.publish(repo(),pr(),"me",setOf(a.id,b.id));assertEquals(2,api.posts)
     }
+    @Test fun `changed or discarded selections stop the whole submission`() {
+        val store = ReviewStore(temp.resolve("drafts"))
+        val first = draft()
+        val changed = draft().copy(aiGenerated = true)
+        store.save(first)
+        store.save(changed.copy(body = "Edited in another window"))
+        val api = Fake()
+        val publisher = PublishService(api, store)
+        val selected = setOf(first.id, changed.id)
+        val preview = listOf(first, changed)
+        assertFails { publisher.publish(repo(), pr(), "me", selected, preview) }
+        store.remove(changed)
+        assertFails { publisher.publish(repo(), pr(), "me", selected, preview) }
+        assertEquals(0, api.posts)
+    }
     @Test fun `unapproved drafts are refused`() {
         val store=ReviewStore(temp.resolve("drafts"));val a=draft().edit("Not yet reviewed");store.save(a)
         val api=Fake();assertFails { PublishService(api,store).publish(repo(),pr(),"me",setOf(a.id)) };assertEquals(0,api.posts)

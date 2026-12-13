@@ -19,7 +19,7 @@ internal class ParallelReviewReads(private val cancel: Cancellation) : AutoClose
     override fun close() { pool.shutdownNow() }
 }
 
-/** Reuses checkout metadata; independent sections are fetched concurrently without exposing a partial snapshot. */
+/** Loads a published revision pair; independent sections are fetched concurrently without exposing a partial snapshot. */
 class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private val cancel: Cancellation = Cancellation()) {
     private val cancellableRunner = object : ProcessRunner() {
         override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
@@ -38,7 +38,8 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
         val conversation = reads.submit { api.conversation(repo, number) }
         val activity = reads.submit { runCatching { api.activity(repo, number) }.also { cancel.check() } }
         val latest = reads.await(pr)
-        check(latest.headSha == previous.pr.headSha && latest.base == previous.pr.base) {
+        check(latest.headSha == previous.pr.headSha && latest.base == previous.pr.base &&
+            (previous.publishedBaseSha == null || latest.baseSha == previous.publishedBaseSha)) {
             "Comment published, but the PR changed. Refresh the review to load its new revision."
         }
         val history = reads.await(activity)
@@ -51,8 +52,7 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
         progress("Fetching pull request details…")
         val remote = checkoutPr ?: api.pull(repo, number)
         require(remote.number == number)
-        git.ensureBranch(remote)
-        val localHead = git.head()
+        val localHead = runCatching { git.head() }.getOrDefault("")
         progress("Loading files, comments, checks and activity…")
         val snapshot = ParallelReviewReads(cancel).use { reads ->
             val mergeBase = reads.submit {
@@ -66,7 +66,7 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
             val activity = reads.submit { runCatching { api.activity(repo, number) }.also { cancel.check() } }
             val activityResult = reads.await(activity)
             ReviewSnapshot(remote.copy(baseSha = reads.await(mergeBase)), reads.await(files), reads.await(threads),
-                reads.await(conversation), reads.await(checks), localHead, activityResult.getOrNull(), activityResult.exceptionOrNull()?.message)
+                reads.await(conversation), reads.await(checks), localHead, activityResult.getOrNull(), activityResult.exceptionOrNull()?.message, remote.baseSha)
         }
         progress("Checking that the pull request is up to date…")
         val latest = api.api("repos/${repo.slug}/pulls/$number").obj()
@@ -74,8 +74,6 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
             latest.child("head").str("ref") == remote.head && latest.child("base").str("ref") == remote.base) {
             "This pull request changed while it was loading. Retry to load its latest changes."
         }
-        git.ensureBranch(remote)
-        check(git.head() == localHead) { "Your checkout changed while the review was loading. Reopen the PR." }
         cancel.check()
         return snapshot
     }

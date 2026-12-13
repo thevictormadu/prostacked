@@ -15,28 +15,23 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
     private val project get() = service.project
     private var reviewPopup: com.intellij.openapi.ui.popup.JBPopup? = null
     private var reviewerPopup: com.intellij.openapi.ui.popup.JBPopup? = null
-    private val reviewChoices = mutableMapOf<String, ReviewSubmissionChoice>()
-    fun publish(ids: Set<String> = emptySet(), includeUnpublished: Boolean = false, anchor: JComponent? = null) {
+    fun publish(anchor: JComponent? = null) {
         if (service.state.busy || service.state.offline) return
         val repository = service.state.repository ?: return
         val account = service.state.account
         val snapshot = service.state.snapshot ?: return
         val originalDrafts = service.drafts()
-        val candidates = originalDrafts.filter { d -> d.state != DraftState.PUBLISHED && when {
-            includeUnpublished -> true
-            ids.isEmpty() -> d.state == DraftState.READY
-            else -> d.id in ids
-        } }.map { draft ->
+        val candidates = originalDrafts.filter { it.state != DraftState.PUBLISHED }.map { draft ->
             if (needsReviewRecheck(draft, snapshot)) draft.copy(state = DraftState.NEEDS_RECHECK) else draft
         }
-        val key = "${repository.root}:${repository.slug}:$account:${snapshot.pr.number}"
+        val key = service.session()
         val existingSummary = candidates.firstOrNull { it.kind == DraftKind.REVIEW }
-        val remembered = reviewChoices[key]
-        val initial = ReviewSubmissionChoice(
-            (remembered?.ids?.intersect(candidates.map { it.id }.toSet())
-                ?: candidates.filter(::reviewIncludedByDefault).map { it.id }.toSet()) + listOfNotNull(existingSummary?.id),
-            if (reviewSummaryLocked(existingSummary)) existingSummary!!.body else remembered?.summary ?: existingSummary?.body.orEmpty(),
-            if (reviewSummaryLocked(existingSummary)) existingSummary!!.reviewEvent else remembered?.event ?: existingSummary?.reviewEvent ?: "COMMENT")
+        val saved = service.progress.get(key)
+        val remembered = saved.choice(candidates, snapshot.pr.headSha)
+        val useStoredReview = reviewSummaryLocked(existingSummary) || saved.head.isEmpty()
+        val initial = ReviewSubmissionChoice(remembered.ids + listOfNotNull(existingSummary?.id),
+            if (useStoredReview) existingSummary?.body ?: remembered.summary else remembered.summary,
+            if (useStoredReview) existingSummary?.reviewEvent ?: remembered.event else remembered.event)
         fun current() = !service.state.busy && !service.state.offline && service.state.repository == repository &&
             service.state.account == account && service.state.snapshot?.pr == snapshot.pr
         reviewPopup?.cancel()
@@ -44,15 +39,9 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val panel = ReviewSubmissionPanel(candidates, initial, snapshot.pr.author.equals(account, true), navigate = { draft ->
             if (current()) {
                 popup.cancel()
-                if (needsReviewRecheck(draft, snapshot)) {
-                    DraftsDialog(service, draft.id).show()
-                    return@ReviewSubmissionPanel
-                }
-                val path = draft.anchor?.path ?: snapshot.threads.firstOrNull { it.id == draft.threadId }?.path
-                val file = snapshot.files.firstOrNull { it.path == path }
-                if (file != null) service.openDiff(file, focus = true) else service.openSummary()
+                service.navigateDraft(draft)
             }
-        }, remember = { reviewChoices[key] = it }, submit = { choice ->
+        }, remember = { choice -> service.progress.update(key) { it.remember(choice, candidates, snapshot.pr.headSha) } }, submit = { choice ->
             val selectedDrafts = candidates.filter { it.id in choice.ids }
             val problem = when {
                 !current() || selectedDrafts.any { candidate -> service.drafts().none { it == candidate } } ->
@@ -67,17 +56,23 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             }
             if (problem != null) problem else {
                 val selected = selectedDrafts.map { it.id }.toMutableSet()
-                selectedDrafts.filter { it.state == DraftState.DRAFT && it.kind != DraftKind.REVIEW }.forEach { service.save(it.ready()) }
-                if (existingSummary != null && !reviewSummaryLocked(existingSummary)) service.save(updatedReviewSummary(existingSummary, choice))
+                val expected = selectedDrafts.associateBy { it.id }.toMutableMap()
+                fun prepare(draft: ReviewDraft) {
+                    service.save(draft)
+                    expected[draft.id] = draft
+                }
+                selectedDrafts.filter { it.state == DraftState.DRAFT && it.kind != DraftKind.REVIEW }.forEach { prepare(it.ready()) }
+                if (existingSummary != null && !reviewSummaryLocked(existingSummary)) prepare(updatedReviewSummary(existingSummary, choice))
                 if (existingSummary == null && (choice.summary.isNotBlank() || choice.event != "COMMENT")) {
                     val draft = service.newDraft(DraftKind.REVIEW, choice.summary.ifBlank { "Approved." })
                         .copy(reviewEvent = choice.event).ready()
-                    service.save(draft); selected.add(draft.id)
+                    prepare(draft); selected.add(draft.id)
                 }
                 if (selected.isEmpty()) "Add a summary or select a comment to submit." else {
-                    popup.cancel(); reviewChoices.remove(key)
+                    popup.cancel()
                     service.guarded("Publishing review") { repo, snap, _ ->
-                        PublishService(service.github(repo), service.store).publish(repo, snap.pr, service.state.account, selected)
+                        PublishService(service.github(repo), service.store).publish(repo, snap.pr, account, selected, expected.values)
+                        service.clearSubmittedProgress(key, selected)
                     }
                     null
                 }
@@ -172,6 +167,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                     val state = service.state
                     e.presentation.isVisible = state.snapshot != null && visible(state)
                     e.presentation.isEnabled = state.snapshot != null && available(state)
+                    if (text.startsWith("Merge pull request")) e.presentation.description = state.mergeActionBlockedReason() ?: description
                 }
                 override fun actionPerformed(e: AnActionEvent) {
                     val state = service.state
@@ -179,6 +175,12 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                 }
             })
         }
+        item("Checkout PR branch…", "Switch the local working tree to this published revision.",
+            available = { !it.busy && !it.offline }) { service.withReviewCheckout("Checkout PR branch") { service.message("PR branch checked out.") } }
+        item("Request review…", "Choose reviewers on GitHub.", available = {
+            !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && !it.snapshot.pr.draft
+        }) { anchor()?.let(::requestReview) }
+        item("Merge pull request…", "Preview merging this PR or its stack.", available = { it.mergeActionBlockedReason() == null }) { merge() }
         item("Open on GitHub", "View this pull request in your browser.", AllIcons.Vcs.Vendors.Github,
             available = { it.snapshot?.pr?.url?.isNotBlank() == true }) { BrowserUtil.browse(it.pr.url) }
         group.addSeparator()

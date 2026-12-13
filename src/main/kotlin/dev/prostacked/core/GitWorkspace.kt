@@ -11,7 +11,12 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
     fun head(): String = git("rev-parse", "HEAD")
     fun dirty(): Boolean = git("status", "--porcelain=v1", "--untracked-files=normal").isNotBlank()
     fun ensureClean() { check(!dirty()) { "Your checkout has local changes. Commit or shelve them in Rider, then retry. No files were discarded." } }
-    fun ensureBranch(pr: PullRequest) { check(branch() == pr.head) { "Checkout changed. Double-click this PR to check out and review its branch." } }
+    fun ensureBranch(pr: PullRequest) { check(branch() == pr.head) { "Checkout changed. Check out the PR branch to continue this local action." } }
+    fun requirePublishedCheckout(pr: PullRequest) {
+        check(branch() == pr.head && head() == pr.headSha) {
+            "This action needs ${pr.head} at published commit ${pr.headSha.take(10)}. Inspect local changes and commits, then retry."
+        }
+    }
     fun branches(): List<String> = git("for-each-ref", "--format=%(refname:short)", "refs/heads").lines().filter { it.isNotBlank() }
     fun remotes(): List<String> = git("remote").lines().filter { it.isNotBlank() }
     fun commonDir(): Path = root.resolve(git("rev-parse", "--git-common-dir")).normalize().toAbsolutePath()
@@ -22,8 +27,7 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
         lock.use { block() }
     }
     fun checkout(pr: PullRequest, repo: Repository, cancel: Cancellation) = exclusive {
-        if (branch() != pr.head) ensureClean()
-        if (branch() != pr.head || head() != pr.headSha) {
+        if (runCatching { branch() }.getOrNull() != pr.head || head() != pr.headSha) {
             ensureClean()
             runner.run(root, listOf("gh", "pr", "checkout", pr.number.toString(), "--repo", repo.slug), cancellation = cancel).checked("Checkout PR #${pr.number}")
         }

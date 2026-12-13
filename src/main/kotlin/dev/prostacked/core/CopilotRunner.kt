@@ -37,7 +37,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
             json.toJson(objectOf("name" to it.name, "content" to "Reference document: ${it.path}. Read this explicitly selected file in bounded sections if needed."))
     } ?: "")
     override fun analyze(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation, progress: (String) -> Unit): Assessment {
-        git.ensureBranch(snapshot.pr)
+        git.requirePublishedCheckout(snapshot.pr)
         require(snapshot.threads.any { it == thread } && thread.comments.isNotEmpty()) { "Only published review conversations can be analyzed." }
         val head = git.head()
         val localChanges = git.git("diff", "HEAD")
@@ -52,7 +52,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
             "Do not edit files. Return {\"verdict\":\"Recommended fix|Already addressed|Probably not applicable|Needs context\",\"explanation\":\"...\",\"evidence\":[\"file:line\"],\"suggestedReply\":\"...\"}.\nWHOLE_PR_AND_CODEBASE_CONTEXT:\n$context\nPUBLISHED_THREAD:\n${json.toJson(thread)}"
         require(prompt.length <= 3_000_000) { "Feedback context and attachment exceed the supported size." }
         val result = call(prompt, cancel, progress)
-        cancel.check(); git.ensureBranch(snapshot.pr)
+        cancel.check(); git.requirePublishedCheckout(snapshot.pr)
         check(git.head() == head && git.git("diff", "HEAD") == localChanges) { "The checkout changed during analysis. Analyze this feedback again." }
         val verdict = result.str("verdict")
         require(verdict in setOf("Recommended fix", "Already addressed", "Probably not applicable", "Needs context") &&
@@ -62,7 +62,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         return Assessment(thread.id, verdict, result.str("explanation"), result.getAsJsonArray("evidence").map { it.asString }, result.str("suggestedReply"))
     }
     override fun prepareTerminalFix(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation): AiTerminalCommand {
-        cancel.check(); git.ensureBranch(snapshot.pr); options.validate()
+        cancel.check(); git.requirePublishedCheckout(snapshot.pr); options.validate()
         require(snapshot.threads.any { it.id == thread.id } && thread.comments.isNotEmpty()) { "Choose a published review conversation." }
         val executable = runner.executable(provider.executable)
         val contextDirectory = Files.createDirectories(receiptPath.parent.resolve("terminal-context"))
@@ -114,7 +114,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         else PublishedReviewFile(file.path, content, revision)
     }
     fun review(snapshot: ReviewSnapshot, account: String, repo: Repository, cancel: Cancellation, progress: (String) -> Unit): List<ReviewDraft> {
-        git.ensureBranch(snapshot.pr); options.validate(); limitedContextRetry = false
+        git.requirePublishedCheckout(snapshot.pr); options.validate(); limitedContextRetry = false
         val head = git.head()
         val localChanges = git.git("diff", "HEAD")
         val batches = snapshot.files.chunked(options.maxFiles.coerceAtMost(10))
@@ -122,7 +122,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         val inspected = mutableSetOf<String>()
         var attempts = 0
         fun inspectBatch(batch: List<ChangedFile>, prefix: String) {
-            cancel.check(); git.ensureBranch(snapshot.pr)
+            cancel.check(); git.requirePublishedCheckout(snapshot.pr)
             attempts++
             progress(prefix)
             val prompt = "$instructions\nReview this PR for concrete bugs and regressions. Work in repository $root. " +
@@ -161,7 +161,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         skipped.forEachIndexed { index, file ->
             inspectBatch(listOf(file), "Reviewing skipped file ${index + 1}/${skipped.size} · ${file.path}")
         }
-        cancel.check(); git.ensureBranch(snapshot.pr)
+        cancel.check(); git.requirePublishedCheckout(snapshot.pr)
         check(git.head() == head && git.git("diff", "HEAD") == localChanges) { "The checkout changed during review. Retry against the current checkout." }
         check(inspected.isNotEmpty() || snapshot.files.isEmpty()) { "AI could not inspect any assigned files. Check that the published Git revisions are available locally." }
         val missing = snapshot.files.map { it.path }.filterNot { it in inspected }
@@ -206,7 +206,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         check(changed.all { name -> previous.edits.any { it.path == name } }) { "Unrelated edits are present. Commit or shelve before continuing." }
     }
     fun fix(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation, progress: (String) -> Unit): FixReceipt = git.exclusive {
-        git.ensureBranch(snapshot.pr)
+        git.requirePublishedCheckout(snapshot.pr)
         val previous = if (git.dirty()) receipt()?.also(::ownedChanges) ?: error("Commit or shelve existing changes before starting an AI fix.") else null
         val head = git.head(); val branch = git.branch()
         val originals = snapshot.files.associate { it.path to read(it.path) }

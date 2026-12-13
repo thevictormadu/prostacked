@@ -64,7 +64,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
                 return
             }
             saveWorkspaceDocuments()
-            service.stackTask("Pushing stack", { token -> StackSubmission(repo, service.runner).submit(stack, readiness, token, service::message) }, stack = stack) {
+            service.stackTask("Pushing stack", { token -> StackSubmission(repo, service.runner).submit(stack, readiness, token, service::message, details.branch) }, stack = stack) {
                 service.refresh()
             }
         }
@@ -118,11 +118,6 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             "unstack" -> "Unstack locally and on GitHub"; "unstack-local" -> "Remove local stack tracking"
             "continue" -> "Continue rebase"; "abort" -> "Abort rebase"; else -> "${action.replaceFirstChar { it.uppercase() }} stack"
         }
-        if (service.demo) {
-            service.reportStackFeedback(stackSuccessFeedback(title, "Simulated operation; no Git or GitHub changes were made.", false)
-                .copy(stack = stack, repository = repo.slug))
-            return
-        }
         val description = when(action) {
             "rebase" -> mode.description + if (scoped) " The selected branch ($selected) will be checked out first." else ""
             "push" -> "Push every active layer using the CLI's protected atomic push. This does not create pull requests."
@@ -132,12 +127,26 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             "unstack" -> "Remove the stack grouping locally and on GitHub. Branches and pull requests are kept. GitHub may retain merged or queued PRs in their stack."
             else -> "Remove local stack tracking only. Branches, commits and the GitHub stack are kept."
         }
-        if (action !in setOf("sync", "rebase") && !confirm(service.project, title, "${stack.layers.joinToString("\n") { it.branch }}\n\n$description", title)) return
-        if (service.state.repository != repo || service.state.busy) return
+        val checkout = service.state.branch
+        val args = listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)
+        val affected = affectedStackLayers(stack, mode, selected)
+        val preview = "Checkout: $checkout\nRemote: ${repo.remote} (${repo.slug})\nBase: ${stack.base}\n" +
+            "Affected layers: ${affected.joinToString(" → ")}\n\n$description\n\n${displayStackCommand(args)}"
+        if (!confirm(service.project, title, preview, title)) return
+        if (service.state.repository != repo || service.state.busy || service.state.stack != stack || service.state.branch != checkout) {
+            service.stackActionUnavailable("The checkout or stack changed. Reopen the preview.")
+            return
+        }
+        if (service.demo) {
+            if (action in setOf("continue", "abort")) service.finishDemoRebase(stack)
+            service.reportStackFeedback(stackSuccessFeedback(title, "Simulated operation; no Git or GitHub changes were made.", false)
+                .copy(stack = stack, repository = repo.slug))
+            return
+        }
         saveWorkspaceDocuments()
         service.stackTask(title, { token ->
             service.message(displayStackCommand(listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)))
-            service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null)
+            service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null, checkout)
         }, stack = stack) {
             if (action.startsWith("unstack")) service.forgetStack(stack)
             service.refresh()

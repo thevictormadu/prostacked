@@ -8,13 +8,22 @@ import java.time.Duration
 data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, val additions: Int? = null,
     val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null)
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
-    val rebaseInProgress: Boolean = false, val warning: String? = null)
+    val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null)
 
 enum class StackRebaseMode(val label: String, val flag: String?, val description: String) {
     WHOLE("Rebase whole stack", null, "Fetch the base and rebase every layer from the base to the top."),
     UPSTACK("Rebase upstack", "--upstack", "Rebase from the selected layer to the top of the stack."),
     DOWNSTACK("Rebase downstack", "--downstack", "Rebase from the base through the selected layer."),
     LAYERS("Rebase layers onto each other", "--no-trunk", "Rebase layers onto their parents without fetching or rebasing onto the base.")
+}
+
+fun affectedStackLayers(stack: PrStack, mode: StackRebaseMode, selected: String?): List<String> {
+    val branches = stack.layers.map { it.branch }
+    return when (mode) {
+        StackRebaseMode.UPSTACK -> branches.drop(branches.indexOf(selected).also { require(it >= 0) })
+        StackRebaseMode.DOWNSTACK -> branches.take(branches.indexOf(selected).also { require(it >= 0) } + 1)
+        else -> branches
+    }
 }
 
 fun stackOperationArguments(action: String, remote: String, mode: StackRebaseMode = StackRebaseMode.WHOLE): List<String> = when (action) {
@@ -90,8 +99,9 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
                 pr?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(), needsRebase)
         }
         token.check()
-        return StackDetails(stack, layers, current, stackRebaseInProgress(git, stack),
-            response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" })
+        val recovery = stackRebaseBranch(git, stack)
+        return StackDetails(stack, layers, current, recovery != null,
+            response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" }, recovery)
     }
 }
 
@@ -100,11 +110,20 @@ fun sameStack(first: PrStack, second: PrStack): Boolean =
     else first.base == second.base && first.layers.any { layer -> second.layers.any { it.branch == layer.branch } }
 
 /** Recovery controls must never operate on a different stack's paused rebase. */
-fun stackRebaseInProgress(git: GitWorkspace, stack: PrStack): Boolean = runCatching {
+fun stackRebaseInProgress(git: GitWorkspace, stack: PrStack): Boolean = stackRebaseBranch(git, stack) != null
+
+private fun stackRebaseBranch(git: GitWorkspace, stack: PrStack): String? = runCatching {
     val path = git.commonDir().resolve("gh-stack-rebase-state")
-    if (!Files.isRegularFile(path)) false else {
-        val state = com.google.gson.JsonParser.parseString(Files.readString(path)).asJsonObject
-        state.str("originalBranch") in stack.layers.map { it.branch } &&
-            (state.str("stackTrunk").isBlank() || state.str("stackTrunk") == stack.base)
-    }
-}.getOrDefault(false)
+    if (!Files.isRegularFile(path)) return null
+    val state = com.google.gson.JsonParser.parseString(Files.readString(path)).asJsonObject
+    val original = state.str("originalBranch")
+    val layers = stack.layers.map { it.branch }
+    if (original !in layers || state.str("stackTrunk").let { it.isNotBlank() && it != stack.base }) return null
+    val gitDir = git.root.resolve(git.git("rev-parse", "--git-dir"))
+    val rebasing = listOf("rebase-merge", "rebase-apply").map { gitDir.resolve("$it/head-name") }
+        .firstOrNull(Files::isRegularFile)?.let { Files.readString(it).trim().removePrefix("refs/heads/") }
+    if (rebasing != null) return rebasing.takeIf { it in layers }
+    // A common journal can also be visible from another linked working tree.
+    val multipleWorktrees = git.git("worktree", "list", "--porcelain").lineSequence().count { it.startsWith("worktree ") } > 1
+    if (multipleWorktrees && runCatching { git.branch() }.getOrNull() != original) null else original
+}.getOrNull()

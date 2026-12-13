@@ -60,6 +60,8 @@ internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Pa
 /** The native tree supplies the full row width, independent of folder indentation. */
 internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallbackFileIcon) : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
     private val name = ChangedFileNameRenderer(fileIcon)
+    var viewed: Map<String, Boolean?> = emptyMap()
+    private val viewedLabel = JBLabel()
     var comments: Map<String, FileCommentIndicators> = emptyMap()
     private val published = JBLabel().apply { icon = IconUtil.scale(AllIcons.General.Balloon, null, 0.75f); iconTextGap = JBUI.scale(3) }
     private val drafts = JBLabel()
@@ -68,7 +70,7 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
     private val counts = JPanel(GridBagLayout()).apply {
         isOpaque = false
         // Center within the full tree row, including native row padding at any UI scale.
-        listOf(published, drafts, added, removed).forEach { label ->
+        listOf(viewedLabel, published, drafts, added, removed).forEach { label ->
             add(label, GridBagConstraints().apply {
                 gridy = 0; weighty = 1.0
                 anchor = GridBagConstraints.CENTER
@@ -86,10 +88,14 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
         name.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
         val file = ((value as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
         counts.isVisible = file != null
+        viewedLabel.text = when (viewed[file?.path]) { true -> "Viewed"; false -> "Unviewed"; null -> "Unknown" }
+        viewedLabel.isVisible = file != null && file.path in viewed
+        viewedLabel.toolTipText = "File review status: ${viewedLabel.text}"
         val indicators = file?.path?.let { comments[it] } ?: FileCommentIndicators()
         published.isVisible = indicators.published > 0
         published.text = indicators.published.toString()
         val indicatorFont = tree.font.deriveFont(tree.font.size2D * 0.85f)
+        viewedLabel.font = indicatorFont
         published.font = indicatorFont; published.foreground = tree.foreground
         published.toolTipText = indicators.publishedDescription
         published.accessibleContext.accessibleName = published.toolTipText
@@ -101,7 +107,7 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
         added.text = file?.let { "+${it.additions}" }.orEmpty()
         removed.text = file?.let { "−${it.deletions}" }.orEmpty()
         background = null
-        toolTipText = listOfNotNull(name.toolTipText,
+        toolTipText = listOfNotNull(name.toolTipText, viewedLabel.toolTipText.takeIf { viewedLabel.isVisible },
             indicators.publishedDescription.takeIf { indicators.published > 0 },
             indicators.draftDescription.takeIf { indicators.drafts > 0 }).joinToString(" · ")
         getAccessibleContext().accessibleName = toolTipText

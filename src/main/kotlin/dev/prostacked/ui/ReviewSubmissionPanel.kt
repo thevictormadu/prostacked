@@ -20,6 +20,20 @@ import javax.swing.event.DocumentListener
 internal data class ReviewSubmissionChoice(val ids: Set<String>, val summary: String, val event: String)
 internal fun reviewIncludedByDefault(draft: ReviewDraft) = draft.state !in setOf(DraftState.PUBLISHED, DraftState.NEEDS_RECHECK) &&
     (!draft.aiGenerated || draft.state != DraftState.DRAFT)
+internal fun draftDescription(draft: ReviewDraft): String = listOfNotNull(
+    if (draft.aiGenerated) "AI draft" else "Your draft",
+    when (draft.kind) {
+        DraftKind.REPLY -> "Posts separately as a reply"
+        DraftKind.GENERAL -> "Posts separately in PR discussion"
+        else -> null
+    }, when (draft.state) {
+        DraftState.NEEDS_RECHECK -> "Needs recheck"
+        DraftState.FAILED -> "Publication needs verification"
+        DraftState.PUBLISHING -> "Awaiting publication receipt"
+        else -> null
+    }
+).joinToString(" · ")
+
 internal fun reviewExcerpt(body: String): String = body.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
     .replace(Regex("\\s+"), " ").trim().let { if (it.length > 155) it.take(152) + "…" else it }
 internal fun reviewSummaryLocked(draft: ReviewDraft?) = draft != null && draft.state !in setOf(DraftState.DRAFT, DraftState.READY)
@@ -172,11 +186,7 @@ internal class ReviewSubmissionPanel(
                     }
                 }, BorderLayout.NORTH)
                 add(excerpt)
-                if (draft.state == DraftState.NEEDS_RECHECK || draft.aiGenerated || draft.kind in setOf(DraftKind.GENERAL, DraftKind.REPLY)) add(JBLabel(
-                    if (draft.state == DraftState.NEEDS_RECHECK) "Needs recheck · open to relocate, or Delete to discard"
-                    else if (draft.aiGenerated && draft.state == DraftState.DRAFT) "AI draft · include after reviewing"
-                    else if (draft.aiGenerated) "AI comment" else "Published separately from the review"
-                ).apply {
+                add(JBLabel(draftDescription(draft)).apply {
                     font = JBUI.Fonts.smallFont(); foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
                     if (draft.aiGenerated) icon = AiReviewStyle.commentDot
                 }, BorderLayout.SOUTH)

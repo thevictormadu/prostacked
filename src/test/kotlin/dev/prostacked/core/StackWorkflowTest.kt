@@ -62,6 +62,12 @@ class StackWorkflowTest {
         assertFails { StackGateway(repository, runner, GitHubGateway(temp, runner)).operation("push", Cancellation(), stack = stack) }
         assertTrue(commands.none { it.getOrNull(2) == "push" })
         val correct = fake(stack, commands)
+        assertFails { StackGateway(repository, correct, GitHubGateway(temp, correct)).operation("sync", Cancellation(),
+            stack = stack, expectedCheckout = "one") }
+        assertTrue(commands.none { it.getOrNull(2) == "sync" })
+        StackGateway(repository, correct, GitHubGateway(temp, correct)).operation("sync", Cancellation(),
+            stack = stack, expectedCheckout = "two")
+        assertEquals(1, commands.count { it == listOf("gh", "stack", "sync", "--remote", "origin") })
         StackGateway(repository, correct, GitHubGateway(temp, correct)).operation("rebase", Cancellation(), stack = stack,
             mode = StackRebaseMode.DOWNSTACK, fromBranch = "one")
         assertEquals("one", git.branch())
@@ -124,6 +130,13 @@ class StackWorkflowTest {
         assertFails { gateway.operation("abort", Cancellation(), stack = stack) }; assertTrue(commands.isEmpty())
         Files.writeString(journal, """{"originalBranch":"two","stackTrunk":"main"}""")
         assertTrue(stackRebaseInProgress(git, stack))
+        val linked = temp.resolveSibling(temp.fileName.toString() + "-linked")
+        git.git("worktree", "add", linked.toString(), "one")
+        try {
+            assertFalse(stackRebaseInProgress(GitWorkspace(linked, runner), stack))
+            git.git("switch", "two")
+            assertTrue(stackRebaseInProgress(git, stack))
+        } finally { git.git("worktree", "remove", linked.toString()) }
         gateway.operation("continue", Cancellation(), stack = stack)
         assertTrue(listOf("gh", "stack", "rebase", "--continue") in commands)
     }

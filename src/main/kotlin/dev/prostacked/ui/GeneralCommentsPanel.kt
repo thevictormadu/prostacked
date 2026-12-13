@@ -49,6 +49,7 @@ internal class GeneralCommentsPanel(private val service: WorkspaceService, priva
         revalidate(); repaint()
         return card
     }
+    fun focusDraft(id: String) { cards[id]?.focusCard() }
     fun update(state: WorkspaceState) {
         val current = state.snapshotFor(key) != null
         val editable = current && !state.busy

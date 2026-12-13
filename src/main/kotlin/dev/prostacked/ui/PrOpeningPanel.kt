@@ -10,7 +10,7 @@ import java.awt.FlowLayout
 import java.awt.Font
 import javax.swing.JPanel
 
-/** The destination page is visible immediately; review controls appear only after a verified checkout. */
+/** The destination page is visible immediately; review controls appear only after a verified published snapshot. */
 internal class PrOpeningPanel(back: () -> Unit, cancel: () -> Unit, retry: () -> Unit) : JPanel(BorderLayout()) {
     private val title = JBLabel().apply { font = font.deriveFont(Font.BOLD); putClientProperty("html.disable", true) }
     private val branch = JBLabel().apply { putClientProperty("html.disable", true) }
@@ -21,7 +21,7 @@ internal class PrOpeningPanel(back: () -> Unit, cancel: () -> Unit, retry: () ->
     init {
         border = JBUI.Borders.empty(8, 12)
         add(JPanel(BorderLayout(0, JBUI.scale(12))).apply {
-            add(ActionLink("Pull Requests").apply { icon = AllIcons.Actions.Back; addActionListener { back() } }, BorderLayout.NORTH)
+            add(ActionLink("Back").apply { icon = AllIcons.Actions.Back; addActionListener { back() } }, BorderLayout.NORTH)
             add(column(title, branch, JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 border = JBUI.Borders.emptyTop(14)
                 add(progress, BorderLayout.NORTH)

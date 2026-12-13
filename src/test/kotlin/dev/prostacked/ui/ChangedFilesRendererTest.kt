@@ -18,6 +18,7 @@ class ChangedFilesRendererTest {
             val renderer = ChangedFilesRenderer { com.intellij.icons.AllIcons.FileTypes.Any_type }
             val tree = JTree().apply { font = Font(Font.DIALOG, Font.PLAIN, 16) }
             val file = dev.prostacked.core.ChangedFile("file.java", null, "modified", 104, 29, null)
+            renderer.viewed = mapOf(file.path to true)
             renderer.comments = mapOf(file.path to FileCommentIndicators(1, 1, 2))
             val node = DefaultMutableTreeNode(FileTreeEntry(file.path, file.path, file))
             renderer.getTreeCellRendererComponent(tree, node, true, false, true, 0, false)

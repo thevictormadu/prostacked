@@ -37,7 +37,11 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         }
     }
     fun operation(action: String, cancel: Cancellation, progress: (String) -> Unit = {},
-                  stack: PrStack? = null, mode: StackRebaseMode = StackRebaseMode.WHOLE, fromBranch: String? = null): String = git.exclusive {
+                  stack: PrStack? = null, mode: StackRebaseMode = StackRebaseMode.WHOLE, fromBranch: String? = null,
+                  expectedCheckout: String? = null): String = git.exclusive {
+        if (expectedCheckout != null) require(runCatching { git.branch() }.getOrDefault("Detached HEAD") == expectedCheckout) {
+            "The checkout changed after preview. Refresh and reopen the operation."
+        }
         val args = stackOperationArguments(action, repo.remote, mode)
         if (stack != null && action in setOf("continue", "abort"))
             require(stackRebaseInProgress(git, stack)) { "There is no paused rebase belonging to this stack. Refresh before continuing." }

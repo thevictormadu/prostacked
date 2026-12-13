@@ -30,7 +30,11 @@ class ReviewLoaderTest {
     private fun runner(latestHead: String = "head") = object : ProcessRunner() {
         override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
             cancellation.check()
-            if (arguments.first() == "git") return CommandResult(0, if (arguments[1] == "symbolic-ref") "feature" else "local-head", "")
+            if (arguments.first() == "git") {
+                assertEquals(listOf("git", "rev-parse", "HEAD"), arguments, "Published review must leave the working tree alone")
+                return CommandResult(0, "unrelated-local-head", "")
+            }
+            assertEquals(listOf("gh", "api"), arguments.take(2))
             val endpoint = arguments[arguments.indexOf("-X") + 2]
             val body = when {
                 endpoint == "graphql" -> """{"data":{"repository":{"pullRequest":{"headRefOid":"head","files":{"nodes":[],"pageInfo":{}},"reviewThreads":{"nodes":[],"pageInfo":{}}}}}}"""
@@ -42,11 +46,12 @@ class ReviewLoaderTest {
             return CommandResult(0, body, "")
         }
     }
-    @Test fun `parallel snapshot preserves the merge base and verifies the checkout`() {
+    @Test fun `published snapshot opens on an unrelated local revision and preserves both remote base identities`() {
         val snapshot = ReviewLoader(repo, runner()).load(1, pr)
         assertEquals("merge-base", snapshot.pr.baseSha)
         assertEquals("head", snapshot.pr.headSha)
-        assertEquals("local-head", snapshot.localHead)
+        assertEquals("unrelated-local-head", snapshot.localHead)
+        assertEquals("base", snapshot.publishedBaseSha)
         assertNotNull(snapshot.activity)
     }
     @Test fun `a push during loading is rejected instead of mixing revisions`() {

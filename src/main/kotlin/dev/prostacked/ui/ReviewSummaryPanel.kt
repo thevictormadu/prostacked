@@ -11,20 +11,37 @@ import javax.swing.event.HyperlinkEvent
 
 internal class ReviewSummaryPanel(private val service: WorkspaceService, private val tab: ReviewVirtualFile) : JPanel(BorderLayout()), Disposable {
     private val generalComments = GeneralCommentsPanel(service, tab.key)
+    private val submit = JButton("Submit review").apply { addActionListener { service.reviewActions.publish(this) } }
+    private val analyze = button("Analyze feedback") {
+        service.state.snapshotFor(tab.key)?.let { service.analyze(it.threads, excludeOutdated = true) }
+    }
     private var shown: ReviewSnapshot? = null
     private var initialized = false
     private val unsubscribe: () -> Unit
     init { unsubscribe = service.listen(::render) }
     private fun render(state: WorkspaceState) {
         generalComments.update(state)
+        state.discussionDraft?.takeIf { state.snapshotFor(tab.key) != null }?.let { id ->
+            SwingUtilities.invokeLater {
+                if (service.state.discussionDraft == id && current()) {
+                    (components.firstOrNull() as? JTabbedPane)?.selectedIndex = 0
+                    generalComments.focusDraft(id)
+                    service.change { it.copy(discussionDraft = null) }
+                }
+            }
+        }
         val snapshot = state.snapshotFor(tab.key)
+        submit.isEnabled = snapshot != null && !state.busy && !state.offline
+        analyze.isVisible = snapshot?.threads?.any { it.eligibleForBulkAnalysis } == true
+        analyze.isEnabled = !state.busy && !state.offline && snapshot?.threads?.any { it.eligibleForBulkAnalysis } == true
+        analyze.toolTipText = "Analyze current published conversations and save editable private replies"
         if (initialized && snapshot == shown) return
         initialized = true; shown = snapshot
         removeAll()
         if (snapshot == null) {
-            add(padded(column(prose("PR #${tab.key.pr} is not the active checkout. Reopen it before reviewing or commenting."),
-                button("Checkout and reopen PR") {
-                    if (service.state.repository?.slug == tab.key.repository && service.state.repository?.root?.toString() == tab.key.root)
+            add(padded(column(prose("PR #${tab.key.pr} · select this review to resume."),
+                button("Open published review") {
+                    if (service.state.account == tab.key.account && service.state.repository?.slug == tab.key.repository && service.state.repository?.root?.toString() == tab.key.root)
                         tab.pullRequest?.let(service::openReview)
                 })))
         } else {
@@ -32,12 +49,14 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
             tabs.addTab("Summary & Activity", activity(snapshot))
             tabs.addTab("Checks (${snapshot.checks.size})", checks(snapshot))
             add(tabs)
+            add(row(submit), BorderLayout.SOUTH)
         }
         revalidate(); repaint()
     }
     private fun current() = service.state.snapshotFor(tab.key) != null
-    private fun activity(s: ReviewSnapshot): JComponent = reviewActivityPage(s, generalComments) { thread ->
-        if (current()) service.openReviewThread(thread)
+    private fun activity(s: ReviewSnapshot): JComponent = JPanel(BorderLayout()).apply {
+        add(row(analyze), BorderLayout.NORTH)
+        add(reviewActivityPage(s, generalComments) { thread -> if (current()) service.openReviewThread(thread) })
     }
     private fun checks(s: ReviewSnapshot): JComponent = checksPage(s.pr.number, s.checks,
         openBrowser = { BrowserUtil.browse(it.url) },

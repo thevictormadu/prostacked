@@ -24,7 +24,7 @@ class InlineCommentCardTest {
             val text = descendants(card).filterIsInstance<JTextArea>().single()
             assertEquals(suggestionMarkdown(code) + "\n", text.text)
             text.text = "Please use the validated input.\n\n" + suggestionMarkdown("    first(validated);\n    second();\n    third();") + "\n\nThis also handles empty input."
-            button(card, "Add comment").doClick()
+            button(card, "Save draft").doClick()
             assertEquals(DraftState.DRAFT, saves.single().state)
             assertEquals(4, saves.single().anchor?.startLine)
             assertEquals(6, saves.single().anchor?.endLine)
@@ -81,7 +81,7 @@ class InlineCommentCardTest {
             assertEquals(1, removed)
             val fresh = InlineCommentCard(draft(), { null }, true, { error("Must not save") }, {}, { null }, { cancelled++ })
             assertFalse(button(fresh, "Suggest a change").isEnabled)
-            assertFalse(button(fresh, "Add comment").isEnabled)
+            assertFalse(button(fresh, "Save draft").isEnabled)
             closeEditor(fresh).doClick()
             assertEquals(1, cancelled)
         }
@@ -97,7 +97,7 @@ class InlineCommentCardTest {
             card.update(general, false, false)
             card.update(general, true, true)
             assertEquals("This PR is ready for another review.", text.text)
-            button(card, "Add comment").doClick()
+            button(card, "Save draft").doClick()
             assertEquals(DraftKind.GENERAL, saves.single().kind)
             assertNull(saves.single().anchor)
             assertEquals(DraftState.DRAFT, saves.single().state)

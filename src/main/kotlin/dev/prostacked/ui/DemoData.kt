@@ -4,6 +4,7 @@ import dev.prostacked.core.*
 import java.nio.file.Path
 
 internal object DemoData {
+    val pausedStack = PrStack(null, "main", listOf(StackLayer("demo/rebase-base", null), StackLayer("demo/rebase-recovery", null), StackLayer("demo/rebase-tip", null)))
     val before = """namespace Demo;
 
 public sealed class AuthService
@@ -36,7 +37,7 @@ public sealed class AuthService
             PullRequest(140, "Preserve sign-in sessions when the application restarts", "Persists the signed-in session.", "sam", "fix/session", "main", "demo-session", "demo-main", "merged", false, "https://github.com/demo/acme/pull/140", "DEMO140", repo.slug, createdAt = "2026-12-08T10:00:00Z", updatedAt = "2026-12-09T09:00:00Z", commentCount = 6, labels = listOf("bug")),
             PullRequest(139, "Explore an alternative registration flow", "Superseded by the authentication stack.", "alex", "experiment/registration", "main", "demo-experiment", "demo-main", "closed", false, "https://github.com/demo/acme/pull/139", "DEMO139", repo.slug, createdAt = "2026-12-07T10:00:00Z", updatedAt = "2026-12-08T09:00:00Z", commentCount = 1)
         )
-        return WorkspaceState(repo, "you", prs, listOf(PrStack(12, "main", listOf(StackLayer("feature/database", 141, "open", "Create user database schema"), StackLayer("feature/auth-api", 142, "open", "Add authentication API"), StackLayer("feature/signup", 143, "draft", "Build sign-up screen")))),
+        return WorkspaceState(repo, "you", prs, listOf(PrStack(12, "main", listOf(StackLayer("feature/database", 141, "open", "Create user database schema"), StackLayer("feature/auth-api", 142, "open", "Add authentication API"), StackLayer("feature/signup", 143, "draft", "Build sign-up screen"))), pausedStack),
             branch = "main", message = "DEMO · Sample data only. Double-click a PR to explore the review UI.")
     }
     fun snapshot(pr: PullRequest) = ReviewSnapshot(pr,

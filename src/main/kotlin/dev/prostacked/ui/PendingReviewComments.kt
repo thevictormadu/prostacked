@@ -20,7 +20,7 @@ internal data class PendingReviewComments(val current: Int, val recheck: Int, va
         if (general > 0) append(" ($general in the PR discussion)")
         if (recheck > 0) append("; $recheck older or detached drafts need rechecking")
         if (summaries > 0) append("; $summaries review summary")
-        append(". Open Submit review to see all drafts.")
+        append(". Open Drafts to review privately.")
     }
 }
 
