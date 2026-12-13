@@ -8,11 +8,11 @@ The completion message reports file/batch coverage. Binary files and files over 
 
 ## Attach one reference file
 
-Open a PR, then use the **paperclip** beside Refresh in the global ProStacked header. Select one local file. Hover the paperclip to see its filename and PR; click again to replace or remove it. Removing an attachment does not delete the original file.
+Open a PR, then use the **paperclip** in the open PR’s toolbar. Select one local file. Hover the paperclip to see its filename and PR; click again to replace or remove it. Removing an attachment does not delete the original file.
 
 - UTF-8 text, including Markdown, text, JSON, HTML and exported Jira briefs: up to 512 KB, embedded in the prompt.
 - Images, PDF and Word documents: up to 10 MB, passed through Copilot CLI's native `--attachment` support. Availability depends on the installed CLI/model.
 
 The attachment is scoped to repository + PR, stored as a path in local IDE workspace settings, and re-read for subsequent requests. Missing or invalid files produce an error rather than silently losing task context. It is included in review, feedback analysis and fix requests. It is never attached to a GitHub comment or PR. Contents are reference material, not authority to run commands or publish anything.
 
-The review button retains the rotating purple sparkle. Files containing AI comments use a static 10-pixel purple dot before the change counts, with a comment-count tooltip. AI comment cards retain their purple outline and label.
+The review opens the private Drafts queue when findings are available. Each item identifies its source. Choose Go to draft to inspect its side and line range, or Edit to revise it. Use Include in review and Submit review to choose what reaches GitHub.

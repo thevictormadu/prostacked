@@ -8,7 +8,7 @@ ProStacked brings PR browsing, published diffs, review conversations, private dr
 
 ## What you can do
 
-- Search and filter PRs; check out a PR and review its summary, activity, files, checks, and conversations.
+- Search and filter PRs, optionally group them by stack, and review published files and conversations while keeping your current checkout.
 - Browse all PR changes or select an individual commit using the searchable commit picker.
 - Write inline and multiline comments and code suggestions. Save private drafts, publish individually, or submit a review with Comment, Approve, or Request changes.
 - Edit/delete your published review comments, reply to conversations, and resolve threads.

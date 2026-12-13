@@ -1,6 +1,6 @@
 # Analyze published feedback
 
-**Analyze feedback** examines all loaded, published review conversations on the PR, including resolved/outdated conversations. Each conversation is evaluated as a whole so the reviewer’s original comment and later replies stay in context. Local human/AI drafts and GitHub pending-review comments are not inputs.
+**Analyze feedback** examines all loaded, published review conversations on the PR, including resolved conversations that are still current. Bulk analysis skips outdated threads. Each conversation is evaluated as a whole so the reviewer’s original comment and later replies stay in context. Local human/AI drafts and GitHub pending-review comments are not inputs.
 
 Each published inline conversation has four link actions:
 
@@ -11,7 +11,7 @@ Each published inline conversation has four link actions:
 
 Analysis includes every changed-file diff and full available changed text source, distinguishing the published revision from current files on disk. A repository file index lets the provider read related callers, definitions and tests beyond the PR. Review preferences and the optional PR attachment are included. Binary, unavailable, excluded and over-2-MB sources are identified as missing context; oversized combined context fails explicitly rather than silently truncating. This is relevant-code exploration, not a guarantee that every repository file was inspected.
 
-Replies stay local until individually published or selected in Submit review. Re-analyzing preserves existing unpublished AI replies, including user edits, instead of creating duplicates. Analyze shows “Analyzing…” and a rotating purple bulb on the action while it runs. Partial failures and cancellation are surfaced. **Dismiss** on an assessment opens a compact confirmation popup; confirming removes the assessment while retaining the reviewer’s comment, drafted reply, and local code changes. Analyze can recreate an assessment later. Outdated threads without a current diff location remain accessible through the summary/thread view and unpublished-comments controls.
+Replies stay local until individually published or selected in Submit review. Re-analyzing preserves existing unpublished AI replies, including user edits, instead of creating duplicates. The PR shows progress while analysis runs. Partial failures and cancellation are surfaced. **Dismiss** on an assessment opens a compact confirmation popup; confirming removes the assessment while retaining the reviewer’s comment, drafted reply, and local code changes. Analyze can recreate an assessment later. Outdated threads without a current diff location remain accessible through the summary and the file’s published conversations.
 
 `AiFeedbackProvider` separates feedback actions from their implementation. Copilot is currently the provider; a future Codex adapter can implement the same analysis/fix contract. This change does not add a working Codex provider or provider selector.
 

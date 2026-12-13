@@ -6,10 +6,10 @@
 
 ## Invariants
 
-- Editor identities include repository root, repository slug, PR number, and view type. An inactive tab cannot use the active PR’s drafts or actions. Diff loads are cancellable and have generation checks so delayed results cannot replace a newer file selection.
+- Editor identities include repository root, repository slug, account, PR number, and view type. An inactive tab cannot use the active PR’s drafts or actions. Diff loads are cancellable and have generation checks so delayed results cannot replace a newer file selection.
 - The sidebar switches between a persistent filtered PR list and PR details. Back navigation preserves checkout and editor tabs. PR activation opens the summary, while file selection opens the diff.
-- Review activation follows successful checkout. Stack layer checkout never opens a PR review.
-- GitHub mutations check the current branch and authenticated account. Clone mutations use a common-directory file lock.
+- Published PRs open from either main tab. A stack layer can open its PR or explicitly check out its branch. Review progress belongs to the working copy, repository, account and PR.
+- PR writes revalidate the authenticated account and published revision. Local source and AI actions require the matching branch and commit. Clone mutations use a common-directory file lock.
 - A line anchor includes published commit, file, side, and a contiguous line range within one diff hunk. Local working-tree lines cannot become GitHub anchors.
 - Drafts are keyed by account/repository/PR and written with locking and atomic replacement. Editing a ready draft removes readiness. A changed published head requires explicit re-anchoring.
 - Publication first reconciles unique hidden comment markers. Accepted items retain receipts when later items fail. GitHub does not offer a transaction spanning review replies, issue comments, and reviews.

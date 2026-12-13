@@ -2,7 +2,7 @@
 
 All inline comments use the same card surface, border spacing, typography, header structure, and Markdown/suggestion renderer. Author/source and publication status are independent.
 
-The composer places Suggest a change on the left and the blue Add comment / Save action on the right. A top-right × (or Escape) cancels editing. Secondary buttons are transparent with a single outline; button shadows and opaque rectangular surrounds are disabled.
+The composer places Suggest a change on the left and the Save draft / Save action on the right. A top-right × (or Escape) cancels editing. Secondary buttons are transparent with a single outline; button shadows and opaque rectangular surrounds are disabled.
 
 | State | Appearance | Actions |
 | --- | --- | --- |

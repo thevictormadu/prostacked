@@ -1,8 +1,8 @@
 # Opening reviews and publishing comments
 
-Double-clicking a PR immediately switches the tool window to a loading page with its title, branch names, a spinner and the current step. Back returns to the list and cancels navigation; Cancel leaves a Retry action. Review controls are available after checkout and snapshot validation succeed. The previous PR's editor becomes inactive while another PR opens.
+Double-clicking a PR immediately switches the tool window to a loading page with its title, branch names, a spinner and the current step. Back returns to the list and cancels navigation; Cancel leaves a Retry action. Review controls are available after validating the published revision pair. The previous PR's editor becomes inactive while another PR opens.
 
-Review loading reuses the metadata fetched for checkout. Up to four independent reads run concurrently: merge base, changed files, review threads, discussion, checks and activity. Before displaying the result, ProStacked verifies the remote refs and local checkout still match. If either changes, retry loads a fresh snapshot. Cancellation interrupts outstanding loader processes. Activity failure remains nonfatal.
+Opening a published review reads GitHub metadata and content at immutable revisions. Up to four independent reads run concurrently: merge base, changed files, review threads, discussion, checks and activity. Before displaying the result, ProStacked verifies both remote refs still match. If either changes, retry loads a fresh snapshot. Cancellation interrupts outstanding loader processes. Activity failure remains nonfatal.
 
 A read-only comparison on December 12, 2026 against demo PR #2 measured **6,497 ms sequential versus 3,405 ms parallel**. Files, threads, discussion and revisions matched. The branch was already checked out; network and checkout times vary. Repeat with:
 
