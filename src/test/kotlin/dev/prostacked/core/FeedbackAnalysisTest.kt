@@ -88,6 +88,10 @@ class FeedbackAnalysisTest {
         assertContains(command.arguments, "shell(git push)"); assertContains(command.arguments, "shell(git commit)")
         assertContains(command.arguments, "write"); assertFalse(command.arguments.contains("--no-ask-user"))
         val prompt = command.arguments[command.arguments.indexOf("--interactive") + 1]
+        assertNotNull(command.completionFile)
+        assertFalse(Files.exists(command.completionFile))
+        assertContains(prompt, command.completionFile.toString())
+        assertContains(prompt, "final tool action")
         assertContains(prompt, "directly in this repository"); assertContains(prompt, "Preserve existing staged")
         val context = Files.walk(root.resolve(".git/sessions/terminal-context")).use { paths -> paths.filter { it.fileName.toString() == "review-context.json" }.findFirst().get() }
         val text = Files.readString(context)

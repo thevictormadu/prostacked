@@ -8,7 +8,7 @@ interface AiFeedbackProvider {
     fun prepareTerminalFix(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation): AiTerminalCommand
 }
 
-data class AiTerminalCommand(val directory: java.nio.file.Path, val title: String, val arguments: List<String>)
+data class AiTerminalCommand(val directory: java.nio.file.Path, val title: String, val arguments: List<String>, val completionFile: java.nio.file.Path? = null)
 
 /** Re-analysis must never overwrite an edited reply or add duplicate pending AI replies. */
 fun feedbackReplyDraft(account: String, repo: String, pr: Int, thread: ReviewThread, assessment: Assessment,
@@ -19,3 +19,10 @@ fun feedbackReplyDraft(account: String, repo: String, pr: Int, thread: ReviewThr
     return ReviewDraft(account = account, repo = repo, pr = pr, kind = DraftKind.REPLY,
         threadId = thread.id, replyTo = thread.comments.first().id, body = assessment.suggestedReply, aiGenerated = true)
 }
+
+/** A session-specific receipt, written only after the interactive agent finishes its fix. */
+internal fun terminalFixOutcome(path: java.nio.file.Path?): String? = runCatching {
+    if (path == null || !java.nio.file.Files.isRegularFile(path) || java.nio.file.Files.size(path) > 4096) return@runCatching null
+    com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(path)).asJsonObject["status"]?.asString
+        ?.takeIf { it == "completed" || it == "failed" }
+}.getOrNull()

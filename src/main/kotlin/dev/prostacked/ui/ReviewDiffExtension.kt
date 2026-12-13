@@ -127,7 +127,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         threadPanels.forEach { (id, panel) ->
             val state = service.state
             panel.update(state.assessments[id], state.busy, state.offline, state.analyzingThread == id,
-                state.fixingThread == id, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id)
+                state.fixingThread == id || id in state.activeFixThreads, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id)
         }
         val stored = allDrafts.filter { draft ->
             needsLocalReviewCard(draft, snapshot) && when (draft.kind) {

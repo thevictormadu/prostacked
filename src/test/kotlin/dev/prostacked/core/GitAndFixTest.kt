@@ -29,6 +29,22 @@ class GitAndFixTest {
             return super.run(root,arguments,input,cancellation,timeout,onLine)
         }
     }
+    @Test fun `branch and tag sharing a name do not block published PR checkout`() {
+        val git = repository()
+        git.git("switch", "-c", "v0.2.1")
+        git.git("tag", "v0.2.1")
+        assertEquals("heads/v0.2.1", git.git("symbolic-ref", "--quiet", "--short", "HEAD"))
+        assertEquals("v0.2.1", git.branch())
+        assertTrue("v0.2.1" in git.branches())
+        val pr = snapshot(git).pr.copy(head = "v0.2.1", state = "merged")
+        git.ensureBranch(pr)
+        git.requirePublishedCheckout(pr)
+        // Already checked out: this must succeed without invoking GitHub CLI.
+        git.checkout(pr, Repository(temp, "acme", "app"), Cancellation())
+        assertFails { git.requirePublishedCheckout(pr.copy(headSha = "outdated")) }
+        git.git("switch", "--detach", git.head())
+        assertFails { git.requirePublishedCheckout(pr) }
+    }
     @Test fun `dirty checkout is protected`() { val git=repository();Files.writeString(temp.resolve("a.txt"),"local");assertFails {git.ensureClean()};assertEquals("local",Files.readString(temp.resolve("a.txt"))) }
     @Test fun `only an explicit empty findings array counts as a successful review with no issues`() {
         val git = repository()

@@ -26,8 +26,10 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
     val added = hex(JBColor(0xDAFBE1, 0x253F2D))
     val renderer = HtmlRenderer.builder().escapeHtml(true).sanitizeUrls(true).nodeRendererFactory { context ->
         object : NodeRenderer {
-            override fun getNodeTypes(): Set<Class<out Node>> = setOf(FencedCodeBlock::class.java)
+            override fun getNodeTypes(): Set<Class<out Node>> = setOf(FencedCodeBlock::class.java, org.commonmark.node.HtmlInline::class.java, HtmlBlock::class.java)
             override fun render(node: Node) {
+                if (node is org.commonmark.node.HtmlInline) { context.writer.raw(safeGitHubHtml(node.literal)); return }
+                if (node is HtmlBlock) { context.writer.raw(safeGitHubHtml(node.literal)); return }
                 val block = node as FencedCodeBlock
                 // Other fenced languages retain ordinary code-block rendering.
                 if (block.info?.trim() != "suggestion") {
@@ -50,7 +52,7 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
             }
         }
     }.build()
-    val body = renderer.render(commentMarkdownDocument(markdown)).replace(Regex("<img[^>]*>"), "[image]")
+    val body = renderer.render(commentMarkdownDocument(markdown)).replace(Regex("<img[^>]*>")) { safeMarkdownImage(it.value) }
     return "<html><head><style>body { color: $foreground; margin: 0; } p { margin-top: 4px; margin-bottom: 8px; } td { color: $foreground; } code { font-family: monospace; background-color: $codeBackground; } pre { background-color: $codeBackground; padding: 8px; margin-top: 6px; margin-bottom: 8px; } a { color: #6c9cfa; }</style></head><body>$body</body></html>"
 }
 
@@ -71,6 +73,7 @@ internal fun inlineCommentBody(markdown: String, original: String?, anchor: Line
     isEditable = false; isOpaque = false; border = JBUI.Borders.empty(2, 0)
     putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
     font = UIManager.getFont("Label.font").deriveFont(java.awt.Font.PLAIN)
+    editorKit = MarkdownImageEditorKit()
     text = inlineCommentHtml(markdown, original, anchor)
     addHyperlinkListener { event ->
         if (event.eventType == HyperlinkEvent.EventType.ACTIVATED && event.url?.protocol in setOf("http", "https")) BrowserUtil.browse(event.url.toString())

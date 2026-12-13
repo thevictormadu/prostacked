@@ -79,7 +79,7 @@ internal class PublishedReviewThreadCard(
                 val actions = if (index != 0) emptyList() else listOf(
                     action(if (presentation.analyzing) "Analyzing…" else "Analyze", ai = true, running = presentation.analyzing,
                         description = "Assess this published conversation with AI.", run = analyze),
-                    action(if (presentation.fixing) "Opening terminal…" else "Fix", ai = true, running = presentation.fixing,
+                    action(if (presentation.fixing) "Fix in terminal…" else "Fix", ai = true, running = presentation.fixing, enabled = !presentation.fixing,
                         description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in Rider’s Changes view.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,

@@ -79,6 +79,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
 internal fun markdownView(markdown: String) = JEditorPane("text/html", "").apply {
     isEditable = false; isOpaque = false; border = JBUI.Borders.empty(8, 0)
     putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
+    editorKit = MarkdownImageEditorKit()
     val html = githubMarkdownHtml(markdown)
     val color = UIManager.getColor("Label.foreground") ?: Color.GRAY
     text = "<html><head><style>body { color: #${"%06x".format(color.rgb and 0xFFFFFF)}; margin: 0; } pre { white-space: pre-wrap; } a { color: #6c9cfa; }</style></head><body>$html</body></html>"

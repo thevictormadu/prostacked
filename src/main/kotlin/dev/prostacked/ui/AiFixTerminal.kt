@@ -21,7 +21,7 @@ internal fun terminalAiError(text: String): String? = text.lineSequence().map { 
 
 /** A real interactive terminal process: arguments are passed directly, never interpolated into a shell. */
 internal object AiFixTerminal {
-    fun open(project: Project, command: AiTerminalCommand, onError: (String) -> Unit = {}) {
+    fun open(project: Project, command: AiTerminalCommand, onError: (String) -> Unit = {}, onFinished: (String) -> Unit = {}) {
         val tab = TerminalToolWindowTabsManager.getInstance(project).createTabBuilder()
             .workingDirectory(command.directory.toString())
             .shellCommand(command.arguments)
@@ -36,18 +36,30 @@ internal object AiFixTerminal {
             .createTab()
         val lifetime = Disposer.newDisposable("ProStacked AI terminal feedback")
         Disposer.register(tab.content, lifetime)
+        var finished = false
+        fun finish(outcome: String) {
+            if (finished) return
+            finished = true
+            onFinished(outcome)
+        }
         val reported = mutableSetOf<String>()
         val models = listOf(tab.view.outputModels.regular, tab.view.outputModels.alternative)
-        val timer = Timer(400) {
+        val timer = Timer(400) { event ->
             if (!project.isDisposed && !Disposer.isDisposed(lifetime)) models.forEach { model ->
                 val text = model.takeSnapshot().let { it.getText(it.startOffset, it.endOffset).toString().takeLast(8000) }
                 terminalAiError(text)?.takeIf { reported.add(it) }?.let(onError)
             }
-        }.apply { isRepeats = false }
-        Disposer.register(lifetime, com.intellij.openapi.Disposable { timer.stop() })
+            if (!finished && !project.isDisposed) {
+                val outcome = dev.prostacked.core.terminalFixOutcome(command.completionFile)
+                if (outcome != null) finish(outcome)
+                else if (tab.view.sessionState.value is com.intellij.terminal.frontend.view.TerminalViewSessionState.Terminated) finish("closed")
+            }
+            if (finished) (event.source as Timer).stop()
+        }.apply { isRepeats = true }
+        Disposer.register(lifetime, com.intellij.openapi.Disposable { timer.stop(); if (!project.isDisposed) finish("closed") })
         val listener = object : TerminalOutputModelListener {
             override fun afterContentChanged(event: TerminalContentChangeEvent) {
-                SwingUtilities.invokeLater { if (!Disposer.isDisposed(lifetime)) timer.restart() }
+                SwingUtilities.invokeLater { if (!finished && !Disposer.isDisposed(lifetime) && !timer.isRunning) timer.start() }
             }
         }
         models.forEach { it.addListener(lifetime, listener) }

@@ -7,7 +7,7 @@ import java.nio.file.StandardOpenOption
 class GitWorkspace(val root: Path, val runner: ProcessRunner) {
     fun git(vararg args: String): String = runner.run(root, listOf("git") + args).checked("Git ${args.firstOrNull().orEmpty()}").trimEnd()
     fun raw(vararg args: String): String = runner.run(root, listOf("git") + args).checked("Git ${args.firstOrNull().orEmpty()}")
-    fun branch(): String = git("symbolic-ref", "--quiet", "--short", "HEAD")
+    fun branch(): String = git("symbolic-ref", "--quiet", "HEAD").removePrefix("refs/heads/")
     fun head(): String = git("rev-parse", "HEAD")
     fun dirty(): Boolean = git("status", "--porcelain=v1", "--untracked-files=normal").isNotBlank()
     fun ensureClean() { check(!dirty()) { "Your checkout has local changes. Commit or shelve them in Rider, then retry. No files were discarded." } }
@@ -17,7 +17,7 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
             "This action needs ${pr.head} at published commit ${pr.headSha.take(10)}. Inspect local changes and commits, then retry."
         }
     }
-    fun branches(): List<String> = git("for-each-ref", "--format=%(refname:short)", "refs/heads").lines().filter { it.isNotBlank() }
+    fun branches(): List<String> = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").lines().filter { it.isNotBlank() }
     fun remotes(): List<String> = git("remote").lines().filter { it.isNotBlank() }
     fun commonDir(): Path = root.resolve(git("rev-parse", "--git-common-dir")).normalize().toAbsolutePath()
     fun <T> exclusive(block: () -> T): T = FileChannel.open(commonDir().resolve("prostacked-operation.lock"),

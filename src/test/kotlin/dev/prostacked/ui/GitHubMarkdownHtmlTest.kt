@@ -19,11 +19,11 @@ class GitHubMarkdownHtmlTest {
             </details>
         """.trimIndent())
         assertContains(html, "<strong>4 open issues</strong>")
-        assertContains(html, "High severity</b>")
+        assertContains(html, "alt=\"High severity\"")
         assertContains(html, "<table>"); assertContains(html, "<th>File</th>")
         assertContains(html, "<code>app.yml</code>")
         assertContains(html, "href=\"https://github.com/acme/app/pull/1\"")
-        for (raw in listOf("&lt;details", "&lt;summary", "&lt;picture", "srcset", "<img")) assertFalse(raw in html, raw)
+        for (raw in listOf("&lt;details", "&lt;summary", "&lt;picture", "srcset")) assertFalse(raw in html, raw)
     }
     @Test fun `incomplete disclosure markup cannot recurse and code examples remain literal`() {
         assertContains(githubMarkdownHtml("<summary>Unclosed\n\nBody"), "Unclosed")
@@ -39,7 +39,7 @@ class GitHubMarkdownHtmlTest {
     }
     @Test fun `unsafe HTML remains inert and code examples keep their literal tags`() {
         val html = githubMarkdownHtml("<script>alert('x')</script>\n\n<a href=\"javascript:alert(1)\">bad</a> <img src=\"https://example.com/track\">\n\n[bad](javascript:alert(1))\n\n```html\n<sub>literal</sub>\n```")
-        assertFalse(html.contains("<script>")); assertFalse(html.contains("<img"))
+        assertFalse(html.contains("<script>")); assertContains(html, "<img src=\"https://example.com/track\"")
         assertFalse(html.contains("href=\"javascript:"))
         assertContains(html, "&lt;sub&gt;literal&lt;/sub&gt;")
         assertFalse(safeGitHubHtml("<a href=\"jav&#97;script:alert(1)\">bad</a>").contains("href="))
@@ -50,5 +50,16 @@ class GitHubMarkdownHtmlTest {
         assertContains(html, "<strong>Heading</strong>")
         assertFalse(html.contains("receipt-1"))
         assertContains(html, "href=\"https://example.com/?a=1&amp;b=2\"")
+    }
+
+    @Test fun `images retain source and alt but reject local files and event handlers`() {
+        val markdown = "![Quality gate passed](https://example.com/passed.svg)"
+        for (html in listOf(githubMarkdownHtml(markdown), inlineCommentHtml(markdown, null, null))) {
+            assertContains(html, "src=\"https://example.com/passed.svg\"")
+            assertContains(html, "alt=\"Quality gate passed\"")
+            assertFalse("[image]" in html)
+        }
+        assertEquals("Private", safeMarkdownImage("<img src='file:///private/data' alt='Private'>"))
+        assertFalse("onerror" in safeMarkdownImage("<img src='https://example.com/a.png' alt='Badge' onerror='bad()'>"))
     }
 }

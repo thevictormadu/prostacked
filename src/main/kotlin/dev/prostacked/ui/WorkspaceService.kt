@@ -35,6 +35,7 @@ internal data class WorkspaceState(
     val aiReviewRunning: Boolean = false,
     val openingPr: PullRequest? = null,
     val generatingReplyThread: String? = null, val analyzingThread: String? = null, val fixingThread: String? = null,
+    val activeFixThreads: Set<String> = emptySet(),
     val attachingContext: Boolean = false,
     val feedbackFixStatus: Map<String, String> = emptyMap(),
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
@@ -256,7 +257,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     message = "Offline cache · ${e.message}. Private drafts remain available; reconnect before publishing.")
             }
         }) { loaded ->
-            change { loaded }; startWatcher()
+            change { loaded.copy(activeFixThreads = it.activeFixThreads, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher()
             if (!loaded.offline) loadStackMembership(loaded)
         }
     }
@@ -976,6 +977,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (state.busy || state.offline) return
         val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
+        if (current.id in state.activeFixThreads) return
         if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in Rider's Changes view."); return }
         saveWorkspaceDocuments()
         val terminalProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
@@ -986,8 +988,28 @@ internal class WorkspaceService(val project: Project) : Disposable {
             if (state.repository != repo || state.snapshot?.pr?.number != snapshot.pr.number || state.branch != snapshot.pr.head) {
                 message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@task
             }
-            AiFixTerminal.open(project, command) { detail -> notifyAiError(terminalProvider, detail) }
-            val status = "AI terminal opened. Follow progress and continue there; inspect local edits in Rider's Changes view."
+            change { it.copy(activeFixThreads = it.activeFixThreads + current.id) }
+            try {
+                AiFixTerminal.open(project, command, onError = { detail -> notifyAiError(terminalProvider, detail) }, onFinished = { outcome ->
+                    val status = when (outcome) {
+                        "completed" -> "AI fix finished. Review and test the local changes before committing."
+                        "failed" -> "AI fix did not finish. Check the terminal for details."
+                        else -> "AI terminal closed without a completion signal. Inspect any local changes."
+                    }
+                    change { it.copy(activeFixThreads = it.activeFixThreads - current.id,
+                        feedbackFixStatus = it.feedbackFixStatus + (current.id to status)) }
+                    if (outcome == "completed") {
+                        LocalFileSystem.getInstance().refresh(true)
+                        com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+                        notify("AI fix finished", "${repo.slug} · PR #${snapshot.pr.number}. Review the local, uncommitted changes.", NotificationType.INFORMATION)
+                        openLocalChanges()
+                    }
+                })
+            } catch (error: Throwable) {
+                change { it.copy(activeFixThreads = it.activeFixThreads - current.id) }
+                throw error
+            }
+            val status = "AI fix is active in the terminal. Commit will open when the AI reports completion."
             change { it.copy(feedbackFixStatus = it.feedbackFixStatus + (current.id to status), message = status) }
         }
     }
