@@ -16,11 +16,11 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             if (service.state.repository != repo) return
             val base = stack?.layers?.lastOrNull()?.branch ?: branches.firstOrNull { it == "main" } ?: branches.firstOrNull().orEmpty()
             val excluded = service.state.stacks.flatMap { it.layers }.map { it.branch }.toSet()
-            val panel = StackComposerPanel(branches, base, excluded, stack != null)
+            val panel = StackComposerPanel(branches, base, excluded, stack != null, stack, service)
             com.intellij.ui.ComboboxSpeedSearch(panel.base)
             val dialog = object : DialogWrapper(service.project) {
                 init { title = if (stack == null) "New Stack" else "Add Layer"; setOKButtonText(if (stack == null) "Create stack" else "Add layer"); init() }
-                override fun createCenterPanel(): JComponent = panel
+                override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
                 override fun doValidate(): ValidationInfo? = panel.validationError()?.let { ValidationInfo(it, panel.search) }
             }
             if (!dialog.showAndGet() || service.state.repository != repo || service.state.busy) return
@@ -50,7 +50,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             val panel = StackPushPanel(repo, details)
             val dialog = object : DialogWrapper(service.project) {
                 init { title = "Push Stack"; setOKButtonText("Push Stack"); init(); setOKActionEnabled(panel.validationError() == null) }
-                override fun createCenterPanel(): JComponent = panel
+                override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
                 override fun doValidate(): ValidationInfo? = panel.validationError()?.let { ValidationInfo(it, panel) }
             }
             if (!dialog.showAndGet() || service.state.busy || service.state.repository != repo) return
@@ -78,11 +78,11 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         if (service.state.busy || service.state.offline) return
         fun show(preview: StackRemovalPreview) {
             if (service.state.repository != repo || service.state.stack?.let { sameStack(it, stack) } != true) return
-            val panel = StackUnstackPanel(repo, preview)
+            val panel = StackUnstackPanel(repo, preview, service)
             if (!onGitHub) panel.github.doClick()
             val dialog = object : DialogWrapper(service.project) {
                 init { title = "Unstack"; setOKButtonText("Unstack"); init() }
-                override fun createCenterPanel(): JComponent = panel
+                override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
             }
             if (!dialog.showAndGet() || service.state.busy || service.state.repository != repo) return
             val options = panel.options
@@ -128,11 +128,11 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             else -> "Remove local stack tracking only. Branches, commits and the GitHub stack are kept."
         }
         val checkout = service.state.branch
-        val args = listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)
         val affected = affectedStackLayers(stack, mode, selected)
-        val preview = "Checkout: $checkout\nRemote: ${repo.remote} (${repo.slug})\nBase: ${stack.base}\n" +
-            "Affected layers: ${affected.joinToString(" → ")}\n\n$description\n\n${displayStackCommand(args)}"
-        if (!confirm(service.project, title, preview, title)) return
+        val panel = OperationDialogPanel(description,
+            listOf("Checkout" to checkout, "Repository" to repo.slug, "Remote" to repo.remote, "Base branch" to stack.base),
+            stack, affected, command = listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode), service = service)
+        if (!FormDialog(service.project, title, panel, title).showAndGet()) return
         if (service.state.repository != repo || service.state.busy || service.state.stack != stack || service.state.branch != checkout) {
             service.stackActionUnavailable("The checkout or stack changed. Reopen the preview.")
             return

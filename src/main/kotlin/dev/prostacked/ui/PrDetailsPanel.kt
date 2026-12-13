@@ -106,6 +106,29 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             file?.let(colors::getFileColor)
         }
     }
+    private val createSuggestedStack = ActionLink("Create stack…").apply {
+        addActionListener { service.state.snapshot?.pr?.let { pr -> basePull?.let { actions.createStackFromPull(pr, it) } } }
+    }
+    private val stackSuggestionText = dialogParagraph("")
+    private val stackSuggestion = JPanel(BorderLayout()).apply {
+        isVisible = false
+        border = JBUI.Borders.empty(6, 12, 10, 12)
+        add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+            background = com.intellij.ui.JBColor(0xE9F0FD, 0x253756)
+            border = JBUI.Borders.empty(10)
+            add(stackSuggestionText, BorderLayout.NORTH)
+            add(createSuggestedStack)
+        })
+    }
+    private fun updateStackSuggestion() {
+        val state = service.state
+        val pr = state.snapshot?.pr
+        stackSuggestion.isVisible = pr != null && state.repository?.let {
+            canSuggestStack(it.slug, pr, basePull, state.stacks)
+        } == true
+        createSuggestedStack.isEnabled = !state.busy && !state.offline && !service.demo
+        stackSuggestionText.text = basePull?.let { "This PR builds on PR #${it.number} (${it.head}). Group these dependent pull requests into a stack." }.orEmpty()
+    }
     private var renderedFiles: List<ChangedFile>? = null
     private var renderedPr: Int? = null
     private var updatingTree = false
@@ -141,6 +164,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
                 add(toolbarRow)
             }, BorderLayout.NORTH)
             add(heading)
+            add(stackSuggestion, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         pages.addTab("Changed files", JPanel(BorderLayout()).apply {
             add(commitRow, BorderLayout.NORTH)
@@ -178,11 +202,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         baseLookup?.cancel(); baseLookupKey = key; baseLookupPulls = state.pulls
         val generation = ++baseLookupGeneration
         baseMenu?.cancel(); baseMenu = null; basePull = null
+        updateStackSuggestion()
         baseLookupMessage = "Looking for a pull request…"
         heading.base.icon = com.intellij.ui.AnimatedIcon.Default.INSTANCE
         baseLookup = service.findBaseBranchPullRequest(pr) { result ->
             if (disposed || generation != baseLookupGeneration) return@findBaseBranchPullRequest
             basePull = result.getOrNull()
+            updateStackSuggestion()
             heading.base.icon = null
             baseLookupMessage = when {
                 result.isFailure -> "Could not look up this branch. Refresh to retry."
@@ -211,6 +237,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
                 override fun actionPerformed(e: AnActionEvent) {
                     if (active() && !service.state.busy && target != null) service.openReview(target)
                 }
+            })
+            add(object : DumbAwareAction("Change base…", "Choose a different base branch for this PR", AllIcons.Actions.Edit) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = active() && pr.state == "open" && !service.state.busy && !service.state.offline && !service.demo
+                }
+                override fun actionPerformed(e: AnActionEvent) { if (active()) actions.changeBase() }
             })
             add(object : DumbAwareAction("Copy branch name", "Copy ${pr.base}", AllIcons.Actions.Copy) {
                 override fun actionPerformed(e: AnActionEvent) { CopyPasteManager.getInstance().setContents(StringSelection(pr.base)) }
@@ -289,6 +322,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     private fun selectedFile() = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
     private fun render(state: WorkspaceState) {
+        updateStackSuggestion()
         operationProgress.isVisible = state.busy
         operationStatus.isVisible = state.busy
         operationStatus.text = state.message

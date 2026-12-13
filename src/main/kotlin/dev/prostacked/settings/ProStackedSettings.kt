@@ -22,11 +22,35 @@ class ProStackedToolSettings : PersistentStateComponent<ToolSettingsState> {
     override fun loadState(state: ToolSettingsState) { value = state }
     companion object { fun get() = service<ProStackedToolSettings>() }
 }
+/** Application-wide review preferences, shared by every open project. */
+@Service(Service.Level.APP)
+@State(name = "ProStackedGlobalReviewPreferences", storages = [Storage("prostacked-review.xml")])
+class ProStackedReviewSettings : PersistentStateComponent<ReviewPreferences> {
+    private var value = ReviewPreferences()
+    private var initialized = false
+    override fun getState() = value
+    override fun loadState(state: ReviewPreferences) { value = state; initialized = true }
+    @Synchronized
+    internal fun migrate(previous: List<ReviewPreferences>) {
+        if (initialized || previous.isEmpty()) return
+        value = previous.firstOrNull { it != ReviewPreferences() }?.copy() ?: value
+        initialized = true
+    }
+    companion object {
+        fun get(project: Project? = null): ProStackedReviewSettings = service<ProStackedReviewSettings>().apply {
+            if (initialized) return@apply
+            val projects = (listOfNotNull(project) + com.intellij.openapi.project.ProjectManager.getInstance().openProjects)
+                .distinct().filter { !it.isDisposed && !it.isDefault }
+            migrate(projects.map { it.service<LegacyProStackedReviewSettings>().state })
+        }
+    }
+}
+
+/** Reads the previous project storage only to seed global preferences once. */
 @Service(Service.Level.PROJECT)
 @State(name = "ProStackedReviewPreferences", storages = [Storage("prostacked.xml")])
-class ProStackedReviewSettings : PersistentStateComponent<ReviewPreferences> {
+class LegacyProStackedReviewSettings : PersistentStateComponent<ReviewPreferences> {
     private var value = ReviewPreferences()
     override fun getState() = value
     override fun loadState(state: ReviewPreferences) { value = state }
-    companion object { fun get(project: Project) = project.service<ProStackedReviewSettings>() }
 }

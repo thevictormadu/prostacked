@@ -13,19 +13,38 @@ import javax.swing.event.DocumentEvent
 
 /** Branches are picked from the repository; a typed name adds an explicitly new branch to the plan. */
 internal class StackComposerPanel(private val branches: List<String>, defaultBase: String,
-                                  private val excluded: Set<String> = emptySet(), private val singleLayer: Boolean = false) : JPanel(BorderLayout(0, JBUI.scale(10))) {
+                                  private val excluded: Set<String> = emptySet(), private val singleLayer: Boolean = false,
+                                  private val existingStack: dev.prostacked.core.PrStack? = null, service: WorkspaceService? = null) : JPanel(BorderLayout(0, JBUI.scale(10))) {
     val base = JComboBox(branches.toTypedArray()).apply { selectedItem = defaultBase; isEnabled = !singleLayer }
     val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search branches or type a new branch name" }
+    private var counts = emptyMap<String, dev.prostacked.core.StackLayerCounts>()
+    private val metrics = service?.let { StackPreviewCounts(this, it, existingStack) { result -> counts = result; layers.repaint() } }
     private val availableModel = DefaultListModel<String>()
     val available = JBList(availableModel)
     private val layerModel = DefaultListModel<String>()
-    val layers = JBList(layerModel)
+    private val previewModel = DefaultListModel<String>()
+    val layers = JBList(previewModel)
+    private val command = DialogCommandText()
+    private val commandFooter = commandPreview(command).apply {
+        preferredSize = JBUI.size(510, 36); minimumSize = JBUI.size(0, 36)
+    }
     val error = JBLabel().apply { foreground = com.intellij.ui.JBColor.RED }
     val add = JButton("Add layer").apply { addActionListener { addChoice(available.selectedValue ?: search.text.trim()) } }
+    private val moveUp = button("↑") { move(-1) }.apply { toolTipText = "Move layer toward the top" }
+    private val moveDown = button("↓") { move(1) }.apply { toolTipText = "Move layer toward the base" }
+    private val removeLayer = button("Remove") {
+        layers.selectedValuesList.forEach(layerModel::removeElement); refreshBranches()
+    }
+    private fun updatePreviewActions() {
+        val index = layerModel.indexOf(layers.selectedValue)
+        moveUp.isEnabled = index >= 0 && index < layerModel.size() - 1
+        moveDown.isEnabled = index > 0
+        removeLayer.isEnabled = index >= 0
+    }
     val plan get() = layerModel.elements().toList()
     val baseBranch get() = base.selectedItem as? String ?: ""
     init {
-        border = JBUI.Borders.empty(12); preferredSize = Dimension(620, 400)
+        border = JBUI.Borders.empty(6); preferredSize = JBUI.size(580, 440)
         add(JPanel(BorderLayout(0, JBUI.scale(10))).apply {
             add(JPanel(BorderLayout(JBUI.scale(10), 0)).apply {
                 add(JBLabel("Based on").apply { labelFor = base }, BorderLayout.WEST)
@@ -34,14 +53,11 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             add(search, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         val chosen = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-            add(JBLabel("Layers · bottom to top"), BorderLayout.NORTH)
+            add(JBLabel("Stack preview"), BorderLayout.NORTH)
             add(JBScrollPane(layers))
             add(JPanel(java.awt.GridLayout(1, 3, JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                add(button("↑") { move(-1) }); add(button("↓") { move(1) })
-                add(button("Remove") {
-                    layers.selectedValuesList.forEach(layerModel::removeElement); refreshBranches()
-                })
+                add(moveUp); add(moveDown); add(removeLayer)
             }, BorderLayout.SOUTH)
         }
         // Equal columns with a theme-neutral gutter; no Swing split-pane handle or painted divider.
@@ -54,7 +70,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             add(chosen)
         })
         add(column(error, JBLabel(if (singleLayer) "Adds a layer above the stack's top branch and checks it out."
-            else "New names create branches. Creating the stack checks out its top layer.")), BorderLayout.SOUTH)
+            else "New names create branches. Creating the stack checks out its top layer."), commandFooter), BorderLayout.SOUTH)
         available.selectionMode = ListSelectionModel.SINGLE_SELECTION
         available.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) available.selectedValue?.let(::addChoice) }
@@ -62,10 +78,11 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         search.addDocumentListener(object : DocumentAdapter() { override fun textChanged(e: DocumentEvent) = refreshBranches() })
         search.textEditor.addActionListener { addChoice(available.selectedValue ?: search.text.trim()) }
         base.addActionListener { layerModel.removeElement(baseBranch); refreshBranches() }
-        layers.cellRenderer = object : DefaultListCellRenderer() {
-            override fun getListCellRendererComponent(l: JList<*>?, value: Any?, index: Int, selected: Boolean, focus: Boolean): java.awt.Component =
-                super.getListCellRendererComponent(l, "${index + 1}. $value${if (value !in branches) "  (new)" else ""}", index, selected, focus)
-        }
+        layers.cellRenderer = StackComposerPreviewRenderer(
+            { existingStack?.base ?: baseBranch }, { plan.toSet() }, { branches.toSet() }, { counts })
+        layers.fixedCellWidth = 0
+        layers.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        layers.addListSelectionListener { updatePreviewActions() }
         refreshBranches()
     }
     fun addChoice(name: String) {
@@ -82,12 +99,33 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
     }
     fun validationError(): String? = if (baseBranch.isBlank()) "Select a base branch." else if (plan.isEmpty()) "Add at least one layer." else null
     private fun move(delta: Int) {
-        val index = layers.selectedIndex
-        if (index >= 0 && index + delta in 0 until layerModel.size()) {
-            val value = layerModel.remove(index); layerModel.add(index + delta, value); layers.selectedIndex = index + delta
+        val value = layers.selectedValue ?: return
+        val index = layerModel.indexOf(value)
+        // The preview is top-first; the execution plan remains bottom-first.
+        val target = index - delta
+        if (index >= 0 && target in 0 until layerModel.size()) {
+            layerModel.remove(index); layerModel.add(target, value)
+            refreshPreview()
+            layers.setSelectedValue(value, true)
         }
     }
+    private fun refreshPreview() {
+        command.text = dev.prostacked.core.displayStackCommand(
+            if (singleLayer) listOf("gh", "stack", "add") + plan
+            else listOf("gh", "stack", "init", "--base", baseBranch) + plan) +
+            if (plan.isEmpty()) " <branch>" else ""
+        command.caretPosition = 0
+        val selected = layers.selectedValue
+        previewModel.clear()
+        (existingStack?.layers.orEmpty().map { it.branch } + plan).asReversed().forEach(previewModel::addElement)
+        previewModel.addElement(existingStack?.base ?: baseBranch)
+        if (selected != null) layers.setSelectedValue(selected, false)
+        updatePreviewActions()
+        counts = emptyMap()
+        metrics?.request(existingStack?.base ?: baseBranch, existingStack?.layers.orEmpty().map { it.branch } + plan)
+    }
     private fun refreshBranches() {
+        refreshPreview()
         val selected = available.selectedValue
         availableModel.clear()
         branches.filter { it != baseBranch && it !in excluded && !layerModel.contains(it) && it.contains(search.text.trim(), true) }.forEach(availableModel::addElement)

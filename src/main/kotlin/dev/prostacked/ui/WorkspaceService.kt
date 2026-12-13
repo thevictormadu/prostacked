@@ -105,7 +105,11 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
     private fun edt(block: () -> Unit) { if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) block() } }
     fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
-    fun message(text: String) = change { it.copy(message = text) }
+    @Volatile private var stackTerminal: StackOperationTerminal? = null
+    fun message(text: String) {
+        stackTerminal?.append(text)
+        change { it.copy(message = text) }
+    }
     fun attachReviewContext(repo: Repository, pr: Int, path: Path) {
         runTask("Attaching AI review context", false, { token ->
             ReviewAttachment.read(path).also { token.check() }
@@ -158,23 +162,33 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (state.busy) return
         val repo = state.repository
         var paused = false
+        val terminal = repo?.let { StackOperationTerminal.open(project, it.root, label) }
+        stackTerminal = terminal
         change { it.copy(stackFeedback = null) }
         runTask(label, false, { token ->
             try {
+                if (!demo && repo != null && label != "Restoring stack modification") check(!StackModification(repo, runner).interrupted()) {
+                    "Restore the interrupted modification from More stack actions before running another stack operation."
+                }
                 if (!demo && needsStackCli && repo != null) check(stackGateway(repo).available()) {
                     "Stack authoring needs the gh-stack extension. Run gh extension install github/gh-stack, then retry this action."
                 }
-                work(token)
+                runner.withStderr({ terminal?.append(it) }) { work(token) }
             } finally {
                 paused = !demo && repo != null && stack != null && runCatching { stackRebaseInProgress(git(repo), stack) }.getOrDefault(false)
             }
         }, notifyOutcome = false, failed = { error ->
-            reportStackFeedback(stackFailureFeedback(label, error, paused).copy(repository = repo?.slug.orEmpty(), stack = stack))
+            val feedback = stackFailureFeedback(label, error, paused).copy(repository = repo?.slug.orEmpty(), stack = stack)
+            terminal?.finish("${feedback.title}\n${feedback.detail}\n${feedback.output}")
+            stackTerminal = null
+            reportStackFeedback(feedback)
             if (state.repository == repo) state.stack?.let(::refreshStackDetails)
         }) { value ->
             val feedback = if (value is StackSubmissionResult) stackSubmissionFeedback(value, paused)
                 else if (value is StackRemovalResult) stackRemovalFeedback(value)
                 else stackSuccessFeedback(label, (value as? String).orEmpty(), paused)
+            terminal?.finish("${feedback.title}\n${feedback.detail}\n${feedback.output}")
+            stackTerminal = null
             reportStackFeedback(feedback.copy(repository = repo?.slug.orEmpty(), stack = stack))
             done(value)
         }
@@ -473,7 +487,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (demo) {
             val details = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
                 val pr = state.pulls.firstOrNull { it.number == layer.pr }
-                StackLayerDetails(layer, pr?.draft, 12 + index * 9, index, pr?.checksStatus.orEmpty(), index == 0)
+                StackLayerDetails(layer, pr?.draft, 12 + index * 9, index, pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1))
             }, state.branch, rebaseInProgress = stack == DemoData.pausedStack && demoRecoveryPaused,
                 pausedBranch = "demo/rebase-recovery".takeIf { stack == DemoData.pausedStack && demoRecoveryPaused })
             change { it.copy(stackDetails = details, stackDetailsError = null) }; return
@@ -978,6 +992,6 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }
     }
     fun dismissAssessment(threadId: String) { change { it.copy(assessments = it.assessments - threadId) } }
-    override fun dispose() { cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
+    override fun dispose() { stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
     companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
 }

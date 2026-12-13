@@ -32,8 +32,9 @@ internal class ComposeDialog(private val service: WorkspaceService, private var 
     }
     override fun createCenterPanel(): JComponent {
         val tabs = JTabbedPane().apply { addTab("Markdown", JBScrollPane(text)); addTab("Preview", JBScrollPane(preview)) }
-        return JPanel(BorderLayout()).apply {
-            preferredSize = Dimension(700, 420)
+        return JPanel(BorderLayout(0, com.intellij.util.ui.JBUI.scale(10))).apply {
+            border = com.intellij.util.ui.JBUI.Borders.empty(8)
+            preferredSize = com.intellij.util.ui.JBUI.size(580, 420)
             add(prose("Autosaved privately. Choose drafts in Submit review."), BorderLayout.NORTH)
             add(tabs)
         }
@@ -68,8 +69,9 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
                     else done(Result.failure(IllegalStateException("Reopen this PR before changing a comment.")))
                 }).also { commentCards.add(it) }
         }.toTypedArray(), assessment)
-        return JPanel(BorderLayout()).apply {
-            preferredSize = Dimension(760, 520)
+        return JPanel(BorderLayout(0, com.intellij.util.ui.JBUI.scale(10))).apply {
+            border = com.intellij.util.ui.JBUI.Borders.empty(8)
+            preferredSize = com.intellij.util.ui.JBUI.size(580, 520)
             add(JBScrollPane(body))
             add(column(row(button("Reply") { ComposeDialog(service, service.newDraft(DraftKind.REPLY, "", thread = thread)).show() },
                 button("Analyze") { service.analyze(listOf(thread)) },
@@ -90,7 +92,14 @@ internal fun reanchor(service: WorkspaceService, draft: ReviewDraft) {
     val side = JComboBox(DiffSide.entries.toTypedArray()).apply { selectedItem = draft.anchor?.side }
     val start = JSpinner(SpinnerNumberModel(draft.anchor?.startLine ?: 1, 1, Int.MAX_VALUE, 1))
     val end = JSpinner(SpinnerNumberModel(draft.anchor?.endLine ?: 1, 1, Int.MAX_VALUE, 1))
-    if (FormDialog(service.project, "Recheck comment location", column(prose(draft.body), files, row(side, JBLabel("Start"), start, JBLabel("End"), end)), "Save location").showAndGet()) {
+    val panel = JPanel(com.intellij.ui.components.panels.VerticalLayout(com.intellij.util.ui.JBUI.scale(12))).apply {
+        preferredSize = com.intellij.util.ui.JBUI.size(560, 320)
+        add(dialogParagraph("Choose the changed file and line range for this draft."))
+        add(JBScrollPane(prose(draft.body)).apply { preferredSize = com.intellij.util.ui.JBUI.size(540, 120) })
+        add(dialogField("Changed file", files))
+        add(row(dialogField("Diff side", side), dialogField("Start line", start), dialogField("End line", end)))
+    }
+    if (FormDialog(service.project, "Recheck comment location", panel, "Save location").showAndGet()) {
         runCatching {
             val file = files.selectedItem as ChangedFile
             val anchor = LineAnchor(snapshot.pr.headSha, file.path, side.selectedItem as DiffSide, start.value as Int, end.value as Int)

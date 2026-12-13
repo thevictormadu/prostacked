@@ -28,6 +28,7 @@ internal fun fileReviewComments(service: WorkspaceService, threads: List<ReviewT
                         val ai = comment.isCopilotReview || hasKnownAiOrigin(comment, drafts)
                         val card = PublishedReviewCommentCard(comment, null, null, ai,
                             listOf(ActionLink("View on GitHub").apply {
+                                icon = com.intellij.icons.AllIcons.Vcs.Vendors.Github
                                 isEnabled = comment.url.startsWith("https://")
                                 addActionListener { BrowserUtil.browse(comment.url) }
                             }), { background }, service.state.account,

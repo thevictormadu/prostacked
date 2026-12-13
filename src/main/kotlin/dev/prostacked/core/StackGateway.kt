@@ -30,6 +30,7 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         requireCurrent(stack)
         runner.run(repo.root, listOf("gh", "stack", "add", branch), cancellation = cancel, onLine = progress).checkedStackOutput("Add stack layer")
     }
+    fun validateModify(stack: PrStack) { git.ensureClean(); requireCurrent(stack) }
     private fun requireCurrent(stack: PrStack) {
         val actual = JsonParser.parseString(current()).asJsonObject
         require(actual.str("trunk") == stack.base && actual.items("branches").map { it.str("name") } == stack.layers.map { it.branch }) {

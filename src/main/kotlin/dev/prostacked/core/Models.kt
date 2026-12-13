@@ -61,7 +61,7 @@ data class ReviewDraft(
     val publishedBody get() = "$body\n\n$marker"
 }
 data class StackLayer(val branch: String, val pr: Int?, val state: String = "local", val title: String = "")
-data class PrStack(val number: Int?, val base: String, val layers: List<StackLayer>) {
+data class PrStack(val number: Int?, val base: String, val layers: List<StackLayer>, val locallyModified: Boolean = false) {
     override fun toString() = "${number?.let { "Stack #$it" } ?: "Local stack"} · ${layers.firstOrNull()?.branch.orEmpty()} → ${layers.lastOrNull()?.branch.orEmpty()}"
 }
 data class CheckResult(val name: String, val status: String, val conclusion: String,

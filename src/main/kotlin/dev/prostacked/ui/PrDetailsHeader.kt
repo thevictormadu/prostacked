@@ -18,7 +18,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
         font = font.deriveFont(Font.BOLD, font.size2D + 2)
         minimumSize = Dimension(0, preferredSize.height)
     }
-    private val number = ActionLink("").apply { toolTipText = "View in browser"; addActionListener { openBrowser() } }
+    private val number = ActionLink("").apply { icon = AllIcons.Vcs.Vendors.Github; toolTipText = "View on GitHub"; addActionListener { openBrowser() } }
     private val badge = PullRequestStateBadge()
     private val head = object : JBLabel() { override fun getMaximumSize(): Dimension = preferredSize }.apply {
         putClientProperty("html.disable", true)

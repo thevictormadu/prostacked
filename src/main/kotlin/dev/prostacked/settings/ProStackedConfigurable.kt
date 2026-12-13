@@ -3,7 +3,7 @@ package dev.prostacked.settings
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.options.SearchableConfigurable
-import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
@@ -12,7 +12,7 @@ import java.nio.file.Path
 import java.time.Duration
 import javax.swing.*
 
-class ProStackedConfigurable(private val project: Project) : SearchableConfigurable {
+class ProStackedConfigurable : SearchableConfigurable {
     private var panel: JComponent? = null
     private val gh = JBTextField(); private val git = JBTextField()
     private val aiSettings = AiProviderSettingsPanel()
@@ -44,7 +44,7 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
         disposed = false
         return panel ?: JBTabbedPane().apply {
             addTab("Tools & connection", form {
-                note("Tool paths and AI provider settings apply to this machine. Leave paths blank to discover installed tools.")
+                note("All settings on this page apply to all projects. Tool paths are specific to this machine. Leave paths blank to discover installed tools.")
                 row("GitHub CLI executable", gh); row("Git executable", git)
                 note("Manual review uses Git and GitHub CLI. Sign in with gh auth login. Stack authoring and AI are optional.")
                 row("Optional AI provider", aiSettings)
@@ -56,7 +56,7 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
                 note("AI actions send code to the selected provider. Reviews create unpublished comments. Publishing remains an explicit action. No access tokens are stored here.")
             })
             addTab("Review focus", form {
-                note("Review preferences apply to this project and are included in review, feedback analysis and fix prompts.")
+                note("Review preferences apply to all projects and are included in review, feedback analysis and fix prompts.")
                 row("Review scope", scope)
                 row("Instruction files", projectInstructions); row("", homeInstructions)
                 note("Include coding guidance from AGENTS.md, AGENTS.override.md, CLAUDE.md, copilot-instructions.md, .github/copilot-instructions.md and project .github/instructions/*.instructions.md. Home context also checks ~/.codex (or CODEX_HOME) and ~/.copilot. Enabled files are sent to the selected AI provider; no home-folder scan is performed.")
@@ -84,7 +84,7 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
         formatting.selected(), naming.text, comments.selected(), dependencies.selected(), annotations.selected(),
         parameters.int(), methodLines.int(), fileLines.int(), nesting.int(), complexity.int(), lineWidth.int(), instructions.text,
         projectInstructions.isSelected, homeInstructions.isSelected)
-    override fun isModified() = panel != null && runCatching { tools() != ProStackedToolSettings.get().state || preferences() != ProStackedReviewSettings.get(project).state }.getOrDefault(true)
+    override fun isModified() = panel != null && runCatching { tools() != ProStackedToolSettings.get().state || preferences() != ProStackedReviewSettings.get().state }.getOrDefault(true)
     override fun apply() {
         try {
             val toolState = tools(); val reviewState = preferences()
@@ -92,13 +92,13 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
             val runner = ProcessRunner { toolState.overrides() }
             toolState.overrides().keys.filter { it in setOf("gh", "git", toolState.provider.executable) }.forEach(runner::executable)
             ProStackedToolSettings.get().loadState(toolState)
-            ProStackedReviewSettings.get(project).loadState(reviewState)
+            ProStackedReviewSettings.get().loadState(reviewState)
         } catch (e: Exception) { throw ConfigurationException(e.message ?: "Invalid ProStacked settings") }
     }
     override fun reset() {
         val t = ProStackedToolSettings.get().state
         gh.text = t.ghPath; git.text = t.gitPath; aiSettings.load(t)
-        val r = ProStackedReviewSettings.get(project).state
+        val r = ProStackedReviewSettings.get().state
         architecture.selectedItem = r.architecture; boundaries.text = r.boundaries; scope.selectedItem = r.scope
         correctness.isSelected = r.correctness; security.isSelected = r.security; tests.isSelected = r.tests
         maintainability.isSelected = r.maintainability; performance.isSelected = r.performance; compatibility.isSelected = r.compatibility
@@ -110,13 +110,13 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
     }
     private fun checkConnection(button: JButton) {
         val state = tools()
+        val project = ProjectManager.getInstance().openProjects.firstOrNull { !it.isDisposed }
+        val root = Path.of(project?.basePath ?: System.getProperty("user.home"))
         button.isEnabled = false; connectionStatus.text = "Checking installed tools and GitHub sign-in…"
         button.icon = com.intellij.ui.AnimatedIcon.Default.INSTANCE
         button.disabledIcon = button.icon
         ApplicationManager.getApplication().executeOnPooledThread {
             val runner = ProcessRunner { state.overrides() }
-            val root = dev.prostacked.ui.WorkspaceService.get(project).state.repository?.root
-                ?: Path.of(project.basePath ?: System.getProperty("user.home"))
             fun checkTool(label: String, vararg args: String): Pair<Boolean, String> {
                 val result = runCatching { runner.run(root, args.toList(), timeout = Duration.ofSeconds(20)) }.getOrNull()
                 val ready = result?.code == 0
@@ -131,17 +131,17 @@ class ProStackedConfigurable(private val project: Project) : SearchableConfigura
                 return ready to "$label: $detail"
             }
             val required = listOf(checkTool("Git", "git", "--version"), checkTool("GitHub CLI", "gh", "--version"),
-                checkTool("GitHub account", "gh", "api", "user", "--jq", ".login"),
-                checkTool("Repository", "gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"))
+                checkTool("GitHub account", "gh", "api", "user", "--jq", ".login")) +
+                if (project == null) emptyList() else listOf(checkTool("Repository", "gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"))
             val summary = if (required.all { it.first }) "Manual review ready" else "Manual review needs setup"
             val manual = (listOf(summary) + required.map { it.second }).joinToString("\n")
             SwingUtilities.invokeLater {
-                if (!disposed && !project.isDisposed) connectionStatus.text = "$manual\nChecking optional tools…"
+                if (!disposed && project?.isDisposed != true) connectionStatus.text = "$manual\nChecking optional tools…"
             }
             val stacks = checkTool("Stacks", "gh", "stack", "--help").second
             val ai = checkTool(state.provider.label, state.provider.executable, "--version").second
             SwingUtilities.invokeLater {
-                if (!disposed && !project.isDisposed) {
+                if (!disposed && project?.isDisposed != true) {
                     connectionStatus.text = "$manual\nOptional capabilities\n$stacks\n$ai\nModel access is checked when you run an AI action."
                     button.isEnabled = true
                     button.icon = null; button.disabledIcon = null

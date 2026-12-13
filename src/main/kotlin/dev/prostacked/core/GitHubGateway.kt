@@ -218,6 +218,10 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     }
     fun createPull(repo: Repository, head: String, base: String, title: String, body: String, draft: Boolean) =
         pr(api("repos/${repo.slug}/pulls", "POST", objectOf("head" to head, "base" to base, "title" to title, "body" to body, "draft" to draft)).obj())
+    fun branches(repo: Repository): List<String> =
+        pages("repos/${repo.slug}/branches").map { it.str("name") }.sorted()
+    fun changePullBase(repo: Repository, number: Int, base: String) =
+        api("repos/${repo.slug}/pulls/$number", "PATCH", objectOf("base" to base))
     fun updatePull(repo: Repository, number: Int, title: String, body: String, base: String) =
         api("repos/${repo.slug}/pulls/$number", "PATCH", objectOf("title" to title, "body" to body, "base" to base))
     fun viewed(pr: PullRequest, path: String, viewed: Boolean) = graphql("mutation(\$id:ID!,\$path:String!){${if (viewed) "markFileAsViewed" else "unmarkFileAsViewed"}(input:{pullRequestId:\$id,path:\$path}){pullRequest{id}}}", objectOf("id" to pr.nodeId, "path" to path))

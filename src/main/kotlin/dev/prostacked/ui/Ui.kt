@@ -16,19 +16,20 @@ internal fun column(vararg components: java.awt.Component) = JPanel().apply {
     layout = BoxLayout(this, BoxLayout.Y_AXIS); components.forEach { if (it is JComponent) it.alignmentX = 0f; add(it) }
 }
 internal fun prose(value: String, editable: Boolean = false) = JBTextArea(value).apply {
+    font = UIManager.getFont("Label.font")
     isEditable = editable; lineWrap = true; wrapStyleWord = true; border = JBUI.Borders.empty(8)
     if (!editable) { isOpaque = false; caretPosition = 0 }
 }
 internal fun padded(component: JComponent) = JPanel(BorderLayout()).apply { border = JBUI.Borders.empty(10); add(component) }
 internal class FormDialog(project: Project, titleText: String, private val content: JComponent, ok: String = "Continue") : DialogWrapper(project) {
     init { title = titleText; setOKButtonText(ok); init() }
-    override fun createCenterPanel(): JComponent = content
+    override fun createCenterPanel(): JComponent = standardDialogPanel(content)
 }
 internal fun showText(project: Project, title: String, body: String) {
     FormDialog(project, title, JBScrollPane(prose(body)).apply { preferredSize = java.awt.Dimension(760, 480) }, "Done").show()
 }
 internal fun confirm(project: Project, title: String, text: String, action: String): Boolean =
-    FormDialog(project, title, JBScrollPane(prose(text)).apply { preferredSize = java.awt.Dimension(600, 250) }, action).showAndGet()
+    FormDialog(project, title, OperationDialogPanel(text), action).showAndGet()
 
 /** Shared, text-colored navigation control for returning to a parent page. */
 internal fun backButton(text: String, action: () -> Unit) = button(text, action).apply {
@@ -48,4 +49,8 @@ internal fun backButton(text: String, action: () -> Unit) = button(text, action)
 internal fun backNavigationRow(back: JComponent) = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
     isOpaque = false
     add(back)
+}
+
+internal fun standardDialogPanel(content: JComponent): JComponent = padded(content).apply {
+    preferredSize = preferredSize.apply { width = JBUI.scale(580) }
 }

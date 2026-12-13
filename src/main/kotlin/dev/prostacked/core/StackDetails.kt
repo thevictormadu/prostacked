@@ -6,7 +6,7 @@ import java.time.Duration
 
 /** Layers are stored bottom-to-top; the UI displays the reverse with the base at the bottom. */
 data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, val additions: Int? = null,
-    val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null)
+    val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null)
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
     val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null)
 
@@ -72,7 +72,7 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val numbers = stack.layers.mapNotNull { it.pr }.distinct()
         val response = runCatching {
             if (numbers.isEmpty()) objectOf() else {
-                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft additions deletions commits(last:1){nodes{commit{statusCheckRollup{state}}}}}" }
+                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
                 GitHubGateway(repo.root, runner).graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
                     objectOf("owner" to repo.owner, "name" to repo.name)).child("repository")
             }
@@ -94,9 +94,14 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
                 runCatching { git.raw("diff", "--numstat", "refs/heads/$parent...refs/heads/${layer.branch}").lineSequence()
                     .map { it.split('\t') }.filter { it.size >= 3 }.fold(0 to 0) { sum, row -> (sum.first + (row[0].toIntOrNull() ?: 0)) to (sum.second + (row[1].toIntOrNull() ?: 0)) } }.getOrNull()
             } else null
+            val localCounts = if (layer.branch in local && parent in local) runCatching {
+                git.layerCounts("refs/heads/$parent", "refs/heads/${layer.branch}", token)
+            }.getOrNull() else null
+            val counts = localCounts ?: if (pr != null && pr.has("changedFiles") && pr.child("commits").has("totalCount"))
+                StackLayerCounts(pr.int("changedFiles"), pr.child("commits").int("totalCount")) else null
             StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = pr?.str("state")?.lowercase() ?: layer.state),
                 pr?.bool("isDraft"), stats?.first, stats?.second,
-                pr?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(), needsRebase)
+                pr?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(), needsRebase, counts)
         }
         token.check()
         val recovery = stackRebaseBranch(git, stack)

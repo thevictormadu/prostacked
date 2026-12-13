@@ -69,7 +69,7 @@ internal class AiReviewContextDialog(
     }
     override fun getPreferredFocusedComponent() = context
     override fun createCenterPanel(): JComponent = JPanel(BorderLayout(0, JBUI.scale(10))).apply {
-        preferredSize = Dimension(JBUI.scale(560), JBUI.scale(260))
+        preferredSize = Dimension(JBUI.scale(580), JBUI.scale(260))
         add(JBLabel("Add instructions or reference links (optional)"), BorderLayout.NORTH)
         add(JBScrollPane(context))
         add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {

@@ -36,15 +36,6 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         background = JBColor(0xE9F0FD, 0x253756); border = JBUI.Borders.empty(10)
     }
     private val note = JBLabel()
-    private val feedbackTitle = JBLabel()
-    private val feedbackBody = prose("").apply { border = JBUI.Borders.empty(); rows = 3 }
-    private val feedback = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-        border = JBUI.Borders.compound(JBUI.Borders.customLine(JBColor.border()), JBUI.Borders.empty(8))
-        add(feedbackTitle, BorderLayout.NORTH); add(feedbackBody)
-        add(row(ActionLink("View details").apply { addActionListener {
-            service.state.stackFeedback?.let { showText(service.project, it.title, it.detail + "\n\n" + it.output) }
-        } }, ActionLink("Open local changes") { service.openLocalChanges() }, ActionLink("Dismiss").apply { addActionListener { service.change { it.copy(stackFeedback = null) } } }), BorderLayout.SOUTH)
-    }
     private val continueRebase = ActionLink("Continue rebase").apply {
         autoHideOnDisable = false; addActionListener { service.state.stack?.let { actions.operation(it, "continue") } }
     }
@@ -113,7 +104,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 add(toolbar.component)
             }, BorderLayout.NORTH)
             add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(8))).apply {
-                border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(feedback); add(recovery); add(notice)
+                border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(recovery); add(notice)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
@@ -157,6 +148,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         val legacy = WorkspaceActions(service)
         val layer = list.selectedValue?.details?.layer
         popup("Stack actions", listOf(
+            Triple("Restore interrupted modification…", !service.state.busy && service.state.repository?.let { java.nio.file.Files.isRegularFile(service.git(it).commonDir().resolve("prostacked-modify.json")) } == true) { legacy.restoreStackModification() },
+            Triple("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
             Triple("Merge through selected layer…", canOperate() && layer?.pr != null) { layer?.pr?.let { legacy.mergeStack(stack, it) } },
             Triple("Continue rebase", !service.state.busy && rebasePaused()) { actions.operation(stack, "continue") },
             Triple("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") },
@@ -182,18 +175,6 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         progress.text = (if (state.busy) state.message else state.stackDetailsError).orEmpty().lineSequence().firstOrNull().orEmpty()
         progress.toolTipText = if (state.busy) state.message else state.stackDetailsError
         progress.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else AllIcons.General.Error
-        val outcome = state.stackFeedback?.takeIf { it.repository == state.repository?.slug && it.stack?.let { original -> sameStack(original, stack) } == true }
-        feedback.isVisible = outcome != null
-        if (outcome != null) {
-            feedbackTitle.text = if (service.demo) "Demo: ${outcome.title}" else outcome.title
-            feedbackTitle.icon = when (outcome.kind) {
-                StackFeedbackKind.INFORMATION -> AllIcons.General.Information
-                StackFeedbackKind.WARNING -> AllIcons.General.Warning
-                StackFeedbackKind.ERROR -> AllIcons.General.Error
-            }
-            feedbackBody.text = outcome.detail + if (service.demo) "\nNo Git or GitHub changes were made." else ""
-            feedbackBody.caretPosition = 0
-        }
         recovery.isVisible = rebasePaused()
         if (recovery.isVisible) recoveryMessage.text = "Stack rebase paused on ${details?.pausedBranch ?: state.branch}. Current checkout: ${state.branch}. Resolve and stage conflicts before continuing."
         continueRebase.isEnabled = !state.busy; abortRebase.isEnabled = !state.busy

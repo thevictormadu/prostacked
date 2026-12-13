@@ -78,7 +78,8 @@ private fun summaryActivityItem(event: PullRequestActivity) = JPanel(BorderLayou
             isOpaque = false
             add(summaryText(event.title))
             if (event.body.isNotBlank()) add(summaryMarkdown(event.body).apply { border = JBUI.Borders.empty() })
-            if (event.url.startsWith("https://")) add(ActionLink("View on GitHub").apply { addActionListener { BrowserUtil.browse(event.url) } })
+            if (event.url.startsWith("https://")) add(ActionLink("View on GitHub").apply {
+                                icon = com.intellij.icons.AllIcons.Vcs.Vendors.Github; addActionListener { BrowserUtil.browse(event.url) } })
         })
     })
 }

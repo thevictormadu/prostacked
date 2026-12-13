@@ -17,11 +17,21 @@ class WorkspaceCache(private val directory: Path) {
         try { Files.move(temporary, path(repo.root), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
         catch (_: java.nio.file.AtomicMoveNotSupportedException) { Files.move(temporary, path(repo.root), StandardCopyOption.REPLACE_EXISTING) }
     }
-    fun mergeStacks(remote: List<PrStack>, local: List<PrStack>): List<PrStack> = remote.map { stack ->
-        val pending = local.firstOrNull { it.number == stack.number && stack.number != null }?.layers.orEmpty()
-            .filter { it.pr == null && stack.layers.none { remoteLayer -> remoteLayer.branch == it.branch } }
-        stack.copy(layers = stack.layers + pending)
-    } + local.filter { candidate ->
-        candidate.number == null && remote.none { r -> r.layers.any { rl -> candidate.layers.any { it.branch == rl.branch } } }
+    fun mergeStacks(remote: List<PrStack>, local: List<PrStack>): List<PrStack> {
+        val matched = mutableSetOf<PrStack>()
+        fun sameLayout(a: PrStack, b: PrStack) = a.base == b.base && a.layers.map { it.branch } == b.layers.map { it.branch }
+        return remote.map { stack ->
+            val candidate = local.firstOrNull { it.locallyModified && sameLayout(it, stack) }
+                ?: local.firstOrNull { it.number == stack.number && stack.number != null }
+            if (candidate != null) matched.add(candidate)
+            if (candidate?.locallyModified == true && !sameLayout(candidate, stack)) candidate
+            else {
+                val pending = candidate?.layers.orEmpty().filter { it.pr == null && stack.layers.none { remoteLayer -> remoteLayer.branch == it.branch } }
+                stack.copy(layers = stack.layers + pending)
+            }
+        } + local.filter { candidate ->
+            candidate !in matched && (candidate.locallyModified || candidate.number == null &&
+                remote.none { r -> r.layers.any { rl -> candidate.layers.any { it.branch == rl.branch } } })
+        }
     }
 }

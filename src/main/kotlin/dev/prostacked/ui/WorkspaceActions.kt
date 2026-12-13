@@ -93,6 +93,41 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         reviewPopup = popup
         if (anchor?.isShowing == true) popup.showUnderneathOf(anchor) else popup.showInFocusCenter()
     }
+    fun changeBase() {
+        val repo = service.state.repository ?: return
+        val pr = service.state.snapshot?.pr ?: return
+        val account = service.state.account
+        fun current() = !project.isDisposed && !service.state.busy && !service.state.offline && !service.demo &&
+            service.state.repository == repo && service.state.account == account && service.state.snapshot?.pr == pr && pr.state == "open"
+        if (!current()) return
+        service.task("Loading base branches", { _ -> service.github(repo).branches(repo) }) { branches ->
+            if (!current()) return@task
+            val choices = branches.filter { it != pr.base && (pr.headRepository != repo.slug || it != pr.head) }
+            if (choices.isEmpty()) { service.message("No other base branches are available."); return@task }
+            val picker = SearchableBranchComboBox(choices)
+            picker.accessibleContext.accessibleName = "New base branch"
+            val panel = OperationDialogPanel("Choose the branch this pull request should merge into.",
+                facts = listOf("Pull request" to "#${pr.number} · ${pr.title}", "Current base" to pr.base),
+                choice = "New base" to picker)
+            fun updateCommand() = panel.updateCommand(listOf("gh", "pr", "edit", pr.number.toString(), "--repo", repo.slug, "--base", picker.selectedItem as String))
+            picker.addActionListener { updateCommand() }; updateCommand()
+            val baseDialog = object : com.intellij.openapi.ui.DialogWrapper(project) {
+                init { title = "Change PR base"; setOKButtonText("Change base"); init() }
+                override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
+                override fun getPreferredFocusedComponent(): JComponent = picker
+            }
+            val accepted = try { baseDialog.showAndGet() } finally { picker.hidePopup() }
+            if (!accepted || !current()) return@task
+            val base = picker.selectedItem as String
+            service.guarded("Changing PR base") { repository, snapshot, _ ->
+                check(snapshot.pr == pr) { "The pull request changed. Reopen Change base." }
+                val api = service.github(repository)
+                val latest = api.pull(repository, pr.number)
+                check(latest.state == "open" && latest.base == pr.base) { "The PR base or state changed. Refresh and try again." }
+                api.changePullBase(repository, pr.number, base)
+            }
+        }
+    }
     fun postPullRequest() {
         val state = service.state
         if (state.busy || state.offline || state.snapshot?.pr?.let { it.state == "open" && it.draft } != true) return
@@ -146,7 +181,13 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val stack = service.state.stacks.firstOrNull { it.layers.any { l -> l.pr == snapshot.pr.number } }
         if (stack != null) { mergeStack(stack, snapshot.pr.number); return }
         val method = JComboBox(arrayOf("squash", "merge", "rebase"))
-        if (FormDialog(project, "Merge PR #${snapshot.pr.number}", column(prose("Merge ${snapshot.pr.title}? Repository protections apply. A required merge queue may enqueue the PR instead."), method), "Merge").showAndGet())
+        val panel = OperationDialogPanel("Merge this pull request into its base branch. Repository protections apply; a required merge queue may enqueue it instead.",
+            listOf("Pull request" to "#${snapshot.pr.number} · ${snapshot.pr.title}", "From" to snapshot.pr.head, "Into" to snapshot.pr.base),
+            choice = "Merge method" to method, service = service)
+        fun updateCommand() = panel.updateCommand(listOf("gh", "pr", "merge", snapshot.pr.number.toString(),
+            "--repo", requireNotNull(service.state.repository).slug, "--${method.selectedItem}", "--match-head-commit", snapshot.pr.headSha))
+        method.addActionListener { updateCommand() }; updateCommand()
+        if (FormDialog(project, "Merge PR #${snapshot.pr.number}", panel, "Merge pull request").showAndGet())
             service.guarded("Merging PR") { repo, s, _ -> service.github(repo).merge(repo, s.pr, method.selectedItem as String) }
     }
     fun moreActions(anchor: () -> JComponent?): DefaultActionGroup {
@@ -186,6 +227,10 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         item("Merge pull request…", "Preview merging this PR or its stack.", available = { it.mergeActionBlockedReason() == null }) { merge() }
         item("Open on GitHub", "View this pull request in your browser.", AllIcons.Vcs.Vendors.Github,
             available = { it.snapshot?.pr?.url?.isNotBlank() == true }) { BrowserUtil.browse(it.pr.url) }
+        item("Copy PR URL", "Copy this pull request's URL to the clipboard.", AllIcons.Actions.Copy,
+            available = { it.snapshot?.pr?.url?.isNotBlank() == true }) {
+            com.intellij.openapi.ide.CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(it.pr.url))
+        }
         group.addSeparator()
         item("Close PR…", "Close the pull request without merging it.", available = { !it.busy && !it.offline && it.snapshot?.pr?.state == "open" }) { snapshot ->
             val repository = service.state.repository
@@ -211,6 +256,87 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         service.change { it.copy(creatingPr = true, reviewDetails = false) }
     }
     fun createStack() = StackWorkspaceActions(service).create()
+    fun openStackFromGitHub() {
+        val repo = service.state.repository ?: return
+        if (service.state.busy || service.state.offline || service.demo) return
+        service.task("Finding GitHub stacks", { _ -> service.stackGateway(repo).remote() }) { stacks ->
+            if (service.state.repository != repo) return@task
+            if (stacks.isEmpty()) { service.message("No stacks found on GitHub for ${repo.slug}."); return@task }
+            val choices = JComboBox(stacks.toTypedArray()).apply {
+                setRenderer { list, value, index, selected, focus ->
+                    DefaultListCellRenderer().getListCellRendererComponent(list,
+                        value?.let { "Stack #${it.number} · ${it.layers.lastOrNull()?.branch}" }, index, selected, focus)
+                }
+            }
+            val panel = OperationDialogPanel(
+                "Fetch the stack branches and check out its top layer. Your working tree must be clean.",
+                listOf("Repository" to repo.slug), choice = "Stack" to choices)
+            fun updateCommand() { (choices.selectedItem as? PrStack)?.layers?.lastOrNull()?.let {
+                panel.updateCommand(listOf("gh", "stack", "checkout", it.branch))
+            } }
+            choices.addActionListener { updateCommand() }; updateCommand()
+            if (!FormDialog(project, "Open stack from GitHub", panel, "Open stack").showAndGet()) return@task
+            val stack = choices.selectedItem as? PrStack ?: return@task
+            if (service.state.repository != repo || service.state.busy) return@task
+            saveWorkspaceDocuments()
+            service.stackTask("Opening stack from GitHub", { token ->
+                service.stackGateway(repo).checkout(stack.layers.last(), token)
+                service.git(repo).branch()
+            }, stack = stack) { branch -> service.rememberStack(stack, branch); service.openStack(stack) }
+        }
+    }
+    fun modifyStack(stack: PrStack) {
+        val repo = service.state.repository ?: return
+        if (service.state.busy || service.state.offline || service.demo) return
+        val backend = StackModification(repo, service.runner)
+        service.task("Loading stack editor", { _ -> backend.snapshot(stack) }) { snapshot ->
+            if (service.state.repository != repo) return@task
+            var editorDialog: com.intellij.openapi.ui.DialogWrapper? = null
+            val panel = StackModifyPanel(snapshot, backend) { enabled -> editorDialog?.setOKActionEnabled(enabled) }
+            val dialog = object : com.intellij.openapi.ui.DialogWrapper(project) {
+                init { title = "Modify stack"; setOKButtonText("Apply changes"); init(); setOKActionEnabled(false) }
+                override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
+            }
+            editorDialog = dialog
+            val accepted = try { dialog.showAndGet() } finally { panel.close() }
+            if (!accepted || service.state.repository != repo || service.state.busy) return@task
+            saveWorkspaceDocuments()
+            service.stackTask("Modifying stack", { token -> backend.apply(snapshot, panel.plan, token, service::message) }, stack, needsStackCli = false) { updated ->
+                service.rememberStack(updated, service.git(repo).branch()); service.openStack(updated)
+            }
+        }
+    }
+    fun restoreStackModification() {
+        val repo = service.state.repository ?: return
+        if (!confirm(project, "Restore interrupted modification", "Restore the stack's original branches and local tracking from the saved recovery data?", "Restore stack")) return
+        service.stackTask("Restoring stack modification", { _ -> StackModification(repo, service.runner).restoreInterrupted() }, needsStackCli = false) { service.refresh() }
+    }
+    fun createStackFromPull(pr: PullRequest, parent: PullRequest) {
+        val repo = service.state.repository ?: return
+        if (service.state.busy || service.state.offline || service.demo) return
+        if (!canSuggestStack(repo.slug, pr, parent, service.state.stacks)) return
+        service.task("Finding dependent pull requests", { token ->
+            val current = service.github(repo).pull(repo, pr.number)
+            stackPullChain(repo.slug, current) { pull -> token.check(); service.github(repo).pullForBranch(repo, pull.base, pull.number) }
+        }) { chain ->
+            if (service.state.repository != repo || service.state.snapshot?.pr?.number != pr.number) return@task
+            if (chain.any { pull -> service.state.stacks.any { stack -> stack.layers.any { it.pr == pull.number } } }) {
+                service.message("One of these pull requests already belongs to a stack. Open that stack to modify it."); return@task
+            }
+            val preview = PrStack(null, chain.first().base, chain.map { StackLayer(it.head, it.number, it.state, it.title) })
+            if (!FormDialog(project, "Create stack from pull requests", OperationDialogPanel(
+                    "Group these dependent pull requests into a stack on GitHub. Their branches and commits stay unchanged.",
+                    stack = preview, affected = preview.layers.map { it.branch },
+                    command = listOf("gh", "api", "repos/${repo.slug}/stacks", "--method", "POST") +
+                        chain.flatMap { listOf("-F", "pull_requests[]=${it.number}") }, service = service), "Create stack").showAndGet()) return@task
+            if (service.state.repository != repo || service.state.busy) return@task
+            service.stackTask("Creating stack from pull requests", { _ ->
+                service.stackGateway(repo).link(chain.map { it.number })
+            }, stack = preview, needsStackCli = false) { stack ->
+                service.rememberStack(stack, service.state.branch); service.openStack(stack)
+            }
+        }
+    }
     fun localStack() {
         if (service.demo) { service.state.stacks.firstOrNull()?.let(service::openStack); return }
         service.task("Reading current local stack", { _ -> service.stackGateway().current() }) { showText(project, "Current local stack", it) }
@@ -222,7 +348,11 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val method = JComboBox(arrayOf("squash", "merge", "rebase"))
         val index = stack.layers.indexOfFirst { it.pr == through }
         val selected = stack.layers.take(index + 1).filter { it.state != "merged" }
-        if (!FormDialog(project, "Merge stack through #$through", column(prose("This merges or queues these PRs into ${stack.base}:\n${selected.joinToString("\n") { "#${it.pr} ${it.branch}" }}\n\nRepository protections apply to every layer."), method), "Merge selected range").showAndGet()) return
+        val panel = OperationDialogPanel("Merge or queue the selected range into ${stack.base}. Repository protections apply to every layer.",
+            listOf("Repository" to repo.slug, "Through" to "PR #$through"), stack, selected.map { it.branch }, "Merge method" to method, service = service)
+        fun updateCommand() = panel.updateCommand(listOf("gh", "stack", "merge", through.toString(), "--merge-method", method.selectedItem.toString(), "--yes"))
+        method.addActionListener { updateCommand() }; updateCommand()
+        if (!FormDialog(project, "Merge stack through #$through", panel, "Merge selected range").showAndGet()) return
         if (service.demo) { service.stackActionUnavailable("Merging is disabled in the demo. No GitHub changes were made."); return }
         val mergeMethod = method.selectedItem as String
         service.stackTask("Merging stack", { token -> service.stackGateway(repo).mergeThrough(stack, through, token, mergeMethod, service::message) }, stack = stack) { service.refresh() }

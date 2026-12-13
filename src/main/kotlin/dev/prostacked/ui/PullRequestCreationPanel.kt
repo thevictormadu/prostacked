@@ -64,23 +64,36 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     }
     private val commitSubject = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
     private val files = changedFilesTree(service.project, { repository?.root }).apply { isRootVisible = false }
-    private val title = JBTextField().apply { emptyText.text = "Pull request title"; accessibleContext.accessibleName = "Pull request title" }
-    private val description = JBTextArea(7, 0).apply {
+    private val title = JBTextField().apply {
+        emptyText.text = "Pull request title"; accessibleContext.accessibleName = "Pull request title"
+        isOpaque = false; border = JBUI.Borders.empty(4, 0)
+        font = UIManager.getFont("Label.font").deriveFont(Font.BOLD, UIManager.getFont("Label.font").size2D + 2)
+    }
+    private val description = JBTextArea(4, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = UIManager.getFont("Label.font")
-        emptyText.text = "Describe what changed and how it was tested…"; accessibleContext.accessibleName = "Pull request description"
+        isOpaque = false; border = JBUI.Borders.empty(4, 0)
+        emptyText.text = "Description"; accessibleContext.accessibleName = "Pull request description"
     }
     private val generate = JButton(ProStackedIcons.ReviewAi).apply {
         toolTipText = "Generate a description with your selected AI provider"; accessibleContext.accessibleName = "Generate PR description"
         isOpaque = false; isContentAreaFilled = false; isBorderPainted = false
+        margin = JBUI.emptyInsets(); border = JBUI.Borders.empty(4)
+        preferredSize = JBUI.size(28, 28)
+        horizontalAlignment = SwingConstants.CENTER; verticalAlignment = SwingConstants.CENTER
         addActionListener { generateDescription() }
     }
     private val reviewerLink = ActionLink("No reviewers").apply { addActionListener { metadata(this, "Reviewers", options?.reviewers.orEmpty(), reviewers) } }
     private val assigneeLink = ActionLink("Unassigned").apply { addActionListener { metadata(this, "Assignees", options?.assignees.orEmpty(), assignees) } }
     private val labelLink = ActionLink("No labels").apply { addActionListener { metadata(this, "Labels", options?.labels.orEmpty(), labels) } }
-    private val draft = JCheckBox("Create as draft").apply { isOpaque = false; addActionListener { refreshControls() } }
-    private val create = JButton("Create Pull Request").apply {
+    private val createAction = object : AbstractAction("Create Pull Request") {
+        override fun actionPerformed(e: java.awt.event.ActionEvent) = create(false)
+    }
+    private val createDraftAction = object : AbstractAction("Create Draft Pull Request") {
+        override fun actionPerformed(e: java.awt.event.ActionEvent) = create(true)
+    }
+    private val create = JBOptionButton(createAction, arrayOf(createDraftAction)).apply {
         putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
-        addActionListener { create() }
+        optionTooltipText = "Choose how to create the pull request"
     }
     private val retry = ActionLink("Refresh").apply { addActionListener { loadOptions() } }
     private val status = JBTextArea().apply {
@@ -112,24 +125,37 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         }, BorderLayout.NORTH)
         val form = ReviewPage().apply {
             border = JBUI.Borders.empty(12, 0, 0, 0); isOpaque = false
-            add(JBLabel("Title").apply { labelFor = title }); add(title)
-            add(JPanel(BorderLayout()).apply {
-                isOpaque = false; add(JBLabel("Description").apply { labelFor = description }); add(generate, BorderLayout.EAST)
+            add(title)
+            add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(description)
+                add(JPanel(BorderLayout()).apply {
+                    isOpaque = false; add(generate, BorderLayout.NORTH)
+                }, BorderLayout.EAST)
             })
-            add(JBScrollPane(description).apply { preferredSize = JBUI.size(100, 145) })
             add(JSeparator()); add(metadataRow("Reviewers", reviewerLink)); add(metadataRow("Assignees", assigneeLink)); add(metadataRow("Labels", labelLink))
         }
         add(com.intellij.ui.OnePixelSplitter(true, 0.5f).apply {
             firstComponent = JBScrollPane(files).apply { border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 85) }
             secondComponent = JBScrollPane(form).apply {
                 border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 210)
+                isOpaque = false; viewport.isOpaque = false
+                verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER
                 horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+                // Keep trackpad/wheel navigation for shorter panels without painting a bar.
+                isWheelScrollingEnabled = false
+                addMouseWheelListener { event ->
+                    val bar = verticalScrollBar
+                    val step = form.getScrollableUnitIncrement(viewport.viewRect, SwingConstants.VERTICAL, if (event.preciseWheelRotation < 0) -1 else 1)
+                    bar.value += (event.preciseWheelRotation * event.scrollAmount * step).toInt()
+                    event.consume()
+                }
             }
             border = JBUI.Borders.empty()
         })
         add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
             isOpaque = false; border = JBUI.Borders.emptyTop(10)
-            add(JSeparator()); add(draft)
+            add(JSeparator())
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply { isOpaque = false; add(progress, BorderLayout.WEST); add(status); add(cancel, BorderLayout.EAST) })
             add(JPanel(BorderLayout()).apply { isOpaque = false; add(create, BorderLayout.WEST); add(retry, BorderLayout.EAST) })
         }, BorderLayout.SOUTH)
@@ -208,7 +234,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         commits.isEnabled = !busy && preview != null
         commitSubject.text = selected?.subject.orEmpty(); commitSubject.toolTipText = selected?.subject; commitSubject.isVisible = selected != null
         for (control in listOf(baseLink, headLink, reviewerLink, assigneeLink, labelLink)) control.isEnabled = !busy && options != null
-        back.isEnabled = !busy; retry.isEnabled = !busy; draft.isEnabled = !busy
+        back.isEnabled = !busy; retry.isEnabled = !busy
         title.isEditable = !busy; description.isEditable = !busy
         progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
@@ -219,7 +245,9 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         existingPullLink.toolTipText = existingPull?.let { "Open PR #${it.number}: ${it.head} → ${it.base}" }
         existingPullWarning.isVisible = existingPull != null; existingPullLink.isVisible = existingPull != null; existingPullLink.isEnabled = !busy
         create.isEnabled = !busy && !state.offline && duplicateChecked && existingPull == null && request != null && problem == null
-        create.text = if (busy && state.message == "Creating pull request") "Creating…" else if (draft.isSelected) "Create Draft Pull Request" else "Create Pull Request"
+        createAction.isEnabled = create.isEnabled
+        createDraftAction.isEnabled = create.isEnabled
+        create.text = if (busy && state.message == "Creating pull request") "Creating…" else "Create Pull Request"
         create.icon = if (busy && state.message == "Creating pull request") AnimatedIcon.Default.INSTANCE else null
         status.text = when {
             busy -> "${state.message}…"
@@ -261,14 +289,14 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private fun metadata(anchor: JComponent, name: String, choices: List<CreationOption>, chosen: MutableSet<String>) {
         picker(anchor, name, choices, chosen, true) { chosen.clear(); chosen.addAll(it); refreshControls() }
     }
-    private fun request(): PullCreationRequest? = preview?.let { p ->
-        PullCreationRequest(p, title.text, description.text, draft.isSelected,
+    private fun request(asDraft: Boolean = false): PullCreationRequest? = preview?.let { p ->
+        PullCreationRequest(p, title.text, description.text, asDraft,
             options?.reviewers.orEmpty().filter { it.selectionKey() in reviewers },
             options?.assignees.orEmpty().filter { it.selectionKey() in assignees }.map { it.id },
             options?.labels.orEmpty().filter { it.selectionKey() in labels }.map { it.id })
     }
-    private fun create() {
-        val repo = repository ?: return; val request = request() ?: return
+    private fun create(asDraft: Boolean) {
+        val repo = repository ?: return; val request = request(asDraft) ?: return
         if (!create.isEnabled) return
         service.createPullRequest(repo, request, ::reset) { existing ->
             if (current(repo) && head?.name == request.preview.head.name && base?.name == request.preview.base.name) {
@@ -355,7 +383,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private fun reset() {
         existingPull = null; duplicateChecked = false
         options = null; preview = null; displayed = null; lastPreviewedPath = null; base = null; head = null; scheduled = false
-        title.text = ""; description.text = ""; reviewers.clear(); assignees.clear(); labels.clear(); draft.isSelected = false
+        title.text = ""; description.text = ""; reviewers.clear(); assignees.clear(); labels.clear()
     }
     override fun dispose() { disposed = true; popup?.cancel(); unsubscribe() }
 }

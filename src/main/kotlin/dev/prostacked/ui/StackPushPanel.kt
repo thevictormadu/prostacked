@@ -14,11 +14,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
     val readyControls = linkedMapOf<String, JCheckBox>()
     val allReady = ActionLink("All ready").apply { addActionListener { selectAll(true) } }
     val allDrafts = ActionLink("All drafts").apply { addActionListener { selectAll(false) } }
-    val commands = JTextArea().apply {
-        isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = false
-        font = Font(Font.MONOSPACED, Font.PLAIN, 11); foreground = UIUtil.getContextHelpForeground()
-        border = JBUI.Borders.empty(2, 0); cursor = Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR)
-    }
+    val commands = DialogCommandText()
     val readiness get() = readyControls.mapValues { it.value.isSelected }
     init {
         border = JBUI.Borders.empty(4)
@@ -42,7 +38,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
                 addActionListener { refreshCommands() }
             }.also { readyControls[layer.branch] = it } else null
             layers.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                isOpaque = false; preferredSize = JBUI.size(500, 60)
+                isOpaque = false; preferredSize = JBUI.size(500, 80)
                 add(node(first = index == 0, last = false, ready = layer.state == "open" && detail.draft == false), BorderLayout.WEST)
                 add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                     isOpaque = false; border = JBUI.Borders.empty(5, 0, 6, 0)
@@ -66,6 +62,9 @@ internal class StackPushPanel(private val repo: Repository, private val details:
                         foreground = UIUtil.getContextHelpForeground(); font = font.deriveFont(font.size2D - 1)
                         putClientProperty("html.disable", true); toolTipText = layer.title
                     })
+                    add(JBLabel(detail.counts?.text() ?: "File and commit counts unavailable").apply {
+                        foreground = UIUtil.getContextHelpForeground(); font = font.deriveFont(font.size2D - 1)
+                    }, BorderLayout.SOUTH)
                 })
             })
         }
@@ -79,16 +78,12 @@ internal class StackPushPanel(private val repo: Repository, private val details:
         add(JBScrollPane(layers).apply {
             border = JBUI.Borders.empty(); viewport.isOpaque = false; isOpaque = false
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-            preferredSize = JBUI.size(510, (details.layers.size * 60 + 30).coerceAtMost(330))
+            preferredSize = JBUI.size(510, (details.layers.size * 80 + 30).coerceAtMost(330))
         })
         add(JPanel(BorderLayout(0, JBUI.scale(5))).apply {
             isOpaque = false
             validationError()?.let { add(JBLabel(it).apply { foreground = JBColor.RED }, BorderLayout.NORTH) }
-            add(JBScrollPane(commands).apply {
-                isOpaque = false; viewport.isOpaque = false; border = JBUI.Borders.empty()
-                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-                preferredSize = JBUI.size(510, 70)
-            })
+            add(commandPreview(commands))
         }, BorderLayout.SOUTH)
         refreshCommands()
     }

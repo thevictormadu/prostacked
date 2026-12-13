@@ -18,6 +18,12 @@ data class CommandResult(val code: Int, val stdout: String, val stderr: String) 
     }
 }
 open class ProcessRunner(private val executableOverrides: () -> Map<String, String> = { emptyMap() }) {
+    private val stderrListener = ThreadLocal<((String) -> Unit)?>()
+    fun <T> withStderr(listener: (String) -> Unit, work: () -> T): T {
+        val previous = stderrListener.get()
+        stderrListener.set(listener)
+        return try { work() } finally { stderrListener.set(previous) }
+    }
     private val extraPaths = listOf("/opt/homebrew/bin", "/usr/local/bin", "${System.getProperty("user.home")}/.local/bin", "/usr/bin", "/bin")
     fun executable(name: String): String {
         val override = executableOverrides()[name]?.trim().orEmpty()
@@ -44,7 +50,8 @@ open class ProcessRunner(private val executableOverrides: () -> Map<String, Stri
         builder.environment()["PATH"] = (System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator) + extraPaths).distinct().joinToString(java.io.File.pathSeparator)
         val process = builder.start()
         val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "ProStacked process IO").apply { isDaemon = true } }
-        fun capture(stream: java.io.InputStream, notify: Boolean) = pool.submit<String> {
+        val stderrProgress = stderrListener.get()
+        fun capture(stream: java.io.InputStream, listener: ((String) -> Unit)?) = pool.submit<String> {
             val output = StringBuilder()
             stream.reader().use { reader ->
                 val buffer = CharArray(4096); val pending = StringBuilder()
@@ -52,18 +59,18 @@ open class ProcessRunner(private val executableOverrides: () -> Map<String, Stri
                     val count = reader.read(buffer); if (count < 0) break
                     check(output.length + count < 32 * 1024 * 1024) { "Command output exceeded 32 MB. Narrow the operation." }
                     output.append(buffer, 0, count)
-                    if (notify) {
+                    if (listener != null) {
                         pending.append(buffer, 0, count)
                         var newline = pending.indexOf("\n")
-                        while (newline >= 0) { onLine(pending.substring(0, newline)); pending.delete(0, newline + 1); newline = pending.indexOf("\n") }
+                        while (newline >= 0) { listener(pending.substring(0, newline)); pending.delete(0, newline + 1); newline = pending.indexOf("\n") }
                     }
                 }
-                if (notify && pending.isNotEmpty()) onLine(pending.toString())
+                if (listener != null && pending.isNotEmpty()) listener(pending.toString())
             }
             output.toString()
         }
-        val stdout = capture(process.inputStream, true)
-        val stderr = capture(process.errorStream, false)
+        val stdout = capture(process.inputStream, onLine)
+        val stderr = capture(process.errorStream, stderrProgress)
         val stdin = pool.submit { process.outputStream.bufferedWriter().use { if (input != null) it.write(input) } }
         try {
             val deadline = System.nanoTime() + timeout.toNanos()

@@ -22,13 +22,12 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
         return JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
             isOpaque = true; background = if (selected) list.selectionBackground else list.background
             border = JBUI.Borders.empty(0, 4, 0, 10)
-            preferredSize = Dimension(0, JBUI.scale(if (value.base) 28 else 48))
             add(object : JComponent() {
                 init { preferredSize = JBUI.size(15, 1) }
                 override fun paintComponent(g: Graphics) {
                     val copy = g.create() as Graphics2D
                     copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                    val x = JBUI.scale(6); val y = JBUI.scale(12)
+                    val x = JBUI.scale(6); val y = JBUI.scale(8) + list.getFontMetrics(list.font).height / 2
                     copy.color = JBColor(0x94999F, 0x60666D)
                     if (!value.first) copy.drawLine(x, 0, x, y)
                     if (!value.last) copy.drawLine(x, y, x, height)
@@ -39,8 +38,8 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     copy.dispose()
                 }
             }, BorderLayout.WEST)
-            val labels = JPanel(BorderLayout(JBUI.scale(6), JBUI.scale(4))).apply {
-                isOpaque = false; border = JBUI.Borders.empty(3, 0)
+            val labels = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(4))).apply {
+                isOpaque = false; border = JBUI.Borders.empty(8, 0, 10, 0)
                 add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                     isOpaque = false
                     add(JBLabel(value.branch).apply { this.foreground = foreground; font = list.font.deriveFont(Font.BOLD); putClientProperty("html.disable", true) })
@@ -61,7 +60,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                             font = list.font.deriveFont(Font.PLAIN, list.font.size2D - 3)
                         })
                     }, BorderLayout.EAST)
-                }, BorderLayout.NORTH)
+                })
                 if (!value.base) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                     isOpaque = false
                     add(JBLabel(detail?.layer?.title.orEmpty().ifBlank {
@@ -78,7 +77,12 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     }, BorderLayout.EAST)
                 })
             }
+            if (!value.base) labels.add(JBLabel(detail?.counts?.text() ?: "File and commit counts unavailable").apply {
+                this.foreground = if (selected) list.selectionForeground else JBColor.GRAY
+                font = list.font.deriveFont(list.font.size2D - 2)
+            })
             add(labels)
+            preferredSize = Dimension(0, labels.preferredSize.height)
             toolTipText = value.branch + if (detail?.needsRebase == true) " · Behind its local parent or last-fetched remote base" else ""
         }
     }
