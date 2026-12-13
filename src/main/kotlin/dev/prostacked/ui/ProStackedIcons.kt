@@ -20,6 +20,7 @@ internal object ProStackedIcons {
         }
     }
 
+    val Stack = IconLoader.getIcon("/icons/prostacked.svg", ProStackedIcons::class.java)
     val Unstack = IconLoader.getIcon("/icons/unstack.svg", ProStackedIcons::class.java)
     val AnalyzeAi = IconLoader.getIcon("/icons/analyzeAi.svg", ProStackedIcons::class.java)
     val FixAi = IconLoader.getIcon("/icons/fixAi.svg", ProStackedIcons::class.java)

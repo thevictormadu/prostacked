@@ -104,8 +104,18 @@ private fun summarySection(title: String, count: Int? = null) = JPanel(BorderLay
 
 /** Older cached timelines lack reviewState; their exact generated titles preserve the distinction. */
 internal fun summaryActivityIcon(event: PullRequestActivity): Icon = when (event.kind) {
+    "added_to_stack", "removed_from_stack" -> ProStackedIcons.Stack
     "committed" -> AllIcons.Vcs.CommitNode
     "merged" -> AllIcons.Vcs.Merge
+    "commented" -> AllIcons.General.Balloon
+    "head_ref_force_pushed" -> AllIcons.Actions.Upload
+    "head_ref_deleted" -> AllIcons.Actions.GC
+    "head_ref_restored", "base_ref_changed" -> AllIcons.Vcs.Branch
+    "ready_for_review" -> AllIcons.General.InspectionsOK
+    "convert_to_draft", "renamed" -> AllIcons.Actions.Edit
+    "closed" -> AllIcons.Actions.Close
+    "reopened" -> AllIcons.Actions.Refresh
+    "review_requested", "review_request_removed", "assigned", "unassigned" -> AllIcons.General.User
     "reviewed" -> when (event.reviewState?.lowercase() ?: when (event.title) {
         "approved these changes" -> "approved"
         "requested changes" -> "changes_requested"
@@ -115,5 +125,5 @@ internal fun summaryActivityIcon(event: PullRequestActivity): Icon = when (event
         "changes_requested" -> AllIcons.General.Warning
         else -> AllIcons.Actions.Edit
     }
-    else -> AllIcons.General.Balloon
+    else -> AllIcons.General.Information
 }

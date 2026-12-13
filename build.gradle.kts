@@ -11,7 +11,7 @@ repositories {
 dependencies {
     intellijPlatform {
         val platformPath = providers.gradleProperty("localPlatform").orNull
-        if (platformPath != null) local(platformPath) else rider("2026.1.4")
+        if (platformPath != null) local(platformPath) else rider("2026.3.1")
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.plugins.terminal")
         pluginVerifier()
@@ -26,21 +26,21 @@ dependencies {
     testRuntimeOnly("junit:junit:4.13.2")
 }
 kotlin {
-    jvmToolchain(21)
+    jvmToolchain(25)
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-        // Read newer Rider SDK metadata while retaining the plugin's older Kotlin API baseline.
-        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
-        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
+        // Match the supported IntelliJ Platform 263 SDK baseline.
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4)
+        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4)
     }
 }
-java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
+java { sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaVersion.VERSION_25 }
 tasks.test { useJUnitPlatform() }
 intellijPlatform {
     pluginConfiguration {
         name = "ProStacked"
         version = project.version.toString()
-        ideaVersion { sinceBuild = "261.26222.60" }
+        ideaVersion { sinceBuild = "263.8311.190" }
     }
     pluginVerification { ides { if (providers.gradleProperty("localPlatform").isPresent) current() else recommended() } }
 }

@@ -29,12 +29,12 @@ internal data class WorkspaceState(
     val stacks: List<PrStack> = emptyList(), val snapshot: ReviewSnapshot? = null, val stack: PrStack? = null,
     val branch: String = "", val busy: Boolean = false, val message: String = "Choose a repository, then refresh.",
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
-    val reviewDetails: Boolean = false, val selectedDiffPath: String? = null, val creatingPr: Boolean = false,
+    val showChecks: Boolean = false, val reviewDetails: Boolean = false, val selectedDiffPath: String? = null, val creatingPr: Boolean = false,
     val discussionDraft: String? = null, val showDrafts: Boolean = false, val stackOrigin: PrStack? = null, val stackSelection: String? = null,
     val reviewCommentTarget: ReviewCommentTarget? = null,
     val aiReviewRunning: Boolean = false,
     val openingPr: PullRequest? = null,
-    val analyzingThread: String? = null, val fixingThread: String? = null,
+    val generatingReplyThread: String? = null, val analyzingThread: String? = null, val fixingThread: String? = null,
     val attachingContext: Boolean = false,
     val feedbackFixStatus: Map<String, String> = emptyMap(),
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
@@ -97,7 +97,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
         dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
         dev.prostacked.settings.ProStackedToolSettings.get().state.options().copy(),
         state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).path(repo.slug, it.number) }
-            ?.let { ReviewAttachment.read(Path.of(it)) }, dev.prostacked.settings.ProStackedToolSettings.get().state.provider)
+            ?.let { ReviewAttachment.read(Path.of(it)) }, dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
+        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).instructions(repo.slug, it.number) }.orEmpty())
     fun feedbackAi(repo: Repository = requireNotNull(state.repository)): AiFeedbackProvider = copilot(repo)
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
@@ -195,7 +196,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
             edt {
-                change { it.copy(busy = false, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                change { it.copy(busy = false, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, assessments = emptyMap()) }
                 result.fold(onSuccess = { value ->
                     operationCompletionTitle(label)?.takeIf { notifyOutcome }?.let { title ->
@@ -637,7 +638,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
         }) { apply() }
     }
-    fun openSummary() { change { it.copy(reviewDetails = true) }; openTab(ReviewTabKind.SUMMARY) }
+    fun openSummary() { change { it.copy(reviewDetails = true, showChecks = false) }; openTab(ReviewTabKind.SUMMARY) }
+    fun openChecks() { change { it.copy(reviewDetails = true, showChecks = true) }; openTab(ReviewTabKind.SUMMARY) }
     fun clearSubmittedProgress(key: ReviewSession, submitted: Set<String>) = edt {
         progress.update(key) { it.copy(summary = "", event = "COMMENT", selection = it.selection - submitted, draftId = it.draftId?.takeUnless(submitted::contains)) }
     }
@@ -827,14 +829,13 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     if (demo) {
                         repeat(4) { cancel.check(); Thread.sleep(100) }
                         Assessment(thread.id, "Recommended fix", "The request can be null before its fields are accessed.",
-                            listOf("${thread.path}:${thread.line ?: 1}"), "Thanks for catching this. I'll add an explicit null guard and a regression test.")
+                            listOf("${thread.path}:${thread.line ?: 1}"))
                     } else provider!!.analyze(snapshot, thread, cancel) { message("Analyzing ${index + 1}/${published.size} · $it") }
                 }.onSuccess { assessment ->
                     edt {
                         if (state.repository == repo && state.account == account && state.snapshot?.pr?.headSha == snapshot.pr.headSha &&
                             state.snapshot?.pr?.number == snapshot.pr.number && state.snapshot?.threads?.any { it == thread } == true) {
                             change { it.copy(assessments = it.assessments + (thread.id to assessment)) }
-                            feedbackReplyDraft(account, repo.slug, snapshot.pr.number, thread, assessment, drafts())?.let(::save)
                         }
                     }
                 }.onFailure {
@@ -844,13 +845,40 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
             errors
         }) { errors ->
-            message(if (errors.isEmpty()) "Analyzed ${published.size} published conversations. AI reply drafts are saved locally; existing drafts were preserved."
+            message(if (errors.isEmpty()) "Analyzed ${published.size} published conversations. Assessments are ready to review."
                 else "Feedback analysis completed with issues:\n${errors.joinToString("\n")}")
             if (errors.isNotEmpty()) notifyAiError(dev.prostacked.settings.ProStackedToolSettings.get().state.provider, errors.joinToString("\n\n"))
-            else notify("Feedback analysis complete", "${published.size} review conversations analyzed. Reply drafts are ready to review.", NotificationType.INFORMATION)
+            else notify("Feedback analysis complete", "${published.size} review conversations analyzed. Assessments are ready to review.", NotificationType.INFORMATION)
             done()
         }
     }
+    fun generateReply(thread: ReviewThread) {
+        if (state.busy || state.offline) return
+        val repo = state.repository ?: return
+        val snapshot = state.snapshot ?: return
+        val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
+        val assessment = state.assessments[current.id] ?: return
+        val account = state.account
+        if (drafts().any { it.threadId == current.id && it.kind == DraftKind.REPLY && it.aiGenerated && it.state != DraftState.PUBLISHED }) {
+            message("An AI reply draft already exists for this conversation. Edit or discard it before generating another.")
+            return
+        }
+        task("Generating AI reply", { cancel ->
+            change { it.copy(generatingReplyThread = current.id) }
+            if (demo) {
+                repeat(4) { cancel.check(); Thread.sleep(100) }
+                "Thanks for the feedback. I'll review the suggested fix and regression coverage."
+            } else feedbackAi(repo).generateReply(snapshot, current, assessment, cancel, ::message)
+        }) { reply ->
+            if (state.repository == repo && state.account == account && state.snapshot?.pr == snapshot.pr &&
+                state.snapshot?.threads?.any { it == current } == true && state.assessments[current.id] == assessment) {
+                feedbackReplyDraft(account, repo.slug, snapshot.pr.number, current,
+                    assessment.copy(suggestedReply = reply), drafts())?.let(::save)
+                message("AI reply saved as a private draft.")
+            } else message("The review changed during reply generation. Generate the reply again.")
+        }
+    }
+
     fun resolveFeedback(thread: ReviewThread) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (state.busy || state.offline) return
@@ -876,7 +904,21 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 state.copy(snapshot = state.snapshot.copy(threads = state.snapshot.threads.map { if (it.id == current.id) it.copy(resolved = !current.resolved) else it })) else state }
         }
     }
-    fun reviewWithAi() = withReviewCheckout("Review with AI", true, ::reviewOnCheckout)
+    fun reviewWithAi() {
+        if (state.busy || state.offline) return
+        val repo = state.repository ?: return
+        val pr = state.snapshot?.pr ?: return
+        val settings = dev.prostacked.settings.ReviewContextSettings.get(project)
+        val dialog = AiReviewContextDialog(project, pr.number, settings.instructions(repo.slug, pr.number), settings.path(repo.slug, pr.number))
+        if (!dialog.showAndGet()) return
+        if (state.repository != repo || state.snapshot?.pr != pr) {
+            message("The active PR changed. Open Review with AI again.")
+            return
+        }
+        settings.setInstructions(repo.slug, pr.number, dialog.instructions)
+        settings.set(repo.slug, pr.number, dialog.attachmentPath)
+        withReviewCheckout("Review with AI", true, ::reviewOnCheckout)
+    }
 
     private fun reviewOnCheckout() {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return

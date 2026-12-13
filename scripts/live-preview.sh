@@ -7,20 +7,27 @@ if [ ! -d "$preview_rider_home" ]; then
   exit 1
 fi
 if [ -z "${JAVA_HOME:-}" ]; then
-  # Build with JDK 21. Rider's bundled runtime can be newer than Kotlin supports.
-  if [ -x /usr/libexec/java_home ]; then
-    JAVA_HOME="$(/usr/libexec/java_home -F -v 21 2>/dev/null || true)"
+  # Prefer the matching IDE's bundled JDK; support macOS and Linux layouts.
+  for preview_jdk in "$preview_rider_home/jbr/Contents/Home" "$preview_rider_home/jbr"; do
+    if [ -x "$preview_jdk/bin/javac" ]; then
+      JAVA_HOME="$preview_jdk"
+      break
+    fi
+  done
+  if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
+    JAVA_HOME="$(/usr/libexec/java_home -F -v 25 2>/dev/null || true)"
   fi
-  if [ -z "${JAVA_HOME:-}" ]; then
-    echo "Install JDK 21 and set JAVA_HOME to its installation directory, then retry." >&2
-    exit 1
-  fi
-  export JAVA_HOME
 fi
-if [ ! -x "$JAVA_HOME/bin/java" ] || [ ! -x "$JAVA_HOME/bin/javac" ]; then
-  echo "JAVA_HOME must point to an installed JDK (Java 21 recommended): $JAVA_HOME" >&2
+if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ] || [ ! -x "$JAVA_HOME/bin/javac" ]; then
+  echo "Install JDK 25 and set JAVA_HOME to its installation directory, then retry." >&2
   exit 1
 fi
+preview_java_version="$("$JAVA_HOME/bin/javac" -version 2>&1)"
+case "$preview_java_version" in
+  "javac 25"|"javac 25."*|"javac 25-"*) ;;
+  *) echo "ProStacked requires JDK 25; JAVA_HOME provides $preview_java_version. Set JAVA_HOME to JDK 25 or unset it to use Rider's bundled JDK." >&2; exit 1 ;;
+esac
+export JAVA_HOME
 echo "Building preview with JDK: $JAVA_HOME"
 live_root="${1:-$preview_root/../prostacked-live-demo}"
 if [ "$#" -gt 0 ]; then shift; fi

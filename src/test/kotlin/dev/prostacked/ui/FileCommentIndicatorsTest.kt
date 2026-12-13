@@ -43,15 +43,16 @@ class FileCommentIndicatorsTest {
         val unrelated = draft("missing").let { it.copy(anchor = it.anchor!!.copy(path = "not-in-pr.kt")) }
         assertEquals(mapOf("src/AuthService.cs" to FileCommentIndicators(2, 1, 1)), fileCommentIndicators(snap, listOf(reply, failed, unrelated)))
     }
-    @Test fun `AI draft dot has amber center and purple outline while human dot stays amber`() {
+    @Test fun `AI and human draft dots are solid and match their muted comment accents`() {
         fun render(icon: javax.swing.Icon): BufferedImage {
             val image = BufferedImage(icon.iconWidth, icon.iconHeight, BufferedImage.TYPE_INT_ARGB)
             val g = image.createGraphics(); icon.paintIcon(null, g, 0, 0); g.dispose(); return image
         }
         val human = render(DraftCommentIcons.human); val ai = render(DraftCommentIcons.ai)
         assertEquals(DraftCommentIcons.amber.rgb, human.getRGB(human.width / 2, human.height / 2))
-        assertEquals(DraftCommentIcons.amber.rgb, ai.getRGB(ai.width / 2, ai.height / 2))
-        assertTrue((0 until ai.width).any { ai.getRGB(it, ai.height / 2) == AiReviewStyle.purple.rgb })
-        assertFalse((0 until human.width).any { human.getRGB(it, human.height / 2) == AiReviewStyle.purple.rgb })
+        assertEquals(ReviewCommentCard.AI_ACCENT.rgb, ai.getRGB(ai.width / 2, ai.height / 2))
+        assertTrue((0 until ai.width).any { ai.getRGB(it, ai.height / 2) == ReviewCommentCard.AI_ACCENT.rgb })
+        assertFalse((0 until human.width).any { human.getRGB(it, human.height / 2) == ReviewCommentCard.AI_ACCENT.rgb })
+        assertFalse((0 until ai.width).any { ai.getRGB(it, ai.height / 2) == DraftCommentIcons.amber.rgb })
     }
 }

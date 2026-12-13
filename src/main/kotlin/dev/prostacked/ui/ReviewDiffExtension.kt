@@ -75,7 +75,12 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             e.foldingModel.allFoldRegions.filter { !it.isExpanded && offset >= it.startOffset && offset < it.endOffset }
                 .forEach { it.isExpanded = true }
         }
-        return managers[e]?.insertAfter(line, panel, 1, null)
+        val spaced = JPanel(java.awt.BorderLayout()).apply {
+            isOpaque = false
+            border = com.intellij.util.ui.JBUI.Borders.emptyBottom(4)
+            add(panel)
+        }
+        return managers[e]?.insertAfter(line, spaced, 1, null)
     }
     fun reinstall() {
         if (disposed) return
@@ -103,6 +108,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                         if (active()) createCard(service.newDraft(DraftKind.REPLY, "", thread = thread), anchor, true)
                     }, analyze = { if (active()) service.analyze(listOf(thread)) },
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
+                    generateReply = { if (active()) service.generateReply(thread) },
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
                     changeComment = { comment, body, done ->
                         if (active()) service.changePublishedComment(comment, body, done)
@@ -121,7 +127,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         threadPanels.forEach { (id, panel) ->
             val state = service.state
             panel.update(state.assessments[id], state.busy, state.offline, state.analyzingThread == id,
-                state.fixingThread == id, state.feedbackFixStatus[id], service.demo)
+                state.fixingThread == id, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id)
         }
         val stored = allDrafts.filter { draft ->
             needsLocalReviewCard(draft, snapshot) && when (draft.kind) {
@@ -142,7 +148,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             mount.panel.update(draft, active() && !service.state.busy && draft.state !in setOf(DraftState.PUBLISHING, DraftState.PUBLISHED),
                 active() && !service.state.busy && !service.state.offline)
         }
-        cards.values.forEach { if (it.inlay?.isValid != true) it.inlay = attach(it.anchor, it.panel) }
+        mountCards()
         navigateToComment()
     }
     private fun navigateToComment() {
@@ -158,6 +164,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                 e.caretModel.moveToLogicalPosition(position)
                 e.scrollingModel.scrollTo(position, ScrollType.CENTER)
                 target.draftId?.let { id ->
+                    cards[id]?.panel?.draft?.threadId?.let { threadPanels[it]?.revealReplies() }
                     val first = displayLine(target.side, target.startLine)
                     if (first in 0..line) e.selectionModel.setSelection(e.document.getLineStartOffset(first), e.document.getLineEndOffset(line))
                     cards[id]?.panel?.focusCard()
@@ -188,13 +195,33 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             editorBackground = { editor(anchor.side)?.colorsScheme?.defaultBackground ?: com.intellij.ui.JBColor.PanelBackground })
         val mount = Mount(panel, anchor)
         cards[draft.id] = mount
-        panel.resized = { SwingUtilities.invokeLater { if (!disposed) mount.inlay?.takeIf { it.isValid }?.update() } }
-        mount.inlay = attach(anchor, panel)
+        panel.resized = { SwingUtilities.invokeLater {
+            if (!disposed) {
+                mount.inlay?.takeIf { it.isValid }?.update()
+                panel.draft.threadId?.let { threadPanels[it]?.replyResized() }
+            }
+        } }
+        mountCards()
         if (fresh) panel.focusEditor()
     }
     private fun removeCard(id: String) {
         unsaved.remove(id)
         cards.remove(id)?.inlay?.takeIf { it.isValid }?.let(Disposer::dispose)
+        mountCards()
+    }
+    private fun mountCards() {
+        if (disposed) return
+        threadPanels.forEach { (id, thread) ->
+            thread.setDraftReplies(cards.values.map { it.panel }.filter { it.draft.kind == DraftKind.REPLY && it.draft.threadId == id })
+        }
+        cards.values.forEach { mount ->
+            val nested = mount.panel.draft.kind == DraftKind.REPLY && mount.panel.draft.threadId in threadPanels
+            mount.panel.setNestedReply(nested)
+            if (nested) {
+                mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose)
+                mount.inlay = null
+            } else if (mount.inlay?.isValid != true) mount.inlay = attach(mount.anchor, mount.panel)
+        }
     }
     private fun compose(target: CommentTarget, suggestion: Boolean = false) {
         if (!active()) return

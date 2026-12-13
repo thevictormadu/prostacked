@@ -18,6 +18,6 @@
 
 ## Validation
 
-Run unit/integration tests, package the plugin, and run JetBrains Plugin Verifier against the target IDE. The initial target is Rider 2026.1.4. Verifier may report inherited experimental/deprecated ToolWindowFactory default methods; compatibility results and exact reports are retained in build/reports/pluginVerifier.
+Run unit/integration tests, package the plugin, and run JetBrains Plugin Verifier against the target IDE. The initial target is Rider 2026.3.1. Verifier may report inherited experimental/deprecated ToolWindowFactory default methods; compatibility results and exact reports are retained in build/reports/pluginVerifier.
 
 PR activity uses the paginated [GitHub timeline endpoint](https://docs.github.com/en/rest/issues/timeline). Timeline schema differences for commits, reviews, discussion comments, and issue events are normalized in `PullRequestTimeline`. Older cache files remain readable with no timeline; failed history retrieval is surfaced in the summary.

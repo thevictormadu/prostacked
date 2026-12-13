@@ -38,7 +38,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private val reviewers = mutableSetOf<String>()
     private val assignees = mutableSetOf<String>()
     private val labels = mutableSetOf<String>()
-    private val back = ActionLink("").apply { icon = AllIcons.Actions.Back; toolTipText = "Back to pull requests"; accessibleContext.accessibleName = "Back to pull requests"; addActionListener { service.backToPullRequests() } }
+    private val back = backButton("Back to PR list", service::backToPullRequests)
     private val baseLink = ActionLink("Choose base ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, false) } }
     private val headLink = ActionLink("Choose head ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, true) } }
     private val existingPullLink = ActionLink("").apply {
@@ -95,10 +95,8 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         border = JBUI.Borders.empty(10, 12)
         add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             isOpaque = false; border = JBUI.Borders.emptyBottom(10)
-            add(JPanel(BorderLayout()).apply {
-                isOpaque = false; add(back, BorderLayout.WEST)
-                add(JBLabel("New Pull Request").apply { font = font.deriveFont(Font.BOLD); horizontalAlignment = SwingConstants.RIGHT })
-            })
+            add(backNavigationRow(back))
+            add(JBLabel("New Pull Request").apply { font = font.deriveFont(Font.BOLD) })
             add(CreationBranchRow(baseLink, headLink))
             add(existingPullWarning)
             add(JPanel(BorderLayout()).apply {

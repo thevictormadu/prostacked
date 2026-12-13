@@ -14,12 +14,21 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
                      private val options: CopilotOptions, private val attachment: ReviewAttachment?,
                      private val referencePaths: List<Path> = emptyList()) {
     var usedContextRecovery = false; private set
-    fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject {
+    fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject =
+        call(prompt, cancel, progress, assessmentOnly = false)
+
+    fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit, assessmentOnly: Boolean): JsonObject {
         options.validate()
         require(aiPromptFitsBudget(prompt)) {
             "AI context is too large to send safely. Shorten the attached context or enabled instruction files, or reduce the review batch size. Nothing was sent to the AI provider."
         }
-        val args = when (provider) {
+        val baseArgs = if (assessmentOnly) when (provider) {
+            AiProvider.COPILOT -> listOf("copilot", "--output-format", "json", "--no-ask-user", "--no-auto-update",
+                "--no-custom-instructions", "--disable-builtin-mcps", "--available-tools", "--deny-tool", "read",
+                "--deny-tool", "write", "--deny-tool", "shell")
+            AiProvider.CODEX -> listOf("codex", "-a", "never", "exec", "--sandbox", "read-only", "--json", "--ephemeral",
+                "-c", "project_doc_max_bytes=0", "-c", "features.shell_tool=false")
+        } else when (provider) {
             AiProvider.COPILOT -> listOf("copilot", "--output-format", "json", "--no-ask-user", "--no-auto-update",
                 "--no-custom-instructions", "--available-tools", "view,grep,glob,bash", "--allow-tool", "read") +
                 listOf("status", "diff", "show", "log", "rev-parse", "ls-files", "merge-base").flatMap {
@@ -30,7 +39,8 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
                 (attachment?.takeIf { it.text == null }?.let { listOf("--attachment", it.path.toString()) } ?: emptyList())
             AiProvider.CODEX -> listOf("codex", "-a", "never", "exec", "--sandbox", "read-only", "--json", "--ephemeral",
                 "-c", "project_doc_max_bytes=0") + codexImageArguments(attachment)
-        } + (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim()))
+        }
+        val args = baseArgs + (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim()))
         fun execute(arguments: List<String>, input: String) = runner.run(root, arguments, input = input, cancellation = cancel,
             timeout = Duration.ofMinutes(options.timeoutMinutes.toLong()), onLine = { line ->
                 val event = runCatching { JsonParser.parseString(line).obj() }.getOrNull()

@@ -29,6 +29,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
     }
     val base = object : ActionLink("") { override fun getMaximumSize(): Dimension = preferredSize }.apply {
         putClientProperty("html.disable", true)
+        foreground = head.foreground
         font = head.font
         minimumSize = Dimension(0, preferredSize.height)
         addActionListener { openBaseMenu() }
@@ -57,7 +58,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
         }
         val summary = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
             border = JBUI.Borders.empty(12, 0, 14, 0)
-            add(ActionLink("View Summary & Activity").apply { addActionListener { openSummary() } })
+            add(ActionLink("View activities and checks").apply { addActionListener { openSummary() } })
         }
         add(JPanel(BorderLayout()).apply { add(identity, BorderLayout.NORTH); add(summary) }, BorderLayout.NORTH)
         add(JSeparator(), BorderLayout.SOUTH)

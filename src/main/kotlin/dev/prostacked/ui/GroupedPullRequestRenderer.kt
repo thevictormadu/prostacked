@@ -1,0 +1,58 @@
+package dev.prostacked.ui
+
+import com.intellij.ui.JBColor
+import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBUI
+import dev.prostacked.core.PullRequest
+import java.awt.*
+import javax.swing.*
+
+internal fun stackHeaderHeight(font: Font) = JBLabel().getFontMetrics(font).height + JBUI.scale(12)
+
+internal fun stackHeaderLinkHit(group: InboxGroup?, pr: PullRequest, point: Point, bounds: Rectangle, font: Font): Boolean {
+    if (group == null || group.visible.firstOrNull()?.number != pr.number || !bounds.contains(point)) return false
+    val metrics = JBLabel().getFontMetrics(font)
+    return point.y - bounds.y in JBUI.scale(6) until JBUI.scale(6) + metrics.height &&
+        point.x - bounds.x in JBUI.scale(8) until JBUI.scale(8) + metrics.stringWidth(group.title)
+}
+
+internal class GroupedPullRequestRenderer(private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
+    private val prRenderer = PullRequestCellRenderer()
+    override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
+        val cell = prRenderer.getListCellRendererComponent(list, pr, index, selected, focus)
+        val group = groups()[pr.number] ?: return cell
+        val first = group.visible.firstOrNull()?.number == pr.number
+        val last = group.visible.lastOrNull()?.number == pr.number
+        return JPanel(BorderLayout()).apply {
+            background = list.background
+            if (last) border = JBUI.Borders.emptyBottom(8)
+            if (first) add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+                background = list.background
+                border = JBUI.Borders.empty(6, 8)
+                preferredSize = Dimension(0, stackHeaderHeight(list.font))
+                add(ActionLink(group.title).apply {
+                    font = list.font
+                    toolTipText = "Open ${group.title} in Stacks"
+                })
+                add(JBLabel(" · ${group.countLabel}").apply {
+                    font = list.font.deriveFont(list.font.size2D - 1)
+                    foreground = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
+                })
+            }, BorderLayout.NORTH)
+            add(object : JPanel(BorderLayout()) {
+                init {
+                    background = list.background
+                    border = JBUI.Borders.emptyLeft(20)
+                    add(cell)
+                }
+                override fun paintComponent(g: Graphics) {
+                    super.paintComponent(g)
+                    g.color = JBColor.namedColor("Component.borderColor", JBColor(0xC8CCD1, 0x4B4E55))
+                    g.fillRect(JBUI.scale(12), 0, JBUI.scale(2), height)
+                }
+            })
+            getAccessibleContext().accessibleName = "${group.title}, ${group.countLabel}, ${pr.title}. Alt Enter opens the stack."
+        }
+    }
+}

@@ -80,6 +80,32 @@ class AiCliTest {
             assertTrue(called); assertTrue(result.getAsJsonArray("findings").isEmpty)
         }
     }
+    @Test fun `assessment replies honor the configured model for both providers`() {
+        for (provider in AiProvider.entries) {
+            for (model in listOf("  selected-model  ", "")) {
+                var called = false
+                val runner = object : ProcessRunner() {
+                    override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                                     timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                        called = true
+                        assertEquals(provider.executable, arguments.first())
+                        if (model.isBlank()) assertFalse("--model" in arguments)
+                        else {
+                            assertEquals(1, arguments.count { it == "--model" })
+                            assertEquals(model.trim(), arguments[arguments.indexOf("--model") + 1])
+                        }
+                        assertEquals("Assessment only", input)
+                        return CommandResult(0, """{"reply":"Thanks for checking."}""", "")
+                    }
+                }
+                val result = AiCli(provider, runner, root, CopilotOptions(model = model), null)
+                    .call("Assessment only", Cancellation(), {}, assessmentOnly = true)
+                assertTrue(called)
+                assertEquals("Thanks for checking.", result.get("reply").asString)
+            }
+        }
+    }
+
     @Test fun `provider error events are reported even with a zero exit code`() {
         for (provider in AiProvider.entries) {
             val message = assertFailsWith<IllegalStateException> {

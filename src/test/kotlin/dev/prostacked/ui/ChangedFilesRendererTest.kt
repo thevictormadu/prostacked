@@ -25,7 +25,7 @@ class ChangedFilesRendererTest {
             val indicators = renderer.components.last() as javax.swing.JPanel
             for (height in listOf(24, 36, 48)) {
                 renderer.setSize(600, height); renderer.doLayout(); indicators.doLayout()
-                indicators.components.forEach { label ->
+                indicators.components.filter { it.isVisible }.forEach { label ->
                     assertTrue(kotlin.math.abs(label.y + label.height / 2.0 - indicators.height / 2.0) <= 1)
                 }
             }
@@ -33,6 +33,48 @@ class ChangedFilesRendererTest {
                 assertTrue(it.font.size2D < tree.font.size2D)
             }
             assertEquals(com.intellij.util.ui.JBUI.scale(12), DraftCommentIcons.ai.iconWidth)
+        }
+    }
+    @Test fun `indicator hover targets have individual tooltips and counts keep a right inset`() {
+        SwingUtilities.invokeAndWait {
+            val renderer = ChangedFilesRenderer { com.intellij.icons.AllIcons.FileTypes.Any_type }
+            val tree = JTree().apply { font = Font(Font.DIALOG, Font.PLAIN, 13) }
+            val file = dev.prostacked.core.ChangedFile("src/file.kt", null, "modified", 22, 0, null)
+            renderer.viewed = mapOf(file.path to true)
+            renderer.comments = mapOf(file.path to FileCommentIndicators(2, 1, 3))
+            val node = DefaultMutableTreeNode(FileTreeEntry("file.kt", file.path, file))
+            renderer.getTreeCellRendererComponent(tree, node, true, false, true, 0, false)
+            renderer.setSize(500, 28)
+            renderer.doLayout()
+            val counts = renderer.components.last() as javax.swing.JPanel
+            counts.doLayout()
+            fun point(index: Int) = counts.components[index].let {
+                java.awt.Point(counts.x + it.x + it.width / 2, counts.y + it.y + it.height / 2)
+            }
+            assertEquals("1 unpublished manual draft", renderer.tooltipAt(point(0)))
+            assertEquals("1 unpublished AI-generated draft", renderer.tooltipAt(point(1)))
+            assertEquals("File marked viewed", renderer.tooltipAt(point(2)))
+            assertEquals("3 published comments", renderer.tooltipAt(point(3)))
+            assertNull(renderer.tooltipAt(point(4)))
+            assertNull(renderer.tooltipAt(point(5)))
+            val last = counts.components.last()
+            assertTrue(renderer.width - (counts.x + last.x + last.width) >= com.intellij.util.ui.JBUI.scale(20))
+        }
+    }
+    @Test fun `only viewed files show an eye without status text`() {
+        SwingUtilities.invokeAndWait {
+            val renderer = ChangedFilesRenderer { com.intellij.icons.AllIcons.FileTypes.Any_type }
+            val tree = JTree()
+            val file = dev.prostacked.core.ChangedFile("a.kt", null, "modified", 1, 0, null)
+            val node = DefaultMutableTreeNode(FileTreeEntry(file.path, file.path, file))
+            for (state in listOf(true, false, null)) {
+                renderer.viewed = mapOf(file.path to state)
+                renderer.getTreeCellRendererComponent(tree, node, false, false, true, 0, false)
+                val eye = (renderer.components.last() as javax.swing.JPanel).components[2] as javax.swing.JLabel
+                assertEquals(state == true, eye.isVisible)
+                assertTrue(eye.text.isNullOrEmpty())
+                assertNotNull(eye.icon)
+            }
         }
     }
     @Test fun `unselected rows preserve dark light and scope backgrounds after selection`() {

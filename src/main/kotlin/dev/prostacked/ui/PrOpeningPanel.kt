@@ -21,7 +21,7 @@ internal class PrOpeningPanel(back: () -> Unit, cancel: () -> Unit, retry: () ->
     init {
         border = JBUI.Borders.empty(8, 12)
         add(JPanel(BorderLayout(0, JBUI.scale(12))).apply {
-            add(ActionLink("Back").apply { icon = AllIcons.Actions.Back; addActionListener { back() } }, BorderLayout.NORTH)
+            add(backNavigationRow(backButton("Back to PR list", back)), BorderLayout.NORTH)
             add(column(title, branch, JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 border = JBUI.Borders.emptyTop(14)
                 add(progress, BorderLayout.NORTH)

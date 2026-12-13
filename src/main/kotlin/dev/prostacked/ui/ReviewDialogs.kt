@@ -53,7 +53,7 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
         unsubscribe = service.listen { state ->
             val active = state.repository == openedRepo && state.snapshot?.pr?.number == openedPr
             commentCards.forEach { it.updateActions(emptyList(), active && !state.busy && !state.offline) }
-            assessment.text = state.assessments[thread.id]?.let { "AI assessment · ${it.verdict}\n${it.explanation}\n\nEvidence: ${it.evidence.joinToString()}\n\nSuggested reply:\n${it.suggestedReply}" }
+            assessment.text = state.assessments[thread.id]?.let { "AI assessment · ${it.verdict}\n${it.explanation}\n\nEvidence: ${it.evidence.joinToString()}" }
                 ?: "Analyze this thread to evaluate whether the feedback applies."
         }
     }

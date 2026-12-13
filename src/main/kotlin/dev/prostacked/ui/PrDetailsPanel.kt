@@ -10,7 +10,6 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.FileColorManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
-import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
@@ -33,7 +32,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         icon = aiAnimation.icon
         toolTipText = "Generate private draft comments for this PR"
     }
-    private val back = ActionLink("Pull Requests") { service.backFromReview() }
+    private val back = backButton("Back to PR list", service::backToPullRequests)
     private var toolbar: ActionToolbar? = null
     private val heading = PrDetailsHeader(
         { service.state.snapshot?.pr?.url?.takeIf(String::isNotBlank)?.let(BrowserUtil::browse) },
@@ -52,6 +51,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private var commitChanges: CreationDiffPreview? = null
     private var commitPopup: JBPopup? = null
     private val commitSelector = ActionLink("Loading commits…").apply {
+        foreground = com.intellij.util.ui.UIUtil.getLabelForeground()
+        font = font.deriveFont(java.awt.Font.PLAIN)
         autoHideOnDisable = false
         toolTipText = "Show all PR changes or inspect one commit against its first parent"
         addActionListener { showCommitPicker() }
@@ -63,24 +64,34 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                 add(JBLabel("Changes from ").apply { font = font.deriveFont(java.awt.Font.BOLD) }); add(commitSelector)
             })
-            add(row(heading.count, aiReview), BorderLayout.EAST)
+            add(heading.count, BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(commitCaption)
     }
-    private val checks = CheckStatusPanel()
-    private val drafts = DraftQueuePanel(service)
-    private val pages = JPanel(java.awt.CardLayout())
-    private val draftCount = ActionLink("Drafts (0)") { service.showDrafts() }
+    private val checks = CheckStatusPanel(service::openChecks)
+    private val drafts = DraftQueuePanel(service::navigateDraft) { draft, included ->
+        val snapshot = service.state.snapshot ?: return@DraftQueuePanel
+        val rows = currentDrafts(snapshot, service.drafts())
+        service.progress.update(service.session()) { previous ->
+            val choice = previous.choice(rows, snapshot.pr.headSha)
+            val ids = if (included) choice.ids + draft.id else choice.ids - draft.id
+            previous.remember(choice.copy(ids = ids), rows, snapshot.pr.headSha)
+        }
+        render(service.state)
+    }
+    private val reviews = PublishedCommentsPanel { entry ->
+        if (!service.state.busy) {
+            entry.thread?.let(service::openReviewThread) ?: service.openSummary()
+        }
+    }
+    private val pages = JBTabbedPane()
+    private var updatingTabs = false
     private val publishReview = JButton("Submit review").apply {
         addActionListener { actions.publish(this) }
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
         putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
         isOpaque = false
         toolTipText = "Choose comments, add a summary, and submit your review to GitHub"
-    }
-    private val postPullRequest = button("Mark PR ready for review", actions::postPullRequest).apply {
-        isVisible = false
-        toolTipText = "Mark this draft pull request ready for review on GitHub"
     }
     private val operationStatus = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
     private val cancelOperation = ActionLink("Cancel").apply { addActionListener { service.cancel() } }
@@ -101,29 +112,51 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val unsubscribe: () -> Unit
     init {
         val group = DefaultActionGroup()
-        group.add(ReviewContextAction(service) { toolbar?.component })
         group.add(actions.moreActions { toolbar?.component })
         val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply {
             targetComponent = this@PrDetailsPanel
             setLayoutPolicy(ActionToolbar.AUTO_LAYOUT_POLICY)
         }
         toolbar = reviewToolbar
-        val toolbarRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-            border = JBUI.Borders.empty(0, 0, 0, 8)
-            add(back, BorderLayout.WEST)
-            add(reviewToolbar.component)
-            add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
-                add(draftCount); add(publishReview)
-            }, BorderLayout.EAST)
+        val toolbarRow = JPanel(java.awt.GridBagLayout()).apply {
+            border = JBUI.Borders.empty(4, 12, 0, 12)
+            val constraints = java.awt.GridBagConstraints().apply {
+                gridy = 0
+                anchor = java.awt.GridBagConstraints.CENTER
+                fill = java.awt.GridBagConstraints.NONE
+            }
+            add(aiReview, constraints)
+            constraints.insets = JBUI.insetsLeft(6)
+            add(reviewToolbar.component, constraints)
+            constraints.weightx = 1.0
+            constraints.fill = java.awt.GridBagConstraints.HORIZONTAL
+            add(Box.createHorizontalGlue(), constraints)
+            constraints.weightx = 0.0
+            constraints.fill = java.awt.GridBagConstraints.NONE
+            add(publishReview, constraints)
         }
-        add(JPanel(BorderLayout()).apply { add(toolbarRow, BorderLayout.NORTH); add(heading); add(commitRow, BorderLayout.SOUTH) }, BorderLayout.NORTH)
-        pages.add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() }, "files")
-        pages.add(drafts, "drafts")
+        add(JPanel(BorderLayout()).apply {
+            add(JPanel(BorderLayout()).apply {
+                add(backNavigationRow(back).apply { border = JBUI.Borders.empty(4, 6, 2, 6) }, BorderLayout.NORTH)
+                add(toolbarRow)
+            }, BorderLayout.NORTH)
+            add(heading)
+        }, BorderLayout.NORTH)
+        pages.addTab("Changed files", JPanel(BorderLayout()).apply {
+            add(commitRow, BorderLayout.NORTH)
+            add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() })
+        })
+        pages.addTab("Comments", reviews)
+        pages.addTab("Drafts", drafts)
+        pages.addChangeListener {
+            if (!updatingTabs && service.state.showDrafts != (pages.selectedIndex == 2)) {
+                service.change { it.copy(showDrafts = pages.selectedIndex == 2) }
+            }
+        }
         add(pages)
         add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.empty(10, 12)
             add(operationProgress); add(checks)
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(postPullRequest) })
         }, BorderLayout.SOUTH)
         tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { openSelectedDiff(it) } }
         tree.addMouseListener(object : MouseAdapter() {
@@ -265,7 +298,6 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         aiReview.disabledIcon = aiAnimation.icon.takeIf { state.aiReviewRunning }
         aiReview.isEnabled = !state.busy && !state.offline
         aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
-        back.text = if (state.stackOrigin != null) "Back to stack" else "Pull Requests"
         val s = state.snapshot ?: return
         updateCommits(state)
         val allDrafts = service.drafts()
@@ -299,23 +331,23 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         checks.update(s.checks)
         val pendingComments = pendingReviewComments(s, allDrafts)
-        draftCount.text = "Drafts (${pendingComments.total})"
-        (pages.layout as java.awt.CardLayout).show(pages, if (state.showDrafts) "drafts" else "files")
-        if (state.showDrafts) drafts.update(s)
-        draftCount.toolTipText = pendingComments.description
-        draftCount.accessibleContext.accessibleName = draftCount.text
+        updatingTabs = true
+        try {
+            if (state.showDrafts) pages.selectedIndex = 2
+            else if (pages.selectedIndex == 2) pages.selectedIndex = 0
+        } finally { updatingTabs = false }
+        val draftRows = currentDrafts(s, allDrafts)
+        drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy)
+        reviews.update(s)
         val publishing = state.busy && state.message == "Publishing review"
-        publishReview.text = if (publishing) "Publishing…" else "Submit review"
+        publishReview.text = when {
+            publishing -> "Publishing…"
+            pendingComments.total > 0 -> "Submit review (${pendingComments.total})"
+            else -> "Submit review"
+        }
         publishReview.icon = if (publishing) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
         publishReview.disabledIcon = publishReview.icon
         publishReview.isEnabled = !state.busy && !state.offline
-        postPullRequest.isVisible = s.pr.draft && s.pr.state == "open"
-        (postPullRequest.parent as? JComponent)?.isVisible = postPullRequest.isVisible
-        postPullRequest.isEnabled = !state.busy && !state.offline
-        val posting = state.busy && state.message == "Marking PR ready"
-        postPullRequest.text = if (posting) "Posting…" else "Mark PR ready for review"
-        postPullRequest.icon = if (posting) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
-        postPullRequest.disabledIcon = postPullRequest.icon
     }
     override fun dispose() { disposed = true; aiAnimation.dispose(); commitLookup?.cancel(); commitPopup?.cancel(); baseLookup?.cancel(); baseMenu?.cancel(); unsubscribe() }
 }

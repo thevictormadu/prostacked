@@ -2,7 +2,42 @@
   <id>dev.prostacked</id>
   <name>ProStacked</name>
   <vendor email="thevictormadu@gmail.com" url="https://github.com/thevictormadu/prostacked">ProStacked</vendor>
-  <description><![CDATA[GitHub pull requests, native stacks, private review drafts, and AI-assisted feedback for IntelliJ-based IDEs. Supports GitHub Copilot CLI and OpenAI Codex CLI. Requires GitHub CLI; stack operations use gh-stack. <a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a>.]]></description>
+  <description><![CDATA[
+    <p><b>Review pull requests, manage stacked branches, and work through feedback without leaving your IDE.</b></p>
+    <p>ProStacked brings GitHub pull requests, published diffs, review conversations, and stack management into IntelliJ IDEA, Rider, and compatible IntelliJ-based IDEs. Optional AI assistance works with GitHub Copilot CLI or OpenAI Codex CLI.</p>
+
+    <h3>Review code in context</h3>
+    <ul>
+      <li>Search and filter pull requests, check out their branches, and browse descriptions, activity, review history, checks, and job logs.</li>
+      <li>Navigate changed files in a native file tree, compare the full PR or individual commits, and mark files as viewed.</li>
+      <li>Add inline comments to a single line or a selected range of lines. Create multiline code suggestions from the selected code, then edit the replacement directly in the comment.</li>
+      <li>Keep comments and suggestions as private, editable drafts. Publish one comment or submit selected drafts together with a review summary and a Comment, Approve, or Request changes decision.</li>
+      <li>Reply to published conversations, resolve or reopen threads, and edit or delete your own published comments. View all comments for a file, including replies and outdated discussions.</li>
+    </ul>
+
+    <h3>Use AI with you in control</h3>
+    <ul>
+      <li>Review changed files across the PR and receive AI-generated draft comments, with reported review coverage and follow-up attempts for skipped files.</li>
+      <li>Analyze a review conversation or analyze current feedback across the PR. Get an explanation of whether the feedback applies and an editable draft reply. PR-wide analysis skips outdated threads.</li>
+      <li>Launch an interactive AI fix session in the IDE terminal, then inspect the local changes before committing and pushing.</li>
+      <li>Generate editable PR descriptions, attach a local task brief or reference file, and configure review focus, coding preferences, provider, model, and CLI paths.</li>
+    </ul>
+    <p>AI-generated comments remain private until you publish them. AI features are optional; ordinary PR and stack workflows do not require an AI provider.</p>
+
+    <h3>Keep stacked work organized</h3>
+    <ul>
+      <li>Create stacks by selecting a base and existing branches or entering new branch names. Browse ordered layers, check out branches, and add layers.</li>
+      <li>Push a stack and create missing PRs, choosing draft or ready-for-review status for each layer.</li>
+      <li>Sync stacks, rebase the whole stack or selected portions, and continue or abort a paused rebase after resolving conflicts with your IDE's Git tools.</li>
+      <li>Unstack with explicit options for GitHub grouping, PR closure, and branch cleanup.</li>
+    </ul>
+
+    <h3>Manage the PR lifecycle</h3>
+    <p>Create draft or ready pull requests, assign reviewers and assignees, add labels, request reviews, and close, reopen, or merge PRs. Merge actions respect GitHub's reported readiness. PR and stack lists refresh automatically while ProStacked is visible.</p>
+
+    <p><b>Requirements:</b> a compatible IntelliJ Platform 2026.3.1 or newer IDE with Git and Terminal support, a local GitHub.com repository, Git, and authenticated GitHub CLI. Stack operations require <code>gh-stack</code>. AI features require an installed and authenticated Copilot CLI or Codex CLI and use the selected provider's account and data policies.</p>
+    <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
+  ]]></description>
   <change-notes><![CDATA[
     <p>Initial release: GitHub pull requests and stacked branches, inline review drafts and suggestions,
     review submission, and optional AI reviews and feedback analysis using Copilot or Codex CLI.</p>

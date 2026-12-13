@@ -29,3 +29,23 @@ internal fun showText(project: Project, title: String, body: String) {
 }
 internal fun confirm(project: Project, title: String, text: String, action: String): Boolean =
     FormDialog(project, title, JBScrollPane(prose(text)).apply { preferredSize = java.awt.Dimension(600, 250) }, action).showAndGet()
+
+/** Shared, text-colored navigation control for returning to a parent page. */
+internal fun backButton(text: String, action: () -> Unit) = button(text, action).apply {
+    icon = com.intellij.icons.AllIcons.General.ChevronLeft
+    isContentAreaFilled = false
+    isBorderPainted = false
+    isOpaque = false
+    foreground = UIManager.getColor("Label.foreground")
+    border = JBUI.Borders.empty(4, 6)
+    margin = JBUI.emptyInsets()
+    horizontalAlignment = SwingConstants.LEFT
+    toolTipText = text
+    accessibleContext.accessibleName = text
+}
+
+/** Keep parent navigation on its own row above the page's controls. */
+internal fun backNavigationRow(back: JComponent) = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+    isOpaque = false
+    add(back)
+}

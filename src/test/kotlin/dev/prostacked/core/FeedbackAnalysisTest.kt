@@ -9,7 +9,7 @@ import kotlin.test.*
 
 class FeedbackAnalysisTest {
     @TempDir lateinit var root: Path
-    private val response = """{"verdict":"Recommended fix","explanation":"The published calculation subtracts cents instead of a percentage.","evidence":["b.kt:1"],"suggestedReply":"Thanks. I will correct the percentage calculation and add a test."}"""
+    private val response = """{"verdict":"Recommended fix","explanation":"The published calculation subtracts cents instead of a percentage.","evidence":["b.kt:1"]}"""
     private fun fixture(): ReviewSnapshot {
         val git = GitWorkspace(root, ProcessRunner())
         git.git("init", "-b", "feature"); git.git("config", "user.email", "test@example.invalid"); git.git("config", "user.name", "Test")
@@ -37,12 +37,30 @@ class FeedbackAnalysisTest {
             listOf("PUBLISHED_FIRST", "PUBLISHED_SECOND_", "_FULL_END", "LOCAL_ONLY_FIX").forEach { assertFalse(prompt.contains(it)) }
             listOf(snapshot.pr.headSha, snapshot.pr.baseSha, "Please check the tests as well.", "Apply percentage discounts", "git show").forEach { assertContains(prompt, it) }
              assertContains(prompt, "Do not edit files")
-        }), root.resolve("receipt.json"), options = CopilotOptions(maxFiles = 1, maxFileCharacters = 1000))
+            assertContains(prompt, "Check backward compatibility. https://example.com/spec")
+        }), root.resolve("receipt.json"), options = CopilotOptions(maxFiles = 1, maxFileCharacters = 1000),
+            additionalContext = "Check backward compatibility. https://example.com/spec")
         val assessment = provider.analyze(snapshot, snapshot.threads.single(), Cancellation()) {}
         assertEquals("Recommended fix", assessment.verdict); assertEquals(1, calls)
+        assertTrue(assessment.suggestedReply.isEmpty())
         assertEquals("LOCAL_ONLY_FIX", Files.readString(root.resolve("a.kt")))
         assertFalse(Files.exists(root.resolve("receipt.json")))
     }
+    @Test fun `reply generation sends only assessment context`() {
+        val snapshot = fixture()
+        val assessment = Assessment("thread", "Already addressed", "The published fix handles the input.", listOf("b.kt:1"))
+        val provider = CopilotRunner(root, runner("""{"reply":"Thanks, this is addressed in the published change."}""") { prompt ->
+            assertContains(prompt, assessment.verdict)
+            assertContains(prompt, assessment.explanation)
+            assertContains(prompt, "b.kt:1")
+            assertFalse(prompt.contains(snapshot.pr.headSha))
+            assertFalse(prompt.contains(snapshot.pr.body))
+            assertFalse(prompt.contains(snapshot.threads.single().comments.first().body))
+        }, root.resolve("receipt.json"))
+        assertEquals("Thanks, this is addressed in the published change.",
+            provider.generateReply(snapshot, snapshot.threads.single(), assessment, Cancellation()) {})
+    }
+
     @Test fun `analysis rejects an unpublished thread and incomplete AI output`() {
         val snapshot = fixture()
         val provider = CopilotRunner(root, runner("{}"), root.resolve("receipt.json"))

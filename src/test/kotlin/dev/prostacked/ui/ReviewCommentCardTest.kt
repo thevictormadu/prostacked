@@ -47,6 +47,47 @@ class ReviewCommentCardTest {
         }
     }
 
+    @Test fun `thread actions use standard buttons and preserve callbacks and busy states`() {
+        SwingUtilities.invokeAndWait {
+            val calls = mutableListOf<String>()
+            val thread = ReviewThread("thread", "Auth.cs", 6, 4, DiffSide.RIGHT, false, false, listOf(comment("Feedback")))
+            val view = PublishedReviewThreadCard(thread, anchor, { "code" }, emptySet(), { Color.WHITE },
+                { calls.add("Reply") }, { calls.add("Analyze") }, { calls.add("Fix") }, { calls.add("Resolve") },
+                generateReply = { calls.add("Generate reply") })
+            view.update(null, false, false, false, false, null, demo = true)
+            fun actions() = descendants(view).filterIsInstance<JButton>()
+                .filter { it.text in listOf("Analyze", "Analyzing…", "Fix", "Opening terminal…", "Reply", "Resolve") }
+            val idle = actions()
+            assertEquals(listOf("Analyze", "Fix", "Reply", "Resolve"), idle.map { it.text })
+            idle.forEach {
+                assertTrue(it.javaClass == JButton::class.java || it is AiActionButton)
+                assertFalse(it.isOpaque, "Button corners must reveal the comment surface")
+                assertEquals(false, it.getClientProperty("JButton.paintShadow"))
+                it.doClick()
+            }
+            assertEquals(listOf("Analyze", "Fix", "Reply", "Resolve"), calls)
+            idle.take(2).forEach { assertNotNull(it.icon) }
+            idle.drop(2).forEach { assertNull(it.icon) }
+            view.update(null, true, false, true, true, null, demo = true)
+            val busy = actions()
+            assertTrue(busy.all { !it.isEnabled })
+            busy.take(2).forEach { assertSame(it.icon, it.disabledIcon) }
+            busy.forEach { it.doClick() }
+            assertEquals(4, calls.size)
+            view.update(null, false, true, false, false, null, demo = true)
+            assertTrue(actions().all { !it.isEnabled })
+            val assessment = Assessment(thread.id, "Already addressed", "Fixed in published code", listOf("Auth.cs:6"))
+            view.update(assessment, false, false, false, false, null)
+            val generate = descendants(view).filterIsInstance<AiActionButton>().single { it.text == "Generate reply" }
+            generate.doClick()
+            assertEquals("Generate reply", calls.last())
+            view.update(assessment, true, false, false, false, null, generatingReply = true)
+            val generating = descendants(view).filterIsInstance<AiActionButton>().single { it.text == "Generating reply…" }
+            assertFalse(generating.isEnabled)
+            assertSame(generating.icon, generating.disabledIcon)
+        }
+    }
+
     @Test fun `resolved thread expands shared published cards without a remote mutation`() {
         SwingUtilities.invokeAndWait {
             var replies = 0; var analyses = 0
@@ -59,6 +100,38 @@ class ReviewCommentCardTest {
             descendants(view).filterIsInstance<JButton>().first { it.text == "Collapse resolved thread" }.doClick()
             assertFalse(descendants(view).any { it is PublishedReviewCommentCard })
             assertEquals(0, replies); assertEquals(0, analyses)
+        }
+    }
+
+    @Test fun `thread nests published and draft replies while preserving an open reply editor`() {
+        SwingUtilities.invokeAndWait {
+            val root = comment("Original feedback")
+            val reply = comment("Human reply").copy(id = 10)
+            val aiReply = comment("AI reply").copy(id = 11)
+            val thread = ReviewThread("thread", "Auth.cs", 6, 4, DiffSide.RIGHT, false, false, listOf(root, reply, aiReply))
+            val view = PublishedReviewThreadCard(thread, anchor, { "code" }, setOf(aiReply.id), { Color.WHITE }, {}, {})
+            val published = descendants(view).filterIsInstance<PublishedReviewCommentCard>()
+            assertEquals(3, published.size)
+            assertSame(view, published.first().parent)
+            published.drop(1).forEach {
+                assertTrue(it.parent.insets.left > 0, "Replies must have a real indentation container")
+                assertTrue(it.parent.insets.top >= 10, "Replies need separation below the parent action row")
+                assertSame(view, it.parent.parent)
+            }
+            val draft = draft().copy(kind = DraftKind.REPLY, anchor = null, threadId = thread.id, body = "")
+            val composer = InlineCommentCard(draft, { "code" }, true, {}, {}, { null }, {})
+            view.setDraftReplies(listOf(composer))
+            val editor = descendants(composer).filterIsInstance<JTextArea>().single()
+            editor.text = "Reply still being written"
+            assertTrue(SwingUtilities.isDescendingFrom(composer, view))
+            assertTrue(composer.parent.insets.left > 0)
+            view.update(Assessment(thread.id, "Valid", "Assessment", emptyList()), false, false, false, false, null)
+            assertTrue(SwingUtilities.isDescendingFrom(composer, view))
+            assertSame(editor, descendants(composer).filterIsInstance<JTextArea>().single())
+            assertEquals("Reply still being written", editor.text)
+            render(view, "nested-review-thread")
+            view.setDraftReplies(emptyList())
+            assertFalse(SwingUtilities.isDescendingFrom(composer, view))
         }
     }
 

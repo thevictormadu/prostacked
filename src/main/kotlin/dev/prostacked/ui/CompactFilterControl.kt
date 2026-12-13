@@ -4,7 +4,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.components.DropDownLink
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import javax.swing.JComponent
@@ -17,7 +16,9 @@ internal class CompactFilterControl(
     popup: (JComponent) -> JBPopup,
     clear: () -> Unit,
 ) : JPanel(BorderLayout(JBUI.scale(1), 0)) {
-    private val dropdown = DropDownLink(filterName) { anchor -> popup(anchor) }.apply {
+    private var hasValue = false
+    private val dropdown = ActionLink(filterName).apply {
+        addActionListener { popup(this).showUnderneathOf(this) }
         border = JBUI.Borders.empty(2, 0)
         iconTextGap = JBUI.scale(2)
         accessibleContext.accessibleName = "$filterName filter"
@@ -27,7 +28,9 @@ internal class CompactFilterControl(
         border = JBUI.Borders.empty(2, 0)
         toolTipText = "Clear ${filterName.lowercase()} filter"
         accessibleContext.accessibleName = toolTipText
-        addActionListener { clear() }
+        addActionListener {
+            if (hasValue) clear() else popup(dropdown).showUnderneathOf(dropdown)
+        }
     }
     init {
         isOpaque = false
@@ -36,12 +39,14 @@ internal class CompactFilterControl(
         showValue(null)
     }
     fun showValue(value: String?) {
-        dropdown.selectedItem = value?.let { it.take(16) + if (it.length > 16) "…" else "" } ?: filterName
-        dropdown.text = dropdown.selectedItem
+        hasValue = value != null
+        dropdown.text = value?.let { it.take(16) + if (it.length > 16) "…" else "" } ?: filterName
         dropdown.foreground = if (value == null) JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
             else UIManager.getColor("Label.foreground")
         dropdown.toolTipText = "$filterName: ${value ?: if (filterName == "Sort") "Recently updated" else "Any"}"
-        remove.isVisible = value != null
+        remove.icon = if (hasValue) AllIcons.General.InlineClose else AllIcons.General.ChevronDown
+        remove.toolTipText = if (hasValue) "Clear ${filterName.lowercase()} filter" else "Choose ${filterName.lowercase()}"
+        remove.accessibleContext.accessibleName = remove.toolTipText
         revalidate()
     }
 }

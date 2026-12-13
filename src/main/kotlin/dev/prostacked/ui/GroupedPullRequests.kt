@@ -4,11 +4,9 @@ import dev.prostacked.core.PrStack
 import dev.prostacked.core.PullRequest
 
 internal data class InboxGroup(val stack: PrStack, val visible: List<PullRequest>) {
-    val label: String get() {
-        val total = stack.layers.count { it.pr != null }
-        val name = stack.number?.let { "Stack #$it" } ?: "Stack on ${stack.base}"
-        return "$name · ${visible.size} of $total PRs"
-    }
+    val title: String get() = stack.number?.let { "Stack #$it" } ?: "Stack on ${stack.base}"
+    val countLabel: String get() = "${visible.size} of ${stack.layers.count { it.pr != null }} PRs"
+    val label: String get() = "$title · $countLabel"
 }
 
 /** Filter first. A group takes the position of its first match and orders its members base to tip. */

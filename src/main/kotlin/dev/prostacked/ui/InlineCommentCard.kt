@@ -75,7 +75,7 @@ internal class InlineCommentCard(
     }
     private fun render() {
         removeAll(); saveButton = null
-        setAiEmphasis(draft.aiGenerated && draft.state != DraftState.PUBLISHED)
+        setDraftEmphasis(draft)
         if (editing) {
             val close = commentCardButton("").apply {
                 icon = com.intellij.util.IconUtil.scale(AllIcons.Actions.Close, null, 1.5f)

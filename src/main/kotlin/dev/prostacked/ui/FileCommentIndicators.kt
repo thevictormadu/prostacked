@@ -1,6 +1,5 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.Component
@@ -10,6 +9,9 @@ import java.awt.RenderingHints
 import javax.swing.Icon
 
 internal data class FileCommentIndicators(val drafts: Int = 0, val aiDrafts: Int = 0, val published: Int = 0) {
+    val humanDrafts get() = (drafts - aiDrafts).coerceAtLeast(0)
+    val humanDraftDescription get() = "$humanDrafts unpublished manual ${if (humanDrafts == 1) "draft" else "drafts"}"
+    val aiDraftDescription get() = "$aiDrafts unpublished AI-generated ${if (aiDrafts == 1) "draft" else "drafts"}"
     val draftDescription get() = "$drafts unpublished ${if (drafts == 1) "comment" else "comments"}" +
         if (aiDrafts > 0) " · $aiDrafts AI-generated" else ""
     val publishedDescription get() = "$published published ${if (published == 1) "comment" else "comments"}"
@@ -41,7 +43,7 @@ internal fun fileCommentIndicators(snapshot: ReviewSnapshot, drafts: List<Review
 }
 
 internal object DraftCommentIcons {
-    val amber = JBColor(0xA66D00, 0xE6B65C)
+    val amber = ReviewCommentCard.HUMAN_DRAFT_ACCENT
     val human: Icon = dot(false)
     val ai: Icon = dot(true)
     private fun dot(ai: Boolean) = object : Icon {
@@ -52,13 +54,9 @@ internal object DraftCommentIcons {
             try {
                 graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 val outer = JBUI.scale(1)
-                graphics.color = if (ai) AiReviewStyle.purple else amber
+                graphics.color = if (ai) ReviewCommentCard.AI_ACCENT else amber
                 graphics.fillOval(x + outer, y + outer, iconWidth - outer * 2, iconHeight - outer * 2)
-                if (ai) {
-                    val inner = JBUI.scale(3)
-                    graphics.color = amber
-                    graphics.fillOval(x + inner, y + inner, iconWidth - inner * 2, iconHeight - inner * 2)
-                }
+
             } finally { graphics.dispose() }
         }
     }

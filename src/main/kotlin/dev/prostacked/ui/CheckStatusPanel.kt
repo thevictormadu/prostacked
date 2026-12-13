@@ -1,11 +1,6 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.ide.BrowserUtil
-import com.intellij.ide.DataManager
-import com.intellij.openapi.actionSystem.*
-import com.intellij.openapi.project.DumbAwareAction
-import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
@@ -44,35 +39,18 @@ internal fun checkIcon(state: CheckState) = when (state) {
     CheckState.NEUTRAL -> AllIcons.General.BalloonInformation
 }
 
-/** Compact check summary with a native, searchable list of browser destinations. */
-internal class CheckStatusPanel : JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)) {
+/** Compact check summary linking directly to the review's Checks page. */
+internal class CheckStatusPanel(private val openChecks: () -> Unit) : JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)) {
     private val summary = JBLabel()
-    private var checks = emptyList<CheckResult>()
-    private val details = ActionLink("Details…").apply { addActionListener { showDetails() } }
+    private val details = ActionLink("Details…").apply {
+        toolTipText = "Open Checks"
+        addActionListener { openChecks() }
+    }
     init { isOpaque = false; add(summary); add(details) }
 
     fun update(results: List<CheckResult>) {
-        checks = results
         summary.text = checkStatusText(results)
         summary.icon = checkIcon(results.minByOrNull { it.displayState().ordinal }?.displayState() ?: CheckState.NEUTRAL)
         details.isVisible = results.isNotEmpty()
-        details.toolTipText = "Open check details in your browser"
-    }
-
-    private fun showDetails() {
-        val group = DefaultActionGroup()
-        checkDetailsOrder(checks).forEach { check ->
-            group.add(object : DumbAwareAction(check.name, check.toString(), checkIcon(check.displayState())) {
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                override fun update(e: AnActionEvent) {
-                    e.presentation.isEnabled = check.url.startsWith("https://") || check.url.startsWith("http://")
-                    e.presentation.description = if (e.presentation.isEnabled) check.toString() else "${check.name}: no details URL provided"
-                }
-                override fun actionPerformed(e: AnActionEvent) { BrowserUtil.browse(check.url) }
-            })
-        }
-        JBPopupFactory.getInstance().createActionGroupPopup("Open in Browser", group,
-            DataManager.getInstance().getDataContext(details), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true)
-            .showUnderneathOf(details)
     }
 }

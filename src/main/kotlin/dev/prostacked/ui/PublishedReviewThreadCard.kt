@@ -17,40 +17,56 @@ internal class PublishedReviewThreadCard(
     private val fix: () -> Unit = {}, private val resolve: () -> Unit = {}, private val dismiss: () -> Unit = {},
     private val account: String = "",
     private val changeComment: PublishedCommentChange? = null,
-) : JPanel(VerticalLayout(JBUI.scale(8))) {
+    private val generateReply: () -> Unit = {},
+) : ReviewCommentCard(editorBackground) {
+    private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
+    private var mountedDrafts = emptyList<InlineCommentCard>()
+    fun setDraftReplies(replies: List<InlineCommentCard>) {
+        if (mountedDrafts == replies) return
+        mountedDrafts = replies
+        draftReplies.removeAll()
+        replies.forEach { it.setNestedReply(true); draftReplies.add(nestedReplyRow(it)) }
+        draftReplies.isVisible = replies.isNotEmpty()
+        if (replies.isNotEmpty() && !expanded) { expanded = true; render() }
+        revalidate(); repaint(); resized()
+    }
+    fun revealReplies() { if (!expanded) { expanded = true; render() } }
+    fun replyResized() { revalidate(); repaint(); resized() }
     private val commentCards = mutableMapOf<Long, PublishedReviewCommentCard>()
     private var expanded = !thread.resolved
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
-    private val analyzeAnimation = AiReviewAnimation(ProStackedIcons.AnalyzeAi) { repaint() }
     private data class Presentation(val assessment: Assessment? = null, val busy: Boolean = false, val offline: Boolean = false,
-        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false)
+        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false, val generatingReply: Boolean = false)
     private var presentation = Presentation()
-    fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false) {
-        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo)
+    fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false, generatingReply: Boolean = false) {
+        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo, generatingReply)
         if (presentation != next) {
             presentation = next
-            analyzeAnimation.update(analyzing && isDisplayable)
             if (analyzing || fixing) expanded = true
             render()
         }
     }
-    private fun action(text: String, ai: Boolean = false, running: Boolean = false, enabled: Boolean = true, aiIcon: javax.swing.Icon = ProStackedIcons.AnalyzeAi, description: String, run: () -> Unit) = ActionLink(text).apply { autoHideOnDisable = false;
-        icon = if (running && aiIcon === ProStackedIcons.AnalyzeAi) analyzeAnimation.icon else if (ai) aiIcon else null
-        if (ai) foreground = AiReviewStyle.purple
-        disabledIcon = if (running) icon else null
+    private fun action(
+        text: String, ai: Boolean = false, running: Boolean = false,
+        enabled: Boolean = true, description: String, run: () -> Unit,
+    ) = (if (ai) AiActionButton(text, running, run) else button(text, run)).apply {
+        isOpaque = false
+        putClientProperty("JButton.paintShadow", false)
         isEnabled = enabled && !presentation.busy && !presentation.offline
         toolTipText = description
-        addActionListener { if (isEnabled) run() }
     }
     var resized: () -> Unit = {}
-    init { isOpaque = false; render() }
-    override fun addNotify() { super.addNotify(); analyzeAnimation.update(presentation.analyzing) }
-    override fun removeNotify() { analyzeAnimation.update(false); super.removeNotify() }
+    init {
+        layout = VerticalLayout(JBUI.scale(8))
+        setConversationEmphasis()
+        render()
+    }
     private fun render() {
         removeAll()
         if (!expanded) {
             add(object : ReviewCommentCard(editorBackground) {
                 init {
+                    setThreadCommentStyle(false)
                     add(commentHeader("Resolved thread", "Resolved", knownAiComments.isNotEmpty() || thread.comments.any { it.isCopilotReview },
                         "${thread.comments.size} comments · ${location(anchor)}", listOf(ActionLink("Expand").apply { autoHideOnDisable = false;
                             addActionListener { expanded = true; render() }
@@ -62,8 +78,8 @@ internal class PublishedReviewThreadCard(
                 val canResolve = presentation.demo || (if (thread.resolved) thread.viewerCanUnresolve else thread.viewerCanResolve) == true
                 val actions = if (index != 0) emptyList() else listOf(
                     action(if (presentation.analyzing) "Analyzing…" else "Analyze", ai = true, running = presentation.analyzing,
-                        description = "Analyze this published conversation with AI and save an editable reply draft.", run = analyze),
-                    action(if (presentation.fixing) "Opening terminal…" else "Fix", ai = true, running = presentation.fixing, aiIcon = ProStackedIcons.FixAi,
+                        description = "Assess this published conversation with AI.", run = analyze),
+                    action(if (presentation.fixing) "Opening terminal…" else "Fix", ai = true, running = presentation.fixing,
                         description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in Rider’s Changes view.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,
@@ -75,15 +91,16 @@ internal class PublishedReviewThreadCard(
                         account, changeComment).also { it.resized = { resized() } }
                 }
                 card.updateActions(actions, !presentation.busy && !presentation.offline)
-                add(card)
+                card.setThreadCommentStyle(index > 0)
+                add(if (index == 0) card else nestedReplyRow(card))
             }
             presentation.assessment?.let { result ->
                 add(object : ReviewCommentCard(editorBackground) {
                     init {
                         setAiEmphasis(true)
-                        add(commentHeader("AI assessment", result.verdict, true, "Reply saved as a private draft", listOf(
+                        background = AI_ASSESSMENT_BACKGROUND
+                        add(commentHeader("AI assessment", result.verdict, true, "Assessment of published feedback", listOf(
                             ActionLink("Dismiss").apply { autoHideOnDisable = false;
-                                icon = com.intellij.icons.AllIcons.Actions.Close
                                 toolTipText = "Dismiss this assessment after confirmation; your reply draft is kept"
                                 isEnabled = !presentation.busy
                                 addActionListener {
@@ -94,10 +111,17 @@ internal class PublishedReviewThreadCard(
                             }
                         )), BorderLayout.NORTH)
                         add(inlineCommentBody(assessmentMarkdown(result, presentation.fixStatus), null, null))
+                        add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0)).apply {
+                            isOpaque = false
+                            add(action(if (presentation.generatingReply) "Generating reply…" else "Generate reply",
+                                ai = true, running = presentation.generatingReply,
+                                description = "Generate a private reply draft from this assessment.", run = generateReply))
+                        }, BorderLayout.SOUTH)
 
                     }
                 })
             }
+            add(draftReplies)
             if (presentation.assessment == null && presentation.fixStatus != null) add(prose(presentation.fixStatus!!))
             if (thread.resolved) add(ActionLink("Collapse resolved thread").apply { autoHideOnDisable = false; addActionListener { expanded = false; render() } })
         }

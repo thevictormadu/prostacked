@@ -3,6 +3,8 @@ package dev.prostacked.core
 /** UI feedback actions depend on this contract, not a particular CLI/provider. */
 interface AiFeedbackProvider {
     fun analyze(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation, progress: (String) -> Unit): Assessment
+    fun generateReply(snapshot: ReviewSnapshot, thread: ReviewThread, assessment: Assessment,
+                      cancel: Cancellation, progress: (String) -> Unit): String
     fun prepareTerminalFix(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation): AiTerminalCommand
 }
 

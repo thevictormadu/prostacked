@@ -16,7 +16,7 @@ internal fun summaryThreadItem(thread: ReviewThread, open: (ReviewThread) -> Uni
         isOpaque = false
         border = JBUI.Borders.empty(12, 0, 16, 0)
         val first = thread.comments.firstOrNull()
-        add(JBLabel(AllIcons.General.User).apply {
+        add(JBLabel(AllIcons.General.Balloon).apply {
             verticalAlignment = SwingConstants.TOP
             preferredSize = JBUI.size(28, 28)
             toolTipText = first?.author

@@ -34,8 +34,11 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
         submit.isEnabled = snapshot != null && !state.busy && !state.offline
         analyze.isVisible = snapshot?.threads?.any { it.eligibleForBulkAnalysis } == true
         analyze.isEnabled = !state.busy && !state.offline && snapshot?.threads?.any { it.eligibleForBulkAnalysis } == true
-        analyze.toolTipText = "Analyze current published conversations and save editable private replies"
-        if (initialized && snapshot == shown) return
+        analyze.toolTipText = "Analyze current published conversations"
+        if (initialized && snapshot == shown) {
+            if (snapshot != null) (components.firstOrNull() as? JTabbedPane)?.selectedIndex = if (state.showChecks) 1 else 0
+            return
+        }
         initialized = true; shown = snapshot
         removeAll()
         if (snapshot == null) {
@@ -48,6 +51,11 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
             val tabs = JTabbedPane()
             tabs.addTab("Summary & Activity", activity(snapshot))
             tabs.addTab("Checks (${snapshot.checks.size})", checks(snapshot))
+            tabs.selectedIndex = if (state.showChecks) 1 else 0
+            tabs.addChangeListener {
+                if (current() && service.state.showChecks != (tabs.selectedIndex == 1))
+                    service.change { it.copy(showChecks = tabs.selectedIndex == 1) }
+            }
             add(tabs)
             add(row(submit), BorderLayout.SOUTH)
         }

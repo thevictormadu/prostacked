@@ -16,6 +16,8 @@ import javax.swing.*
 internal open class ReviewCommentCard(
     editorBackground: () -> Color = { UIManager.getColor("EditorPane.background") ?: JBColor.PanelBackground },
 ) : JPanel(BorderLayout(0, JBUI.scale(8))) {
+    private var nestedReply = false
+    private var accentColor: Color = JBColor.border()
     init {
         background = JBColor {
             val base = editorBackground()
@@ -29,8 +31,36 @@ internal open class ReviewCommentCard(
     }
 
     protected fun setAiEmphasis(enabled: Boolean) {
+        setAccent(if (enabled) AI_ACCENT else PUBLISHED_ACCENT)
+    }
+
+    protected fun setDraftEmphasis(draft: ReviewDraft) {
+        setAccent(if (draft.state == DraftState.PUBLISHED) PUBLISHED_ACCENT
+            else if (draft.aiGenerated) AI_ACCENT else HUMAN_DRAFT_ACCENT)
+    }
+
+    fun setConversationEmphasis() = setAccent(PUBLISHED_ACCENT)
+
+    fun setNestedReply(value: Boolean) {
+        nestedReply = value
+        setAccent(accentColor)
+    }
+
+    fun setThreadCommentStyle(reply: Boolean) {
+        nestedReply = reply
+        if (reply) setConversationEmphasis()
+        else { border = JBUI.Borders.empty(); isOpaque = false }
+    }
+
+    private fun setAccent(color: Color) {
+        accentColor = color
+        val accent = if (nestedReply) JBColor {
+            val surface = background
+            fun mix(a: Int, b: Int) = (a * 0.55 + b * 0.45).toInt()
+            Color(mix(color.red, surface.red), mix(color.green, surface.green), mix(color.blue, surface.blue))
+        } else color
         border = BorderFactory.createCompoundBorder(
-            JBUI.Borders.customLine(if (enabled) AI_OUTLINE else JBColor.border()), JBUI.Borders.empty(10))
+            JBUI.Borders.customLine(accent, 0, if (nestedReply) 2 else 3, 0, 0), JBUI.Borders.empty(10))
     }
 
     protected fun commentHeader(author: String, status: String?, aiGenerated: Boolean, metadata: String?,
@@ -44,6 +74,7 @@ internal open class ReviewCommentCard(
             })
             if (aiGenerated) add(JBLabel("AI-generated").apply {
                 foreground = AI_TEXT
+                font = font.deriveFont(java.awt.Font.PLAIN, (font.size2D - 2).coerceAtLeast(10f))
                 toolTipText = "Created with AI. Editing or publishing does not change its origin."
                 getAccessibleContext().accessibleDescription = toolTipText
             })
@@ -70,8 +101,11 @@ internal open class ReviewCommentCard(
     }
 
     companion object {
-        val AI_OUTLINE = AiReviewStyle.purple
-        val AI_TEXT = AiReviewStyle.purple
+        val PUBLISHED_ACCENT = JBColor(0xA5A7AB, 0x5A5D63)
+        val AI_ACCENT = JBColor(0x827197, 0x89799E)
+        val AI_TEXT = AI_ACCENT
+        val HUMAN_DRAFT_ACCENT = JBColor(0x9B8058, 0xAB9166)
+        val AI_ASSESSMENT_BACKGROUND = JBColor(0xEEE7FA, 0x30223F)
         fun location(anchor: LineAnchor) = if (anchor.startLine == anchor.endLine) "line ${anchor.endLine}" else "lines ${anchor.startLine}–${anchor.endLine}"
         fun timestamp(value: String): String = runCatching {
             DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
@@ -95,4 +129,17 @@ internal fun copilotSeverityBadge(severity: CopilotSeverity) = JBLabel(severity.
 /** Only a local draft with the same account and durable publication marker proves AI origin. */
 internal fun hasKnownAiOrigin(comment: ReviewComment, drafts: List<ReviewDraft>): Boolean = drafts.any {
     it.aiGenerated && it.account == comment.author && it.marker in comment.body
+}
+
+/** Replies stay within their conversation surface rather than appearing as separate top-level comments. */
+internal fun nestedReplyRow(content: JComponent) = JPanel(BorderLayout()).apply {
+    isOpaque = false
+    border = BorderFactory.createCompoundBorder(
+        JBUI.Borders.empty(4, 16, 0, 0),
+        BorderFactory.createCompoundBorder(
+            JBUI.Borders.customLine(JBColor(0xB8BDC5, 0x50545B), 1, 0, 0, 0),
+            JBUI.Borders.emptyTop(10),
+        ),
+    )
+    add(content)
 }

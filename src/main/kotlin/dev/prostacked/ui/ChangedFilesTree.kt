@@ -47,10 +47,23 @@ internal fun changedFilesRoot(files: List<ChangedFile>): DefaultMutableTreeNode 
 /** Let the native tree paint selections and configured scope backgrounds across the row. */
 internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Path? = { null },
                               fileBackground: (String) -> Color? = { null }) = object : Tree() {
+    override fun getToolTipText(event: java.awt.event.MouseEvent): String? {
+        val path = getClosestPathForLocation(event.x, event.y) ?: return null
+        val bounds = (ui as? com.intellij.ui.tree.ui.DefaultTreeUI)?.getActualPathBounds(this, path)
+            ?: getPathBounds(path) ?: return null
+        if (!bounds.contains(event.point)) return null
+        val renderer = cellRenderer as? ChangedFilesRenderer ?: return super.getToolTipText(event)
+        val row = getRowForPath(path)
+        renderer.getTreeCellRendererComponent(this, path.lastPathComponent, isPathSelected(path),
+            isExpanded(path), model.isLeaf(path.lastPathComponent), row, hasFocus() && leadSelectionRow == row)
+        renderer.setSize(bounds.width, bounds.height)
+        return renderer.tooltipAt(java.awt.Point(event.x - bounds.x, event.y - bounds.y))
+    }
     override fun isFileColorsEnabled() = true
     override fun getFileColorFor(value: Any): Color? =
         (value as? FileTreeEntry)?.path?.takeIf(String::isNotEmpty)?.let(fileBackground)
 }.apply {
+    javax.swing.ToolTipManager.sharedInstance().registerComponent(this)
     isRootVisible = false; showsRootHandles = true
     putClientProperty(RenderingHelper.SHRINK_LONG_RENDERER, true)
     selectionModel.selectionMode = javax.swing.tree.TreeSelectionModel.SINGLE_TREE_SELECTION
@@ -61,16 +74,21 @@ internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Pa
 internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallbackFileIcon) : JPanel(BorderLayout(JBUI.scale(8), 0)), TreeCellRenderer {
     private val name = ChangedFileNameRenderer(fileIcon)
     var viewed: Map<String, Boolean?> = emptyMap()
-    private val viewedLabel = JBLabel()
+    private val viewedLabel = JBLabel().apply {
+        icon = AllIcons.Actions.Show
+        toolTipText = "File marked viewed"
+        accessibleContext.accessibleName = "File marked viewed"
+    }
     var comments: Map<String, FileCommentIndicators> = emptyMap()
     private val published = JBLabel().apply { icon = IconUtil.scale(AllIcons.General.Balloon, null, 0.75f); iconTextGap = JBUI.scale(3) }
-    private val drafts = JBLabel()
+    private val humanDrafts = JBLabel().apply { icon = DraftCommentIcons.human }
+    private val aiDrafts = JBLabel().apply { icon = DraftCommentIcons.ai }
     private val added = JBLabel().apply { foreground = JBColor(0x267A43, 0x83C795) }
     private val removed = JBLabel().apply { foreground = JBColor(0xA6474E, 0xDA979C) }
     private val counts = JPanel(GridBagLayout()).apply {
         isOpaque = false
         // Center within the full tree row, including native row padding at any UI scale.
-        listOf(viewedLabel, published, drafts, added, removed).forEach { label ->
+        listOf(humanDrafts, aiDrafts, viewedLabel, published, added, removed).forEach { label ->
             add(label, GridBagConstraints().apply {
                 gridy = 0; weighty = 1.0
                 anchor = GridBagConstraints.CENTER
@@ -80,17 +98,26 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
     }
     init {
         isOpaque = false
-        border = JBUI.Borders.emptyRight(8)
+        border = JBUI.Borders.emptyRight(20)
         add(name, BorderLayout.CENTER)
         add(counts, BorderLayout.EAST)
+    }
+    /** Renderers are painted components, so the tree routes indicator hover positions explicitly. */
+    fun tooltipAt(point: java.awt.Point): String? {
+        doLayout()
+        counts.doLayout()
+        if (counts.isVisible && counts.bounds.contains(point)) {
+            val local = java.awt.Point(point.x - counts.x, point.y - counts.y)
+            return listOf(humanDrafts, aiDrafts, viewedLabel, published)
+                .firstOrNull { it.isVisible && it.bounds.contains(local) }?.toolTipText
+        }
+        return name.toolTipText.takeIf { name.bounds.contains(point) }
     }
     override fun getTreeCellRendererComponent(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, focus: Boolean): Component {
         name.getTreeCellRendererComponent(tree, value, selected, expanded, leaf, row, focus)
         val file = ((value as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
         counts.isVisible = file != null
-        viewedLabel.text = when (viewed[file?.path]) { true -> "Viewed"; false -> "Unviewed"; null -> "Unknown" }
-        viewedLabel.isVisible = file != null && file.path in viewed
-        viewedLabel.toolTipText = "File review status: ${viewedLabel.text}"
+        viewedLabel.isVisible = file != null && viewed[file.path] == true
         val indicators = file?.path?.let { comments[it] } ?: FileCommentIndicators()
         published.isVisible = indicators.published > 0
         published.text = indicators.published.toString()
@@ -99,10 +126,12 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
         published.font = indicatorFont; published.foreground = tree.foreground
         published.toolTipText = indicators.publishedDescription
         published.accessibleContext.accessibleName = published.toolTipText
-        drafts.isVisible = indicators.drafts > 0
-        drafts.icon = if (indicators.aiDrafts > 0) DraftCommentIcons.ai else DraftCommentIcons.human
-        drafts.toolTipText = indicators.draftDescription
-        drafts.accessibleContext.accessibleName = drafts.toolTipText
+        humanDrafts.isVisible = indicators.humanDrafts > 0
+        humanDrafts.toolTipText = indicators.humanDraftDescription
+        humanDrafts.accessibleContext.accessibleName = humanDrafts.toolTipText
+        aiDrafts.isVisible = indicators.aiDrafts > 0
+        aiDrafts.toolTipText = indicators.aiDraftDescription
+        aiDrafts.accessibleContext.accessibleName = aiDrafts.toolTipText
         added.font = indicatorFont; removed.font = indicatorFont
         added.text = file?.let { "+${it.additions}" }.orEmpty()
         removed.text = file?.let { "−${it.deletions}" }.orEmpty()

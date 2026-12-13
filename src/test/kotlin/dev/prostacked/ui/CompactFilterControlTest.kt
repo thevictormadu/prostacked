@@ -19,8 +19,7 @@ class CompactFilterControlTest {
     @Test fun `default filters fit one row at screenshot width and wrap only when necessary`() {
         SwingUtilities.invokeAndWait {
             val row = JPanel(FilterWrapLayout()).apply { background = Color(0x1E1F22) }
-            row.add(ActionLink("").apply { icon = AllIcons.General.Filter })
-            val controls = listOf("State", "Author", "Label", "Assignee", "Review", "Sort").map { name ->
+            val controls = listOf("Group by", "State", "Author", "Review", "Sort").map { name ->
                 CompactFilterControl(name, { error("Popup should not open during layout") }, {}).apply {
                     components.forEach { it.font = Font(Font.DIALOG, Font.PLAIN, 13) }
                     if (name == "State") showValue("Open")
@@ -30,7 +29,7 @@ class CompactFilterControlTest {
             row.setSize(JBUI.scale(480), JBUI.scale(40))
             row.setSize(row.width, row.preferredSize.height)
             layoutTree(row)
-            assertEquals(1, controls.map { it.y }.distinct().size, "All six default filters should fit in a 480px content area")
+            assertEquals(1, controls.map { it.y }.distinct().size, "All five toolbar controls should fit in a 480px content area")
             assertTrue(controls.all { it.x + it.width <= row.width })
             assertTrue(row.height <= JBUI.scale(32), "A single filter row should stay compact")
             val image = BufferedImage(row.width, row.height, BufferedImage.TYPE_INT_RGB)
@@ -54,10 +53,14 @@ class CompactFilterControlTest {
             assertEquals("averylongauthorn…", actions.first().text)
             val clear = actions.single { it.accessibleContext.accessibleName == "Clear author filter" }
             assertTrue(clear.isVisible)
+            assertSame(AllIcons.General.InlineClose, clear.icon)
+            assertNull(actions.first().icon, "The text must not retain a second dropdown icon")
             clear.doClick()
             assertEquals(1, clears)
             control.showValue(null)
-            assertFalse(clear.isVisible)
+            assertTrue(clear.isVisible)
+            assertSame(AllIcons.General.ChevronDown, clear.icon)
+            assertEquals("Choose author", clear.accessibleContext.accessibleName)
             assertEquals("Author", actions.first().text)
         }
     }

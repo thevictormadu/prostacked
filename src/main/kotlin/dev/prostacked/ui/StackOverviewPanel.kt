@@ -88,7 +88,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         fun action(text: String, description: String, icon: Icon, enabled: () -> Boolean = { !service.state.busy }, run: (AnActionEvent) -> Unit) {
             group.add(object : DumbAwareAction(text, description, icon), TooltipDescriptionProvider {
                 init {
-                    if (text == "Sync stack…" || text == "Push stack" || text == "Rebase…")
+                    if (text == "Add layer" || text == "Sync stack…" || text == "Push stack" || text == "Rebase…")
                         templatePresentation.putClientProperty(com.intellij.openapi.actionSystem.ex.ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
                 }
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -100,18 +100,18 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 override fun actionPerformed(e: AnActionEvent) = run(e)
             })
         }
-        action("Back to stacks", "Return to the stack list.", AllIcons.Actions.Back, { true }) { service.backToStacks() }
-        group.addSeparator()
         action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, { !service.state.busy && !rebasePaused() }) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
         action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate) { showRebase() }
-        action("Unstack…", "Remove stack tracking, with optional PR closing and branch cleanup.", ProStackedIcons.Unstack, ::canOperate) { service.state.stack?.let(actions::unstack) }
-        action("More stack actions", "Merge through a layer, or continue/abort a paused rebase.", AllIcons.Actions.MoreHorizontal) { showMore() }
+        action("More stack actions", "Merge through a layer, unstack, or continue/abort a paused rebase.", AllIcons.Actions.MoreHorizontal) { showMore() }
         toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.Stack", group, true).apply { targetComponent = this@StackOverviewPanel }
         notice.add(note, BorderLayout.NORTH); notice.add(rebaseLink)
         add(JPanel(BorderLayout()).apply {
-            add(toolbar.component, BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply {
+                add(backNavigationRow(backButton("Back to stack list", service::backToStacks)), BorderLayout.NORTH)
+                add(toolbar.component)
+            }, BorderLayout.NORTH)
             add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(8))).apply {
                 border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(feedback); add(recovery); add(notice)
             })
@@ -159,7 +159,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         popup("Stack actions", listOf(
             Triple("Merge through selected layer…", canOperate() && layer?.pr != null) { layer?.pr?.let { legacy.mergeStack(stack, it) } },
             Triple("Continue rebase", !service.state.busy && rebasePaused()) { actions.operation(stack, "continue") },
-            Triple("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") }))
+            Triple("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") },
+            Triple("Unstack…", canOperate()) { actions.unstack(stack) }))
     }
     private fun render(state: WorkspaceState) {
         val stack = state.stack ?: return

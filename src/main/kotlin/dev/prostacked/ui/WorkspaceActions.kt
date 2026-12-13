@@ -175,6 +175,9 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                 }
             })
         }
+        item("Mark PR ready for review", "Mark this draft pull request ready for review on GitHub.",
+            visible = { it.snapshot?.pr?.let { pr -> pr.draft && pr.state == "open" } == true },
+            available = { !it.busy && !it.offline }) { postPullRequest() }
         item("Checkout PR branch…", "Switch the local working tree to this published revision.",
             available = { !it.busy && !it.offline }) { service.withReviewCheckout("Checkout PR branch") { service.message("PR branch checked out.") } }
         item("Request review…", "Choose reviewers on GitHub.", available = {
