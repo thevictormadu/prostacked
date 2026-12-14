@@ -1,6 +1,7 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
@@ -10,15 +11,35 @@ import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Font
+import java.awt.datatransfer.StringSelection
 import javax.swing.*
 
 internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit, openSummary: () -> Unit) : JPanel(BorderLayout()) {
+    private var pullRequestUrl = ""
+    private val openOnGithub = JMenuItem("Open on GitHub", AllIcons.Vcs.Vendors.Github).apply {
+        addActionListener { openBrowser() }
+    }
+    private val copyPrUrl = JMenuItem("Copy PR URL", AllIcons.Actions.Copy).apply {
+        addActionListener {
+            if (pullRequestUrl.isNotBlank()) CopyPasteManager.getInstance().setContents(StringSelection(pullRequestUrl))
+        }
+    }
     private val title = JBLabel().apply {
         putClientProperty("html.disable", true)
         font = font.deriveFont(Font.BOLD, font.size2D + 2)
         minimumSize = Dimension(0, preferredSize.height)
     }
-    private val number = ActionLink("").apply { icon = AllIcons.Vcs.Vendors.Github; toolTipText = "View on GitHub"; addActionListener { openBrowser() } }
+    private val number = ActionLink("").apply {
+        icon = AllIcons.Vcs.Vendors.Github
+        foreground = UIUtil.getLabelForeground()
+        font = font.deriveFont(Font.BOLD, font.size2D + 3)
+        toolTipText = "View on GitHub · Right-click for actions"
+        componentPopupMenu = JPopupMenu().apply {
+            add(openOnGithub)
+            add(copyPrUrl)
+        }
+        addActionListener { openBrowser() }
+    }
     private val badge = PullRequestStateBadge()
     private val head = object : JBLabel() { override fun getMaximumSize(): Dimension = preferredSize }.apply {
         putClientProperty("html.disable", true)
@@ -65,6 +86,9 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
     }
 
     fun update(pr: PullRequest, fileCount: Int) {
+        pullRequestUrl = pr.url
+        openOnGithub.isEnabled = pr.url.isNotBlank()
+        copyPrUrl.isEnabled = pr.url.isNotBlank()
         title.text = pr.title; title.toolTipText = pr.title
         number.text = "#${pr.number}"; number.isEnabled = pr.url.isNotBlank()
         number.accessibleContext.accessibleName = "Pull request #${pr.number}, view in browser"

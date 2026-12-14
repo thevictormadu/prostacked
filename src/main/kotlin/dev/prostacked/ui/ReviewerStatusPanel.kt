@@ -1,0 +1,53 @@
+package dev.prostacked.ui
+
+import com.intellij.icons.AllIcons
+import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import dev.prostacked.core.ReviewSnapshot
+import javax.swing.JPanel
+import java.awt.BorderLayout
+
+internal class ReviewerStatusPanel(private val openActivity: () -> Unit) : JPanel(VerticalLayout(JBUI.scale(7))) {
+    init { isOpaque = false; border = JBUI.Borders.emptyLeft(8) }
+    fun update(snapshot: ReviewSnapshot) {
+        removeAll()
+        if (snapshot.pr.state.equals("open", true) && snapshot.pr.mergeable.lowercase() in setOf("dirty", "conflicting")) {
+            add(JBLabel("Branch has merge conflicts", AllIcons.General.Warning, JBLabel.LEADING))
+        }
+        val statuses = snapshot.reviewerStatuses
+        if (statuses == null) {
+            add(JBLabel("Reviewer status unavailable").apply {
+                foreground = UIUtil.getContextHelpForeground(); font = JBUI.Fonts.smallFont()
+            })
+        } else statuses.take(4).forEach { reviewer ->
+            val label = when (reviewer.state) {
+                "APPROVED" -> "approved review"
+                "CHANGES_REQUESTED" -> "requested changes"
+                "DISMISSED" -> "review dismissed"
+                else -> "left comments"
+            }
+            val statusIcon = when (reviewer.state) {
+                "APPROVED" -> AllIcons.General.InspectionsOK
+                "CHANGES_REQUESTED" -> AllIcons.General.Warning
+                else -> AllIcons.General.Balloon
+            }
+            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JBLabel(statusIcon), BorderLayout.WEST)
+                add(ActionLink("${reviewer.author} $label").apply {
+                    foreground = UIUtil.getLabelForeground()
+                    toolTipText = "Open Summary & Activity"
+                    addActionListener { openActivity() }
+                })
+            })
+        }
+        if (statuses != null && statuses.size > 4) add(ActionLink("View all ${statuses.size} reviewers…").apply {
+            addActionListener { openActivity() }
+        })
+        isVisible = componentCount > 0
+        revalidate(); repaint()
+    }
+}

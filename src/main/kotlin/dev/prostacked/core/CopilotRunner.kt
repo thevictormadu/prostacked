@@ -14,8 +14,10 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
                     private val options: CopilotOptions = CopilotOptions(),
                     private val attachment: ReviewAttachment? = null,
                     private val provider: AiProvider = AiProvider.COPILOT,
-                    private val additionalContext: String = "") : AiFeedbackProvider {
+                    private val additionalContext: String = "",
+                    private val strictScope: Boolean = false) : AiFeedbackProvider {
     private val git = GitWorkspace(root, runner)
+    var reviewSummary: String = ""; private set
     var reviewCoverage: String = ""; private set
     fun available() = runCatching { runner.executable(provider.executable) }.isSuccess
     private val enabledInstructions by lazy { instructionFiles(root, preferences) }
@@ -107,9 +109,13 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
             "Leave all new edits local and unstaged for the developer to inspect in the IDE Changes view. " +
             "Do not stage, commit, push, switch branches, publish comments, resolve threads or modify the GitHub PR. " +
             "Explain what changed and any validation performed, then remain available for follow-up. " +
-            "After finishing the fix and validation, write {\"status\":\"completed\"} to ${completionFile.toAbsolutePath()} as your final tool action. " +
-            "This signals the IDE to open Commit for human inspection, not that tests necessarily passed. " +
-            "If blocked or unable to finish, write {\"status\":\"failed\"} instead and explain why. Do not signal completion while still working or awaiting input. " +
+            "After finishing the fix and validation, write a JSON receipt to ${completionFile.toAbsolutePath()} as your final tool action. " +
+            "Use this schema: {\"status\":\"completed\",\"summary\":\"What you fixed and how\",\"files\":[\"relative/path/you/changed\"]," +
+            "\"validation\":[\"Command run and its result, or Not run with reason\"],\"unresolved\":[\"Remaining issue or follow-up, if any\"]}. " +
+            "List only files you actually changed in this fix, excluding pre-existing unrelated changes. " +
+            "Report validation honestly: distinguish passed, failed and not run; never infer a passing test. Use an empty unresolved array if none. " +
+            "This signals the IDE to show a fix summary for human inspection, not that tests necessarily passed. " +
+            "If blocked or unable to finish, use status failed with the same summary fields and explain why. Do not signal completion while still working or awaiting input. " +
             (nativeReference?.let { " Reference attachment: @${it.toAbsolutePath()}. If you cannot read it, tell the developer rather than assuming its contents." } ?: "")
         val args = if (provider == AiProvider.CODEX) listOf(executable, "--sandbox", "workspace-write", "-a", "on-request",
             "-c", "project_doc_max_bytes=0", "--add-dir", sessionDirectory.toAbsolutePath().toString()) +
@@ -141,13 +147,16 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         val localChanges = git.git("diff", "HEAD")
         val batches = snapshot.files.chunked(options.maxFiles.coerceAtMost(10))
         val drafts = mutableListOf<ReviewDraft>()
+        val summaries = linkedSetOf<String>()
+        reviewSummary = ""
         val inspected = mutableSetOf<String>()
         var attempts = 0
         fun inspectBatch(batch: List<ChangedFile>, prefix: String) {
             cancel.check(); git.requirePublishedCheckout(snapshot.pr)
             attempts++
             progress(prefix)
-            val prompt = "$instructions\nReview this PR for concrete bugs and regressions. Work in repository $root. " +
+            val prompt = "$instructions\n" + reviewScopeInstruction(strictScope, additionalContext, attachment != null) +
+                "\nReview this PR for concrete bugs and regressions. Work in repository $root. " +
                 "Inspect published code at head ${snapshot.pr.headSha} against base ${snapshot.pr.baseSha}. " +
                 "Use git merge-base to establish the PR diff base, then bounded git show and per-file git diff reads. " +
                 "Local HEAD is $head; local uncommitted or unpushed changes are not published PR code. " +
@@ -155,12 +164,15 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
                 "Never use Git output-to-file options, external diff programs, run tests, modify files or publish anything. " +
                 "Read small sections, not the whole repository. Report only evidenced findings anchored to the published diff in assigned files. " +
                 "Return at most ${options.maxFindings} findings. In inspectedFiles list only assigned files you actually inspected, using their exact repository-relative paths; omit other files read for context. " +
-                "Return {\"inspectedFiles\":[\"path\"],\"findings\":[{\"path\":\"...\",\"side\":\"RIGHT\",\"startLine\":1,\"endLine\":1,\"body\":\"...\"}]}. " +
+                "Also provide a concise summary of what the assigned changes do, based on the code you inspected. Do not claim coverage outside the assigned files. " +
+                "Return {\"summary\":\"What these changes do\",\"inspectedFiles\":[\"path\"],\"findings\":[{\"path\":\"...\",\"side\":\"RIGHT\",\"startLine\":1,\"endLine\":1,\"body\":\"...\"}]}. " +
+                "Return only valid JSON, with no introductory prose or Markdown escapes inside JSON strings. " +
                 "If a revision or file cannot be read, do not claim it was inspected.\n" +
                 json.toJson(objectOf("title" to snapshot.pr.title, "description" to snapshot.pr.body,
                     "assignedFiles" to batch.map { it.copy(patch = null) }))
             val result = call(prompt, cancel) { progress("$prefix · $it") }
             require(result.get("inspectedFiles")?.isJsonArray == true) { "AI did not report review coverage. Retry the review." }
+            result.get("summary")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.trim()?.takeIf { it.isNotEmpty() }?.let { summaries.add(it.take(4000)) }
             val reported = result.getAsJsonArray("inspectedFiles").map { it.asString }
             inspected.addAll(assignedReviewCoverage(root, batch.map { it.path }, reported))
             require(result.get("findings")?.isJsonArray == true) { "AI review returned an invalid result. Retry the review; this does not mean no issues were found." }
@@ -190,6 +202,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         reviewCoverage = "AI reports inspecting ${inspected.size}/${snapshot.files.size} changed files across $attempts review ${if (attempts == 1) "request" else "requests"}."
         if (missing.isNotEmpty()) reviewCoverage += " Not inspected: ${missing.joinToString()}."
         if (limitedContextRetry) reviewCoverage += " Retried with targeted reads after reaching the context limit."
+        reviewSummary = summaries.joinToString("\n\n").ifEmpty { "No AI overview was provided. PR title: ${snapshot.pr.title}" }
         progress(reviewCoverage)
         return drafts
     }
@@ -272,7 +285,7 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
                 check(messages.none { it.str("type").isNotBlank() } || messages.any { it.str("type") == "assistant.message" }) {
                     "Missing assistant response"
                 }
-                JsonParser.parseString(text).obj()
+                parseStructuredAssistantResult(text)
             }.getOrElse { error("Copilot did not return the expected structured result. No comments were published or files changed." +
                     "\n\nDiagnostics:\nResponse size: ${output.length} characters" +
                     "\nEvent types: ${messages.map { it.str("type") }.filter(String::isNotBlank).distinct().joinToString().ifBlank { "none" }}" +

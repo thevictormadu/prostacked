@@ -33,13 +33,13 @@ internal fun githubMarkdownHtml(markdown: String): String = HtmlRenderer.builder
 /** Emit only formatting tags and absolute HTTP(S) links. All other markup remains escaped text. */
 internal fun safeGitHubHtml(fragment: String): String {
     fun escape(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-    val formatting = Regex("</?(?:sub|sup|strong|b|em|i|s|del|code|pre|p|div|span|ul|ol|li|blockquote|br|hr)\\s*/?>", RegexOption.IGNORE_CASE)
+    val formatting = Regex("</?(?:h[1-6]|sub|sup|strong|b|em|i|s|del|code|pre|p|div|span|ul|ol|li|blockquote|br|hr)\\s*/?>", RegexOption.IGNORE_CASE)
     val anchor = Regex("<a\\s+href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')\\s*>", RegexOption.IGNORE_CASE)
     val tokens = Regex("<!--[\\s\\S]*?-->|<[^>]*>")
     return buildString {
         var offset = 0
         tokens.findAll(fragment).forEach { match ->
-            append(escape(fragment.substring(offset, match.range.first)))
+            append(escape(StringUtil.unescapeXmlEntities(fragment.substring(offset, match.range.first))))
             val tag = match.value
             val link = anchor.matchEntire(tag)
             when {
@@ -62,7 +62,7 @@ internal fun safeGitHubHtml(fragment: String): String {
             }
             offset = match.range.last + 1
         }
-        append(escape(fragment.substring(offset)))
+        append(escape(StringUtil.unescapeXmlEntities(fragment.substring(offset))))
     }
 }
 

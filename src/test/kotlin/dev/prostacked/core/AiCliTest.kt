@@ -7,6 +7,12 @@ import java.time.Duration
 import kotlin.test.*
 
 class AiCliTest {
+    @Test fun `stream progress uses readable phases and ignores unknown transport events`() {
+        assertEquals("Thinking…", aiProgressDescription(objectOf("type" to "turn.started")))
+        assertEquals("Inspecting context…", aiProgressDescription(com.google.gson.JsonParser.parseString(
+            """{"type":"item.started","item":{"type":"command_execution"}}""").asJsonObject))
+        assertNull(aiProgressDescription(objectOf("type" to "future.internal.event")))
+    }
     @Test fun `oversized UTF8 requests are rejected before starting a provider`() {
         assertTrue(aiPromptFitsBudget("a".repeat(120_000)))
         assertFalse(aiPromptFitsBudget("界".repeat(40_001)))

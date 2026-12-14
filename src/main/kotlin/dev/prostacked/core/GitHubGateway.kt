@@ -190,6 +190,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         return runs + statuses
     }
     fun content(repo: Repository, path: String, sha: String): String {
+        publishedLocalContent(root, runner, path, sha)?.let { return it }
         val encoded = path.split('/').joinToString("/") { URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20") }
         val o = api("repos/${repo.slug}/contents/$encoded?ref=$sha").obj()
         check(o.str("encoding") == "base64") { "This file is too large or unavailable as text. Open it on GitHub." }

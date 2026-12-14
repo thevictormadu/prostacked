@@ -26,7 +26,10 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
     val selector = JComboBox(AiProvider.entries.toTypedArray()).apply {
         renderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, selected: Boolean, focus: Boolean) =
-                super.getListCellRendererComponent(list, (value as? AiProvider)?.label.orEmpty(), index, selected, focus)
+                super.getListCellRendererComponent(list, (value as? AiProvider)?.label.orEmpty(), index, selected, focus).apply {
+                    (this as JLabel).icon = (value as? AiProvider)?.let(dev.prostacked.ui.AiProviderBranding::icon)
+                    iconTextGap = JBUI.scale(6)
+                }
         }
         accessibleContext.accessibleName = "AI provider"
     }

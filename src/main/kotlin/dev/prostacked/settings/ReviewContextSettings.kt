@@ -4,7 +4,8 @@ import com.intellij.openapi.components.*
 import com.intellij.openapi.project.Project
 
 data class ReviewContextState(var files: MutableMap<String, String> = mutableMapOf(),
-                              var instructions: MutableMap<String, String> = mutableMapOf())
+                              var instructions: MutableMap<String, String> = mutableMapOf(),
+                              var strictScope: MutableMap<String, Boolean> = mutableMapOf())
 
 /** Absolute file paths stay in local workspace settings, scoped by repository and PR. */
 @Service(Service.Level.PROJECT)
@@ -19,6 +20,13 @@ class ReviewContextSettings : PersistentStateComponent<ReviewContextState> {
         else value.instructions["$repository#$pr"] = text
     }
     fun path(repository: String, pr: Int) = value.files["$repository#$pr"]
+    fun strictScope(repository: String, pr: Int) = value.strictScope["$repository#$pr"] == true &&
+        (instructions(repository, pr).isNotBlank() || !path(repository, pr).isNullOrBlank())
+    fun setStrictScope(repository: String, pr: Int, enabled: Boolean) {
+        if (enabled && (instructions(repository, pr).isNotBlank() || !path(repository, pr).isNullOrBlank()))
+            value.strictScope["$repository#$pr"] = true
+        else value.strictScope.remove("$repository#$pr")
+    }
     fun set(repository: String, pr: Int, path: String?) {
         if (path == null) value.files.remove("$repository#$pr") else value.files["$repository#$pr"] = path
     }

@@ -15,9 +15,16 @@ import javax.swing.text.html.*
 /** Fetch images away from the event thread; Swing's default image view cannot display SVG badges. */
 internal class MarkdownImageEditorKit : HTMLEditorKit() {
     override fun getViewFactory(): ViewFactory = object : HTMLFactory() {
-        override fun create(element: Element): View =
-            if (element.attributes.getAttribute(StyleConstants.NameAttribute) == HTML.Tag.IMG) RemoteMarkdownImage(element)
-            else super.create(element)
+        override fun create(element: Element): View {
+            if (element.attributes.getAttribute(StyleConstants.NameAttribute) == HTML.Tag.IMG) return RemoteMarkdownImage(element)
+            val view = super.create(element)
+            // Long paths and code identifiers must not impose an unbreakable minimum
+            // width on a paragraph or list item. GlyphView still prefers word breaks,
+            // but can split a long run when it cannot fit in the available width.
+            return if (view is InlineView) object : InlineView(element) {
+                override fun getMinimumSpan(axis: Int): Float = if (axis == X_AXIS) 0f else super.getMinimumSpan(axis)
+            } else view
+        }
     }
 }
 

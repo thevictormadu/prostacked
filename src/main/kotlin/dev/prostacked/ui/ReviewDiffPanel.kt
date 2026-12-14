@@ -95,8 +95,12 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
                 val content = side.select(request.contents) as? com.intellij.diff.contents.DocumentContent ?: return
                 service.withReviewCheckout("Edit source") {
                     if (!disposed && request === sourceRequest && service.state.snapshotFor(tab.key) != null) {
-                        val target = content.getNavigatable(position)
-                        if (target?.canNavigate() == true) target.navigate(true)
+                        val mapped = content.getNavigatable(position)
+                        if (mapped?.canNavigate() == true) { mapped.navigate(true); return@withReviewCheckout }
+                        val file = java.nio.file.Path.of(tab.key.root).resolve(request.getUserData(DiffReviewContext.KEY)?.file?.path ?: return@withReviewCheckout)
+                        val virtualFile = com.intellij.openapi.vfs.LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file)
+                        if (virtualFile != null) com.intellij.openapi.fileEditor.OpenFileDescriptor(service.project, virtualFile,
+                            position.line, position.column).navigate(true)
                         else service.message("The source file is unavailable in this checkout.")
                     }
                 }

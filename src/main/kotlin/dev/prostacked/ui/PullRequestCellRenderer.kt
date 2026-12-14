@@ -12,7 +12,7 @@ import java.time.format.FormatStyle
 import javax.swing.*
 
 /** A fixed trailing column keeps status and discussion count visible even for long titles. */
-internal class PullRequestCellRenderer : JPanel(BorderLayout(0, JBUI.scale(3))), ListCellRenderer<PullRequest> {
+internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> String? = { null }) : JPanel(BorderLayout(0, JBUI.scale(3))), ListCellRenderer<PullRequest> {
     private val title = JBLabel().apply { putClientProperty("html.disable", true) }
     private val metadata = JBLabel().apply { putClientProperty("html.disable", true) }
     private val badge = PullRequestStateBadge()
@@ -34,7 +34,7 @@ internal class PullRequestCellRenderer : JPanel(BorderLayout(0, JBUI.scale(3))),
         val date = pr.createdAt?.takeIf(String::isNotBlank)?.let {
             runCatching { LocalDate.parse(it.take(10)).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT)) }.getOrNull()
         }
-        metadata.text = "#${pr.number} · ${date?.let { "created $it, " }.orEmpty()}by ${pr.author}"
+        metadata.text = "#${pr.number} · ${date?.let { "created $it, " }.orEmpty()}by ${pr.author}" + worktree(pr)?.let { " · $it" }.orEmpty()
         metadata.font = list.font.deriveFont(list.font.size2D - 1)
         metadata.foreground = if (selected) foreground else JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
         comments.font = list.font.deriveFont(list.font.size2D - 1)

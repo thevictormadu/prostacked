@@ -17,8 +17,8 @@ internal fun stackHeaderLinkHit(group: InboxGroup?, pr: PullRequest, point: Poin
         point.x - bounds.x in JBUI.scale(8) until JBUI.scale(8) + metrics.stringWidth(group.title)
 }
 
-internal class GroupedPullRequestRenderer(private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
-    private val prRenderer = PullRequestCellRenderer()
+internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
+    private val prRenderer = PullRequestCellRenderer(worktree)
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
         val cell = prRenderer.getListCellRendererComponent(list, pr, index, selected, focus)
         val group = groups()[pr.number] ?: return cell

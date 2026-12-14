@@ -20,4 +20,23 @@ class TerminalFixCompletionTest {
         Files.writeString(receipt, "{\"status\":\"failed\"}")
         assertEquals("failed", terminalFixOutcome(receipt))
     }
+
+    @Test fun `receipt preserves summary files validation and unresolved work`() {
+        val receipt = directory.resolve("summary.json")
+        Files.writeString(receipt, """{"status":"completed","summary":"Guarded selection updates.","files":["view.cs"],"validation":["dotnet test: failed (one assertion)"],"unresolved":["Investigate the remaining assertion"]}""")
+        val summary = assertNotNull(terminalFixSummary(receipt))
+        assertEquals("Guarded selection updates.", summary.summary)
+        assertEquals(listOf("view.cs"), summary.files)
+        assertEquals(listOf("dotnet test: failed (one assertion)"), summary.validation)
+        assertEquals(listOf("Investigate the remaining assertion"), summary.unresolved)
+    }
+    @Test fun `legacy receipts do not invent validation or summary`() {
+        val receipt = directory.resolve("legacy.json")
+        Files.writeString(receipt, """{"status":"completed"}""")
+        val summary = assertNotNull(terminalFixSummary(receipt))
+        assertTrue(summary.validation.isEmpty())
+        assertContains(summary.summary, "No summary")
+        Files.writeString(receipt, "x".repeat(65537))
+        assertNull(terminalFixSummary(receipt))
+    }
 }

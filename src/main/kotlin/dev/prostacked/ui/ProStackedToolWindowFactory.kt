@@ -55,9 +55,9 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
 
 internal class BrowserPanel(private val service: WorkspaceService) : Disposable {
     private val prs = DefaultListModel<PullRequest>()
-    private val prList = JBList(prs)
+    private val prList = SoftSelectionList(prs)
     private val stacks = DefaultListModel<PrStack>()
-    private val stackList = JBList(stacks)
+    private val stackList = SoftSelectionList(stacks)
     private val search = SearchTextField(false).apply {
         textEditor.emptyText.text = "Search pull requests"
         textEditor.accessibleContext.accessibleName = "Search pull requests"
@@ -66,7 +66,6 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     private val preferences = com.intellij.ide.util.PropertiesComponent.getInstance(service.project)
     private var inboxKey: String? = null
     private var restoring = false
-    private var selectedNumber = -1
     private var groups = emptyMap<Int, InboxGroup>()
     private var groupByStack = false
     private val grouping = CompactFilterControl("Group by", { anchor ->
@@ -156,7 +155,8 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         prList.apply {
             // Keep clipped rows inside the tool window; the renderer supplies the full-title tooltip.
             setExpandableItemsEnabled(false)
-            cellRenderer = GroupedPullRequestRenderer { groups }
+            cellRenderer = GroupedPullRequestRenderer(worktree = { pr -> service.state.repository?.let { repo ->
+                dev.prostacked.core.worktreeLabel(service.state.worktrees, pr, repo.slug, repo.root) } }) { groups }
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             fixedCellHeight = JBUI.scale(52)
             // Let the viewport determine width, so titles ellipsize instead of pushing badges offscreen.
@@ -196,11 +196,11 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) { if (!restoring) { filters = filters.copy(query = search.text); persistInbox(); renderLists(service.state) } }
         })
-        prList.addListSelectionListener {
-            if (!it.valueIsAdjusting) {
-                if (!restoring && prList.selectedValue != null) {
-                    selectedNumber = prList.selectedValue.number
-                    inboxKey?.let { key -> preferences.setValue("$key.selection", selectedNumber, -1) }
+        // Returning from details or switching tabs starts with a neutral list.
+        listOf(prList, stackList).forEach { list ->
+            list.addHierarchyListener { event ->
+                if (event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && list.isShowing) {
+                    list.clearSelection()
                 }
             }
         }
@@ -438,9 +438,10 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         restoring = true
         try {
             prList.clearSelection()
+            stackList.clearSelection()
             filters = runCatching { json.fromJson(preferences.getValue("$key.filters"), PullRequestFilter::class.java) }.getOrNull()?.copy(label = null, assignee = null) ?: PullRequestFilter()
             groupByStack = preferences.getBoolean("$key.group", false)
-            selectedNumber = preferences.getInt("$key.selection", -1)
+            preferences.unsetValue("$key.selection")
             search.text = filters.query
         } finally { restoring = false }
         if (filters.needsClosedPullRequests && !service.demo && !state.offline) SwingUtilities.invokeLater {
@@ -458,7 +459,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         )
         filterControls.forEach { (name, control) -> control.showValue(descriptions[name]) }
         grouping.showValue(if (groupByStack) "Stack" else null)
-        val selected = prList.selectedValue?.number ?: selectedNumber
+        val selected = prList.selectedValue?.number
         val filtered = filters.apply(state.pulls, state.account)
         val nextGroups = if (groupByStack) groupInbox(filtered, state.stacks)
             .flatMap { group -> group.visible.map { it.number to group } }.toMap() else emptyMap()
@@ -496,6 +497,17 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         pullRequestsPanel.revalidate()
     }
     override fun dispose() { automaticRefresh.dispose(); prCreationPanel.dispose(); unsubscribe() }
+}
+
+/** Blend with the current theme instead of painting translucent renderer backgrounds. */
+private class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
+    override fun getSelectionBackground(): Color {
+        val selection = super.getSelectionBackground() ?: return background
+        val base = background ?: return selection
+        fun blend(base: Int, selected: Int) = (base * 0.6 + selected * 0.4).toInt()
+        return Color(blend(base.red, selection.red), blend(base.green, selection.green), blend(base.blue, selection.blue))
+    }
+    override fun getSelectionForeground(): Color = foreground
 }
 
 private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {

@@ -68,7 +68,19 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }, BorderLayout.NORTH)
         add(commitCaption)
     }
+    private val fileProgress = FileReviewProgress()
+    private val worktreeLink = ActionLink("").apply {
+        autoHideOnDisable = false
+        border = JBUI.Borders.empty(0, 12, 8, 12)
+        addActionListener {
+            val state = service.state
+            val repo = state.repository ?: return@addActionListener
+            val pr = state.snapshot?.pr ?: return@addActionListener
+            prWorktree(state.worktrees, pr, repo.slug)?.let { service.openPrWorktree(it.path) }
+        }
+    }
     private val checks = CheckStatusPanel(service::openChecks)
+    private val reviewerStatus = ReviewerStatusPanel(service::openSummary)
     private val drafts = DraftQueuePanel(service::navigateDraft) { draft, included ->
         val snapshot = service.state.snapshot ?: return@DraftQueuePanel
         val rows = currentDrafts(snapshot, service.drafts())
@@ -163,11 +175,14 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
                 add(backNavigationRow(back).apply { border = JBUI.Borders.empty(4, 6, 2, 6) }, BorderLayout.NORTH)
                 add(toolbarRow)
             }, BorderLayout.NORTH)
-            add(heading)
+            add(JPanel(BorderLayout()).apply { add(heading); add(worktreeLink, BorderLayout.SOUTH) })
             add(stackSuggestion, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         pages.addTab("Changed files", JPanel(BorderLayout()).apply {
-            add(commitRow, BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply {
+                add(commitRow, BorderLayout.NORTH)
+                add(fileProgress, BorderLayout.SOUTH)
+            }, BorderLayout.NORTH)
             add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() })
         })
         pages.addTab("Comments", reviews)
@@ -180,7 +195,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         add(pages)
         add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.empty(10, 12)
-            add(operationProgress); add(checks)
+            add(operationProgress); add(checks); add(reviewerStatus)
         }, BorderLayout.SOUTH)
         tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { openSelectedDiff(it) } }
         tree.addMouseListener(object : MouseAdapter() {
@@ -323,16 +338,35 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private fun selectedFile() = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
     private fun render(state: WorkspaceState) {
         updateStackSuggestion()
-        operationProgress.isVisible = state.busy
-        operationStatus.isVisible = state.busy
+        val terminalProvider = state.snapshot?.threads?.firstNotNullOfOrNull { state.activeFixProviders[it.id] }
+        operationProgress.isVisible = state.busy || terminalProvider != null
+        operationStatus.isVisible = operationProgress.isVisible
+        cancelOperation.isVisible = state.busy
         operationStatus.text = state.message
         operationStatus.toolTipText = state.message
-        operationStatus.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
+        operationStatus.icon = state.activeAiProvider?.let(AiProviderBranding::icon)
+            ?: if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
+        if (state.activeAiProvider != null && !state.message.contains(state.activeAiProvider.label)) {
+            operationStatus.text = "${state.message} · ${state.activeAiProvider.label}"
+        }
+        if (!state.busy && terminalProvider != null) {
+            operationStatus.text = "Fixing with ${terminalProvider.label} in terminal…"
+            operationStatus.icon = AiProviderBranding.icon(terminalProvider)
+            operationStatus.toolTipText = "Follow progress in the AI terminal. A summary will appear when it reports completion."
+        }
         aiAnimation.update(state.aiReviewRunning)
         aiReview.disabledIcon = aiAnimation.icon.takeIf { state.aiReviewRunning }
         aiReview.isEnabled = !state.busy && !state.offline
         aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
         val s = state.snapshot ?: return
+        state.repository?.let { repo ->
+            val label = worktreeLabel(state.worktrees, s.pr, repo.slug, repo.root)
+            worktreeLink.isVisible = label != null
+            worktreeLink.text = if (label == "In another worktree") "Open PR worktree" else label.orEmpty()
+            worktreeLink.isEnabled = label == "In another worktree"
+            worktreeLink.toolTipText = prWorktree(state.worktrees, s.pr, repo.slug)?.path?.toString()
+        }
+        fileProgress.update(s.files)
         updateCommits(state)
         val allDrafts = service.drafts()
         val indicators = if (commitChanges == null) fileCommentIndicators(s, allDrafts) else emptyMap()
@@ -364,6 +398,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             updatingTree = false
         }
         checks.update(s.checks)
+        reviewerStatus.update(s)
         val pendingComments = pendingReviewComments(s, allDrafts)
         updatingTabs = true
         try {
@@ -371,7 +406,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             else if (pages.selectedIndex == 2) pages.selectedIndex = 0
         } finally { updatingTabs = false }
         val draftRows = currentDrafts(s, allDrafts)
-        drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy)
+        drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy,
+            state.reviewCommentTarget?.draftId)
         reviews.update(s)
         val publishing = state.busy && state.message == "Publishing review"
         publishReview.text = when {

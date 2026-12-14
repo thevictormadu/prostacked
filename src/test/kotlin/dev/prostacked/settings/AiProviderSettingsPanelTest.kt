@@ -10,6 +10,13 @@ class AiProviderSettingsPanelTest {
     @Test fun `provider switching and reset preserve distinct executable and model settings`() {
         SwingUtilities.invokeAndWait {
             val panel = AiProviderSettingsPanel()
+            for (provider in AiProvider.entries) {
+                for (index in listOf(-1, 0)) {
+                    val label = panel.selector.renderer.getListCellRendererComponent(JList<AiProvider>(), provider, index, false, false) as JLabel
+                    assertEquals(provider.label, label.text)
+                    assertTrue(label.icon != null && label.icon.iconWidth == 16)
+                }
+            }
             panel.load(ToolSettingsState(copilotPath = "/tools/copilot", copilot = CopilotOptions(model = "copilot-model")))
             panel.select(AiProvider.CODEX)
             panel.inputs.getValue(AiProvider.CODEX).executable.text = "/tools/codex"

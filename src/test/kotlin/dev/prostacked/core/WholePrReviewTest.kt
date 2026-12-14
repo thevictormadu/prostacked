@@ -26,7 +26,7 @@ class WholePrReviewTest {
                 if (arguments.first() == "copilot") {
                     prompts.add(input!!)
                     val path = listOf("a.txt", "b.txt", "removed.txt")[prompts.size - 1]
-                    return CommandResult(0, "{\"inspectedFiles\":[\"$path\"],\"findings\":[]}", "")
+                    return CommandResult(0, "{\"summary\":\"Updates $path\",\"inspectedFiles\":[\"$path\"],\"findings\":[]}", "")
                 }
                 return super.run(root, arguments, input, cancellation, timeout, onLine)
             }
@@ -36,11 +36,12 @@ class WholePrReviewTest {
             ChangedFile("b.txt", null, "added", 1, 0, "@@ -0,0 +1 @@\n+second file"),
             ChangedFile("removed.txt", null, "removed", 0, 1, "@@ -1 +0,0 @@\n-deleted source"))
         val snapshot = ReviewSnapshot(pr, files, emptyList(), emptyList(), emptyList(), head)
-        val ai = CopilotRunner(root, runner, root.resolve("receipt.json"), options = CopilotOptions(maxFiles = 1, maxFileCharacters = 1000), attachment = ReviewAttachment.read(attachmentPath))
+        val ai = CopilotRunner(root, runner, root.resolve("receipt.json"), options = CopilotOptions(maxFiles = 1, maxFileCharacters = 1000), attachment = ReviewAttachment.read(attachmentPath), strictScope = true)
         assertTrue(ai.review(snapshot, "me", Repository(root, "acme", "app"), Cancellation()) {}.isEmpty())
         assertEquals(3, prompts.size)
         prompts.forEachIndexed { index, prompt ->
             assertContains(prompt, attachmentPath.toString())
+            assertContains(prompt, "STRICT SCOPE REVIEW ENABLED")
             assertContains(prompt, files[index].path)
             assertContains(prompt, head); assertContains(prompt, base)
             assertFalse(prompt.contains("UNCOMMITTED CONTENT"))
@@ -50,6 +51,8 @@ class WholePrReviewTest {
             assertTrue(prompt.length < 12000)
         }
         assertContains(ai.reviewCoverage, "3/3")
+        assertContains(ai.reviewSummary, "Updates a.txt")
+        assertContains(ai.reviewSummary, "Updates removed.txt")
     }
     @Test fun `partial coverage retries only skipped files once and reports persistent gaps`() {
         val git = GitWorkspace(root, ProcessRunner())

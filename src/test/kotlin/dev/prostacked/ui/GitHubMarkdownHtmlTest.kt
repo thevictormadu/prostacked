@@ -4,6 +4,28 @@ import org.junit.jupiter.api.Test
 import kotlin.test.*
 
 class GitHubMarkdownHtmlTest {
+    @Test fun `release notes render HTML headings and decode text entities once`() {
+        val notes = """
+            <details><summary>Release notes</summary>
+
+            <h2>9.9.4</h2>
+            <p>Fixes &amp; improvements</p>
+            <h2>Upgrade instructions</h2>
+            <pre><code>./gradlew :wrapper &amp;&amp; ./gradlew :wrapper</code></pre>
+
+            </details>
+        """.trimIndent()
+        val html = githubMarkdownHtml(notes)
+        assertContains(html, "<h2>9.9.4</h2>")
+        assertContains(html, "<h2>Upgrade instructions</h2>")
+        assertContains(html, "Fixes &amp; improvements")
+        assertContains(html, ":wrapper &amp;&amp; ./gradlew")
+        assertFalse("&amp;amp;" in html)
+        assertEquals("&lt;script&gt;", safeGitHubHtml("&lt;script&gt;"))
+        assertEquals("&amp;amp;", safeGitHubHtml("&amp;amp;"))
+        val code = githubMarkdownHtml("```html\n<h2>Literal</h2> &amp;\n```")
+        assertContains(code, "&lt;h2&gt;Literal&lt;/h2&gt; &amp;amp;")
+    }
     @Test fun `Copilot review expands details renders severity and parses tables`() {
         val html = githubMarkdownHtml("""
             <details open><summary>4 open issues</summary>
