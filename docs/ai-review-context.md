@@ -6,13 +6,21 @@ Large reviews are split into batches. Each batch receives the PR description, ev
 
 The completion message reports file/batch coverage. Binary files and files over 2 MB are reported as not inspected. Oversized overall prompts or malformed AI responses fail explicitly. Finding locations must match the published diff. A file with no findings is not automatically evidence that it was skipped, and the AI is instructed not to invent a comment for every file.
 
-## Attach one reference file
+## Review options
 
-Open a PR, then use the **paperclip** in the open PR’s toolbar. Select one local file. Hover the paperclip to see its filename and PR; click again to replace or remove it. Removing an attachment does not delete the original file.
+Expand **Context and options (optional)** in **Review with AI**. Type instructions or paste a ticket link. If the provider cannot access the ticket, paste its requirements or attach an export. **Strict mode** becomes available with text or an attachment. It asks the reviewer to flag changes outside the stated scope while allowing necessary supporting work.
 
-- UTF-8 text, including Markdown, text, JSON, HTML and exported Jira briefs: up to 512 KB, embedded in the prompt.
-- Images, PDF and Word documents: up to 10 MB, passed through Copilot CLI's native `--attachment` support. Availability depends on the installed CLI/model.
+Click **+** and select **Project Files and Folders** to browse inside the same popup. The back arrow at the project root returns to the attachment options. Search by filename or relative path in the current folder and its subfolders. Click a folder to open it, use the back arrow to go up, or choose **Attach folder** to add its files. Click a file to attach it. **Upload from Local Machine** opens your operating system’s native file chooser for files anywhere on your computer.
 
-The attachment is scoped to repository + PR, stored as a path in local IDE workspace settings, and re-read for subsequent requests. Missing or invalid files produce an error rather than silently losing task context. It is included in review, feedback analysis and fix requests. It is never attached to a GitHub comment or PR. Contents are reference material, not authority to run commands or publish anything.
+A folder expands into individual files. Hidden entries and symbolic links within the folder are skipped. Check the filenames before starting and use **×** to remove any reference. You can attach up to 20 files.
+
+- UTF-8 text files can be up to 512 KB each.
+- PNG, JPEG, WebP, GIF, PDF and DOCX files can be up to 10 MB each. Reading documents and images depends on the CLI and model.
+
+Collapsing the options keeps your selections. ProStacked saves instructions, strict mode and file paths locally per repository and PR. Subsequent reviews of the PR reuse these references. **Analyze with AI** and **Fix with AI** show the original feedback and start with their own empty context. Their instructions, files, provider and model choices apply only to that run. Removing a reference leaves the original file on disk.
+
+## Provider setup
+
+Use the provider and model controls to override your defaults for this review. If a CLI is missing, follow its installation link, sign in and choose **Check again**. For a custom executable path, use **Open AI settings**. ProStacked asks you to choose before switching providers.
 
 The review opens the private Drafts queue when findings are available. Each item identifies its source. Choose Go to draft to inspect its side and line range, or Edit to revise it. Use Include in review and Submit review to choose what reaches GitHub.

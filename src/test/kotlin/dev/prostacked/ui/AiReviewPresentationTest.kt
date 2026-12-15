@@ -12,6 +12,20 @@ class AiReviewPresentationTest {
         kind = DraftKind.INLINE, body = "Check null input", aiGenerated = true,
         anchor = LineAnchor("demo-head", path, DiffSide.RIGHT, 8, 8))
 
+    @Test fun `feedback preview formats code and hides publication markers without changing comments`() {
+        val thread = snapshot().threads.single()
+        val original = thread.comments.first().copy(body = "Expected `ValueError`.\n\n<!-- prostacked:abc-123 -->")
+        SwingUtilities.invokeAndWait {
+            val preview = aiFeedbackPreview(listOf(thread.copy(comments = listOf(original))))
+            val page = preview.viewport.view as ReviewPage
+            val body = page.components.filterIsInstance<javax.swing.JEditorPane>().single()
+            assertContains(body.text, "<code>ValueError</code>")
+            assertFalse(body.text.contains("prostacked:"))
+            assertEquals(0, body.caretPosition)
+            assertContains(original.body, "prostacked:abc-123")
+        }
+    }
+
     @Test fun `file indicators follow AI drafts while excluding manual stale and unrelated comments`() {
         val snap = snapshot()
         val ai = draft()

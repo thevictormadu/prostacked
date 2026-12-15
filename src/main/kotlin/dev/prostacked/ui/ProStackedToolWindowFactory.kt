@@ -535,9 +535,9 @@ private fun createIconButton(tooltip: String, action: () -> Unit) = flatButton("
 }
 
 /** Keep all filters accessible when the user narrows the tool window. */
-internal class FilterWrapLayout : FlowLayout(LEFT, JBUI.scale(6), JBUI.scale(2)) {
+internal class FilterWrapLayout(private val initialWidth: Int = Int.MAX_VALUE) : FlowLayout(LEFT, JBUI.scale(6), JBUI.scale(2)) {
     override fun preferredLayoutSize(target: Container): Dimension {
-        val available = (target.width - target.insets.left - target.insets.right - hgap * 2).takeIf { it > 0 } ?: Int.MAX_VALUE
+        val available = (target.width - target.insets.left - target.insets.right - hgap * 2).takeIf { it > 0 } ?: initialWidth - hgap * 2
         var rowWidth = 0; var rowHeight = 0; var height = vgap; var width = 0
         target.components.filter { it.isVisible }.forEach { component ->
             val size = component.preferredSize

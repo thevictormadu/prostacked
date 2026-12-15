@@ -36,6 +36,20 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         background = JBColor(0xE9F0FD, 0x253756); border = JBUI.Borders.empty(10)
     }
     private val note = JBLabel()
+    private val repairMessage = prose("").apply { border = JBUI.Borders.empty() }
+    private val repairLink = ActionLink("Review and repair").apply {
+        autoHideOnDisable = false
+        addActionListener { service.state.stack?.let { WorkspaceActions(service).restoreRemoteStack(it) } }
+    }
+    private val repairBanner = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+        background = JBColor(0xFFF4D6, 0x453922)
+        border = JBUI.Borders.empty(10)
+        add(JBLabel("Stack history is inconsistent", AllIcons.General.Warning, SwingConstants.LEADING).apply {
+            font = font.deriveFont(java.awt.Font.BOLD)
+        }, BorderLayout.NORTH)
+        add(repairMessage)
+        add(repairLink, BorderLayout.SOUTH)
+    }
     private val continueRebase = ActionLink("Continue rebase").apply {
         autoHideOnDisable = false; addActionListener { service.state.stack?.let { actions.operation(it, "continue") } }
     }
@@ -73,7 +87,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private val unsubscribe: () -> Unit
     private fun selected() = list.selectedValue?.takeUnless { it.base }?.branch
     private fun rebasePaused() = hasPausedStackRebase(service.state)
-    private fun canOperate() = !service.state.busy && !service.state.offline && !rebasePaused() && service.state.stack?.layers?.any { it.branch == service.state.branch } == true
+    private fun historyBlocked() = service.state.let { it.stackDetails?.stack == it.stack && it.stackDetails?.needsRepair == true }
+    private fun canOperate() = !historyBlocked() && !service.state.busy && !service.state.offline && !rebasePaused() && service.state.stack?.layers?.any { it.branch == service.state.branch } == true
     init {
         val group = DefaultActionGroup()
         fun action(text: String, description: String, icon: Icon, enabled: () -> Boolean = { !service.state.busy }, run: (AnActionEvent) -> Unit) {
@@ -91,7 +106,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 override fun actionPerformed(e: AnActionEvent) = run(e)
             })
         }
-        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, { !service.state.busy && !rebasePaused() }) { service.state.stack?.let(actions::add) }
+        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, { !service.state.busy && !rebasePaused() && !historyBlocked() }) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
         action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate) { showRebase() }
@@ -104,7 +119,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 add(toolbar.component)
             }, BorderLayout.NORTH)
             add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(8))).apply {
-                border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(recovery); add(notice)
+                border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(recovery); add(repairBanner); add(notice)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
@@ -150,7 +165,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         popup("Stack actions", listOf(
             Triple("Restore interrupted modification…", !service.state.busy && service.state.repository?.let { java.nio.file.Files.isRegularFile(service.git(it).commonDir().resolve("prostacked-modify.json")) } == true) { legacy.restoreStackModification() },
             Triple("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
-            Triple("Merge through selected layer…", canOperate() && layer?.pr != null) { layer?.pr?.let { legacy.mergeStack(stack, it) } },
+            Triple("Repair stack…", true) { legacy.restoreRemoteStack(stack) },
+            Triple("Merge through selected layer…", canOperate() && service.state.stackDetailsError == null && canMergeThrough(stack, service.state.stackDetails, layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } },
             Triple("Continue rebase", !service.state.busy && rebasePaused()) { actions.operation(stack, "continue") },
             Triple("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") },
             Triple("Unstack…", canOperate()) { actions.unstack(stack) }))
@@ -179,11 +195,17 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         if (recovery.isVisible) recoveryMessage.text = "Stack rebase paused on ${details?.pausedBranch ?: state.branch}. Current checkout: ${state.branch}. Resolve and stage conflicts before continuing."
         continueRebase.isEnabled = !state.busy; abortRebase.isEnabled = !state.busy
         val firstBehind = details?.layers?.firstOrNull { it.needsRebase == true }
-        notice.isVisible = firstBehind != null || details?.warning != null
+        val issues = details?.layers.orEmpty().mapNotNull { it.repairReason }
+        repairBanner.isVisible = issues.isNotEmpty() && !recovery.isVisible
+        if (repairBanner.isVisible) {
+            repairMessage.text = issues.singleOrNull() ?: "${issues.size} layers have inconsistent ancestry. Review the affected branches before continuing."
+            repairLink.isEnabled = !state.busy
+        }
+        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (firstBehind != null || details?.warning != null)
         val parent = firstBehind?.let { val i = stack.layers.indexOfFirst { layer -> layer.branch == it.layer.branch }; if (i <= 0) stack.base else stack.layers[i - 1].branch }
         note.text = details?.warning ?: firstBehind?.let { "${it.layer.branch} is behind $parent." }
         note.toolTipText = details?.warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
-        rebaseLink.isVisible = firstBehind != null; rebaseLink.isEnabled = canOperate()
+        rebaseLink.isVisible = !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
         updateLayerActions()
         toolbar.updateActionsImmediately()
     }

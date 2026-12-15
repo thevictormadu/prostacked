@@ -40,7 +40,7 @@ internal fun fixSummaryPanel(repository: String, pullNumber: Int, summary: Termi
             "Validation" to summary.validation.joinToString("\n") { "- $it" }.ifEmpty { "Not reported. Check the terminal before relying on validation." },
             "Anything unresolved" to summary.unresolved.joinToString("\n") { "- $it" }.ifEmpty { "None reported." },
         ),
-        "Commit shows all local changes, including any work you had before this fix. The terminal remains available for follow-up.",
+        "Commit shows all local changes, including any work you had before this fix. The AI session has ended. You can use the shell in the same terminal tab.",
         provider = provider,
     )
 }
@@ -54,16 +54,7 @@ internal fun aiSummaryPanel(introduction: String, content: List<Pair<String, Str
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 isOpaque = false
                 add(JBLabel(title).apply { font = font.deriveFont(Font.BOLD) }, BorderLayout.NORTH)
-                add(markdownView(text).apply {
-                    border = JBUI.Borders.empty()
-                    font = javax.swing.UIManager.getFont("Label.font")
-                    val stylesheet = (document as javax.swing.text.html.HTMLDocument).styleSheet
-                    val codeBackground = com.intellij.ui.JBColor(0xEFF0F2, 0x343639)
-                    val color = "#%06x".format(codeBackground.rgb and 0xffffff)
-                    stylesheet.addRule("p { margin-top: 0; margin-bottom: 6px; }")
-                    stylesheet.addRule("code { font-family: monospace; background-color: $color; }")
-                    stylesheet.addRule("pre { background-color: $color; margin-top: 4px; margin-bottom: 6px; }")
-                }, BorderLayout.CENTER)
+                add(aiMarkdownView(text), BorderLayout.CENTER)
             })
         }
     }
@@ -86,4 +77,16 @@ internal fun aiSummaryPanel(introduction: String, content: List<Pair<String, Str
         }, BorderLayout.CENTER)
         add(dialogParagraph(footer), BorderLayout.SOUTH)
     }
+}
+
+internal fun aiMarkdownView(markdown: String) = markdownView(markdown).apply {
+    border = JBUI.Borders.empty()
+    font = javax.swing.UIManager.getFont("Label.font")
+    val stylesheet = (document as javax.swing.text.html.HTMLDocument).styleSheet
+    val codeBackground = com.intellij.ui.JBColor(0xEFF0F2, 0x343639)
+    val color = "#%06x".format(codeBackground.rgb and 0xffffff)
+    stylesheet.addRule("p { margin-top: 0; margin-bottom: 6px; }")
+    stylesheet.addRule("code { font-family: monospace; background-color: $color; }")
+    stylesheet.addRule("pre { background-color: $color; margin-top: 4px; margin-bottom: 6px; }")
+    caretPosition = 0
 }

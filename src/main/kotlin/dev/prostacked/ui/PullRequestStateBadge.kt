@@ -18,8 +18,8 @@ internal class PullRequestStateBadge : JLabel() {
         text = state.uppercase()
         font = baseFont.deriveFont(Font.PLAIN, baseFont.size2D - 3)
         val colors = when (state) {
-            "open" -> JBColor(0xE6F4EA, 0x253A2D) to JBColor(0x267A43, 0x83C795)
-            "warning" -> JBColor(0xF7EEDB, 0x423929) to JBColor(0x866626, 0xC7AE77)
+            "ready", "open" -> JBColor(0xE6F4EA, 0x253A2D) to JBColor(0x267A43, 0x83C795)
+            "not ready", "warning" -> JBColor(0xF7EEDB, 0x423929) to JBColor(0x866626, 0xC7AE77)
             "merged" -> JBColor(0xEEE8F8, 0x373044) to JBColor(0x7655A0, 0xB7A0D4)
             "closed" -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xDA979C)
             else -> JBColor(0xECEDEF, 0x36383D) to JBColor(0x6C7078, 0xA5A7AE)

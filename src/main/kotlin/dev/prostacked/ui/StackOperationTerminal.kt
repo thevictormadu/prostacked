@@ -2,10 +2,8 @@ package dev.prostacked.ui
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
-import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.Disposer
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
-import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import org.jetbrains.plugins.terminal.startup.TerminalProcessType
@@ -23,11 +21,11 @@ internal class StackOperationTerminal private constructor(private val output: Pa
     }
     @Synchronized fun finish(text: String) {
         append("\n$text")
+        stop()
     }
     private fun stop() { runCatching { Files.writeString(done, "") } }
     private fun begin(root: Path, label: String) {
-        // Clear both scrollback and the visible screen before the next operation.
-        append("\u001B[3J\u001B[2J\u001B[H$label\nRepository: $root\nUse ProStacked’s Cancel action to stop the operation. Closing this tab only closes the output view.\n")
+        append("$label\nRepository: $root\nUse ProStacked’s Cancel action to stop the operation. Closing this tab only closes the output view.\n")
     }
     private fun focus(project: Project) {
         tab.content.manager?.setSelectedContent(tab.content)
@@ -35,18 +33,9 @@ internal class StackOperationTerminal private constructor(private val output: Pa
     }
 
     companion object {
-        private val KEY = Key.create<StackOperationTerminal>("ProStacked.stackTerminal")
         fun open(project: Project, root: Path, label: String): StackOperationTerminal {
             val manager = TerminalToolWindowTabsManager.getInstance(project)
-            project.getUserData(KEY)?.let { existing ->
-                if (existing.tab in manager.tabs && existing.tab.view.sessionState.value !is TerminalViewSessionState.Terminated) {
-                    existing.begin(root, label)
-                    existing.focus(project)
-                    return existing
-                }
-                existing.stop()
-                if (existing.tab in manager.tabs) manager.closeTab(existing.tab)
-            }
+            val shell = terminalShell(project)
             val directory = Files.createTempDirectory("prostacked-operation-")
             val output = Files.createFile(directory.resolve("output.log"))
             val done = directory.resolve("finished")
@@ -54,8 +43,8 @@ internal class StackOperationTerminal private constructor(private val output: Pa
             // Paths are arguments, not interpolated into shell source.
             Files.writeString(script, if (SystemInfo.isWindows) WINDOWS_FOLLOW else UNIX_FOLLOW)
             listOf(output, done, script, directory).reversed().forEach { it.toFile().deleteOnExit() }
-            val command = if (SystemInfo.isWindows) listOf("powershell.exe", "-NoProfile", "-File", script.toString(), output.toString(), done.toString())
-                else listOf("/bin/sh", script.toString(), output.toString(), done.toString())
+            val command = if (SystemInfo.isWindows) listOf("powershell.exe", "-NoProfile", "-File", script.toString(), output.toString(), done.toString()) + shell
+                else unixTerminalCommand(listOf("/bin/sh", script.toString(), output.toString(), done.toString()), shell)
             val log = StackOperationTerminal(output, done)
             log.begin(root, label)
             log.tab = manager.createTabBuilder()
@@ -63,8 +52,7 @@ internal class StackOperationTerminal private constructor(private val output: Pa
                 .processType(TerminalProcessType.NON_SHELL).tabName("ProStacked · Stacks")
                 .requestFocus(true).deferSessionStartUntilUiShown(false).closeOnProcessTermination(false)
                 .apply { disableAiTerminalRestoration(this) }.createTab()
-            project.putUserData(KEY, log)
-            Disposer.register(project, com.intellij.openapi.Disposable { log.stop() })
+            Disposer.register(log.tab.content, com.intellij.openapi.Disposable { log.stop() })
             log.focus(project)
             return log
         }
@@ -93,9 +81,12 @@ internal class StackOperationTerminal private constructor(private val output: Pa
                     [Console]::Write(${'$'}text.Substring(${'$'}offset))
                     ${'$'}offset = ${'$'}text.Length
                 }
-                if (${'$'}finished) { exit 0 }
+                if (${'$'}finished) { break }
                 Start-Sleep -Milliseconds 200
             }
+            ${'$'}shell = ${'$'}args[0]
+            ${'$'}options = @(${'$'}args | Select-Object -Skip 1)
+            & ${'$'}shell @options
         """.trimIndent()
     }
 }

@@ -40,14 +40,18 @@ open class ProcessRunner(private val executableOverrides: () -> Map<String, Stri
         return paths.asSequence().map { Path.of(it, name) }.firstOrNull { Files.isExecutable(it) }?.toString()
             ?: error("$name was not found. Install it and sign in, then refresh ProStacked.")
     }
+    internal fun cliBuilder(root: Path, arguments: List<String>): ProcessBuilder {
+        val builder = ProcessBuilder(listOf(executable(arguments.first())) + arguments.drop(1)).directory(root.toFile())
+        builder.environment()["PATH"] = (System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator) + extraPaths).distinct().joinToString(java.io.File.pathSeparator)
+        return builder
+    }
     open fun run(root: Path, arguments: List<String>, input: String? = null,
                  cancellation: Cancellation = Cancellation(), timeout: Duration = Duration.ofMinutes(3),
                  onLine: (String) -> Unit = {}): CommandResult {
         cancellation.check()
         require(arguments.isNotEmpty())
-        val builder = ProcessBuilder(listOf(executable(arguments.first())) + arguments.drop(1)).directory(root.toFile())
+        val builder = cliBuilder(root, arguments)
         builder.environment().putAll(mapOf("GH_PROMPT_DISABLED" to "1", "GH_PAGER" to "cat", "GIT_TERMINAL_PROMPT" to "0", "NO_COLOR" to "1"))
-        builder.environment()["PATH"] = (System.getenv("PATH").orEmpty().split(java.io.File.pathSeparator) + extraPaths).distinct().joinToString(java.io.File.pathSeparator)
         val process = builder.start()
         val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "ProStacked process IO").apply { isDaemon = true } }
         val stderrProgress = stderrListener.get()

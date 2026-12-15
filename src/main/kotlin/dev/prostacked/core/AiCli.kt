@@ -11,7 +11,7 @@ enum class AiProvider(val label: String, val executable: String, val installUrl:
 }
 
 internal class AiCli(private val provider: AiProvider, private val runner: ProcessRunner, private val root: Path,
-                     private val options: CopilotOptions, private val attachment: ReviewAttachment?,
+                     private val options: CopilotOptions, private val attachments: List<ReviewAttachment>?,
                      private val referencePaths: List<Path> = emptyList()) {
     var usedContextRecovery = false; private set
     fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject =
@@ -34,11 +34,11 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
                 listOf("status", "diff", "show", "log", "rev-parse", "ls-files", "merge-base").flatMap {
                     listOf("--allow-tool", "shell(git $it)")
                 } + listOf("--deny-tool", "write") +
-                (referencePaths + listOfNotNull(attachment?.path)).mapNotNull { it.toAbsolutePath().parent }.distinct()
+                (referencePaths + attachments.orEmpty().map { it.path }).mapNotNull { it.toAbsolutePath().parent }.distinct()
                     .flatMap { listOf("--add-dir", it.toString()) } +
-                (attachment?.takeIf { it.text == null }?.let { listOf("--attachment", it.path.toString()) } ?: emptyList())
+                attachments.orEmpty().filter { it.text == null }.flatMap { listOf("--attachment", it.path.toString()) }
             AiProvider.CODEX -> listOf("codex", "-a", "never", "exec", "--sandbox", "read-only", "--json", "--ephemeral",
-                "-c", "project_doc_max_bytes=0") + codexImageArguments(attachment)
+                "-c", "project_doc_max_bytes=0") + attachments.orEmpty().flatMap(::codexImageArguments)
         }
         val args = baseArgs + (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim()))
         fun execute(arguments: List<String>, input: String) = runner.run(root, arguments, input = input, cancellation = cancel,

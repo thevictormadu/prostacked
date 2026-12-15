@@ -87,6 +87,7 @@ class StackWorkflowTest {
         val before = git.head(); val commands = mutableListOf<List<String>>()
         val details = StackDetailsLoader(Repository(temp, "acme", "app"), fake(commands = commands), Cancellation()).load(stack)
         assertTrue(details.layers.first().needsRebase == true)
+        assertFalse(details.needsRepair)
         assertTrue(details.layers.all { it.checks.isEmpty() }); assertNotNull(details.warning)
         assertEquals("main", git.branch()); assertEquals(before, git.head()); assertFalse(git.dirty())
         assertTrue(commands.all { it.take(2) == listOf("gh", "api") && "graphql" in it })
@@ -146,5 +147,35 @@ class StackWorkflowTest {
         assertEquals(pending, cache.mergeStacks(listOf(stack), listOf(pending)).single())
         val published = pending.copy(layers = pending.layers.dropLast(1) + StackLayer("three", 3))
         assertEquals(published, cache.mergeStacks(listOf(published), listOf(pending)).single())
+    }
+
+    @Test fun `independent branches prompt for repair until their ancestry is fixed`() {
+        val git = repo()
+        fun advance(name: String) {
+            git.git("switch", name)
+            Files.writeString(temp.resolve("$name.txt"), name)
+            git.git("add", ".")
+            git.git("-c", "commit.gpgsign=false", "commit", "-m", name)
+        }
+        val loader = StackDetailsLoader(Repository(temp, "acme", "app"), fake(), Cancellation())
+        git.git("branch", "three")
+        val full = stack.copy(layers = stack.layers + StackLayer("three", 3))
+        listOf("one", "two", "three").forEach(::advance)
+        val before = git.head()
+        val details = loader.load(full)
+        assertTrue(details.needsRepair)
+        assertEquals(listOf("two", "three"), details.layers.filter { it.repairReason != null }.map { it.layer.branch })
+        assertFalse(details.layers.any { it.needsRebase == true })
+        assertEquals(before, git.head())
+        git.git("switch", "two")
+        git.git("-c", "commit.gpgsign=false", "rebase", "one")
+        git.git("switch", "three")
+        git.git("-c", "commit.gpgsign=false", "rebase", "two")
+        assertFalse(loader.load(full).needsRepair)
+        Files.writeString(temp.resolve("another.txt"), "change")
+        advance("two")
+        val behind = loader.load(full)
+        assertFalse(behind.needsRepair)
+        assertTrue(behind.layers.last().needsRebase == true)
     }
 }

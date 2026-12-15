@@ -19,7 +19,16 @@ class ReviewContextSettings : PersistentStateComponent<ReviewContextState> {
         if (text.isBlank()) value.instructions.remove("$repository#$pr")
         else value.instructions["$repository#$pr"] = text
     }
-    fun path(repository: String, pr: Int) = value.files["$repository#$pr"]
+    fun paths(repository: String, pr: Int): List<String> {
+        val saved = value.files["$repository#$pr"] ?: return emptyList()
+        // Older workspaces store a single absolute path.
+        return if (saved.startsWith("[")) dev.prostacked.core.json.fromJson(saved, Array<String>::class.java).toList()
+        else listOf(saved)
+    }
+    fun path(repository: String, pr: Int) = paths(repository, pr).firstOrNull()
+    fun setPaths(repository: String, pr: Int, paths: List<String>) {
+        set(repository, pr, if (paths.size <= 1) paths.firstOrNull() else dev.prostacked.core.json.toJson(paths))
+    }
     fun strictScope(repository: String, pr: Int) = value.strictScope["$repository#$pr"] == true &&
         (instructions(repository, pr).isNotBlank() || !path(repository, pr).isNullOrBlank())
     fun setStrictScope(repository: String, pr: Int, enabled: Boolean) {

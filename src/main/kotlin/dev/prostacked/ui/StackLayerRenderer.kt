@@ -7,6 +7,33 @@ import dev.prostacked.core.*
 import java.awt.*
 import javax.swing.*
 
+internal fun StackLayerDetails.mergeBlocker() = mergeRequirement(mergeState, reviewDecision, checks)
+
+internal fun StackLayerDetails.badgeState(): String = when {
+    layer.state in setOf("merged", "closed") -> layer.state
+    layer.pr == null -> "local"
+    draft == true || mergeState == "DRAFT" -> "draft"
+    mergeBlocker() != null -> "not ready"
+    layer.state == "open" && draft == false && mergeState.equals("CLEAN", true) -> "ready"
+    else -> "open"
+}
+
+internal fun canMergeThrough(stack: PrStack, details: StackDetails?, selected: Int?): Boolean {
+    if (selected == null || details?.stack != stack || details.rebaseInProgress || details.needsRepair) return false
+    val index = stack.layers.indexOfFirst { it.pr == selected }
+    if (index < 0) return false
+    return stack.layers.take(index + 1).all { layer ->
+        val current = details.layers.firstOrNull { it.layer.branch == layer.branch && it.layer.pr == layer.pr }
+        current?.badgeState() == "ready" || (layer.pr != selected && current?.badgeState() == "merged")
+    }
+}
+
+internal fun stackNodeColor(badge: String): Color = when (badge) {
+    "ready" -> JBColor(0x267A43, 0x59B865)
+    "not ready" -> JBColor(0xA55A16, 0xE5A04F)
+    else -> JBColor(0x73767C, 0x9AA0A8)
+}
+
 internal data class StackDisplayRow(val branch: String, val details: StackLayerDetails? = null, val base: Boolean = false,
                                    val head: Boolean = false, val first: Boolean = false, val last: Boolean = false)
 internal fun stackDisplayRows(stack: PrStack, details: StackDetails?, current: String): List<StackDisplayRow> =
@@ -19,6 +46,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
     override fun getListCellRendererComponent(list: JList<out StackDisplayRow>, value: StackDisplayRow, index: Int, selected: Boolean, focus: Boolean): Component {
         val foreground = if (selected) list.selectionForeground else list.foreground
         val detail = value.details
+        val badge = if (value.base) "base" else detail?.badgeState() ?: "local"
         return JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
             isOpaque = true; background = if (selected) list.selectionBackground else list.background
             border = JBUI.Borders.empty(0, 4, 0, 10)
@@ -31,7 +59,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     copy.color = JBColor(0x94999F, 0x60666D)
                     if (!value.first) copy.drawLine(x, 0, x, y)
                     if (!value.last) copy.drawLine(x, y, x, height)
-                    copy.color = if (detail?.layer?.state == "open" && detail.draft == false) JBColor(0x267A43, 0x59B865) else JBColor(0x73767C, 0x9AA0A8)
+                    copy.color = stackNodeColor(badge)
                     if (value.base) copy.fillRect(x - 4, y - 4, 8, 8)
                     else if (value.head) copy.fillOval(x - 4, y - 4, 8, 8)
                     else { copy.stroke = BasicStroke(2f); copy.drawOval(x - 3, y - 3, 6, 6) }
@@ -47,12 +75,10 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                         isOpaque = false
                         detail?.layer?.pr?.let { add(JBLabel("#$it").apply { this.foreground = JBColor.GRAY; font = list.font.deriveFont(Font.PLAIN, list.font.size2D - 2) }) }
                         add(PullRequestStateBadge().apply {
-                            val state = when { value.base -> "base"; detail?.draft == true -> "draft"; else -> detail?.layer?.state ?: "local" }
-                            setState(state, list.font)
+                            setState(badge, list.font)
                             border = JBUI.Borders.empty(0, 4)
-                            if (state == "open" && detail?.draft == false) text = "READY"
                         })
-                        if (detail?.needsRebase == true) add(JBLabel("Needs rebase").apply {
+                        if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
                             this.foreground = JBColor(0xA55A16, 0xE5A04F); font = list.font.deriveFont(list.font.size2D - 2)
                         })
                         if (value.head) add(JBLabel("HEAD").apply {
@@ -83,7 +109,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
             })
             add(labels)
             preferredSize = Dimension(0, labels.preferredSize.height)
-            toolTipText = value.branch + if (detail?.needsRebase == true) " · Behind its local parent or last-fetched remote base" else ""
+            toolTipText = value.branch + (if (badge == "not ready") " · ${detail?.mergeBlocker()}" else "") + if (detail?.repairReason != null) " · ${detail.repairReason}" else if (detail?.needsRebase == true) " · Behind its local parent or last-fetched remote base" else ""
         }
     }
 }

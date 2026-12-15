@@ -28,15 +28,34 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             val baseBranch = panel.baseBranch
             val created = stack?.copy(layers = stack.layers + StackLayer(plan.single(), null))
                 ?: PrStack(null, baseBranch, plan.map { StackLayer(it, null) })
-            if (!service.demo) saveWorkspaceDocuments()
-            service.stackTask(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
-                if (service.demo) plan.last() else {
-                    if (stack == null) service.stackGateway(repo).create(baseBranch, plan, token, service::message)
-                    else service.stackGateway(repo).addLayer(stack, plan.single(), token, service::message)
-                    service.git(repo).branch()
+            fun submit(replay: StackReplay?) {
+                if (!service.demo) saveWorkspaceDocuments()
+                service.stackTask(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
+                    if (service.demo) plan.last() else {
+                        if (replay != null) {
+                            StackModification(repo, service.runner).prepareBranches(baseBranch, plan, replay, token)
+                            service.message("Restacked locally. Backups saved under ${replay.backup}/")
+                        }
+                        if (stack == null) service.stackGateway(repo).create(baseBranch, plan, token, service::message)
+                        else service.stackGateway(repo).addLayer(stack, plan.single(), token, service::message)
+                        service.git(repo).branch()
+                    }
+                }, stack = created) { branch ->
+                    service.rememberStack(created, branch); service.openStack(created)
                 }
-            }, stack = created) { branch ->
-                service.rememberStack(created, branch); service.openStack(created)
+            }
+            if (service.demo) submit(null)
+            else service.task("Checking branch ancestry", { token ->
+                service.git(repo).composerReplay(baseBranch, plan, token)
+            }) { replay ->
+                if (service.state.repository != repo || service.state.busy) return@task
+                if (replay != null && !confirm(service.project, "Restack existing branches?",
+                        "These branches need new parents. This rewrites local history before running gh stack. " +
+                            "The local changes remain if the CLI fails. Published branches may need a force push.\n\n" +
+                            replay.changes.entries.joinToString("\n") { (name, status) -> "$name · $status" } +
+                            "\n\nOriginal tips will be saved under ${replay.backup}/",
+                        if (stack == null) "Restack and create" else "Restack and add")) return@task
+                if (service.state.repository == repo && !service.state.busy) submit(replay)
             }
         }
         if (service.demo) show((service.state.stacks.flatMap { listOf(it.base) + it.layers.map { layer -> layer.branch } } + "main").distinct())

@@ -22,7 +22,7 @@ import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 
-internal class PullRequestCreationPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
+internal class PullRequestCreationPanel(private val service: WorkspaceService) : JPanel(CardLayout()), Disposable {
     private var repository: Repository? = null
     private var options: PullCreationOptions? = null
     private var preview: PullCreationPreview? = null
@@ -34,6 +34,20 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private var head: CreationBranch? = null
     private var disposed = false
     private var scheduled = false
+    private val loading = PrOpeningPanel(
+        back = {
+            if (service.state.busy) service.cancel()
+            service.backToPullRequests()
+        },
+        cancel = service::cancel,
+        retry = ::loadOptions,
+    )
+    private fun showLoading(base: String? = null, head: String? = null, error: String? = null) {
+        loading.preparingCreation(base, head, error)
+        (layout as CardLayout).show(this, "loading")
+    }
+    private fun showForm() = (layout as CardLayout).show(this, "form")
+
     private var popup: JBPopup? = null
     private val reviewers = mutableSetOf<String>()
     private val assignees = mutableSetOf<String>()
@@ -105,8 +119,10 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private val unsubscribe: () -> Unit
 
     init {
-        border = JBUI.Borders.empty(10, 12)
-        add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
+        val editor = JPanel(BorderLayout()).apply { border = JBUI.Borders.empty(10, 12) }
+        add(loading, "loading")
+        add(editor, "form")
+        editor.add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             isOpaque = false; border = JBUI.Borders.emptyBottom(10)
             add(backNavigationRow(back))
             add(JBLabel("New Pull Request").apply { font = font.deriveFont(Font.BOLD) })
@@ -135,7 +151,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             })
             add(JSeparator()); add(metadataRow("Reviewers", reviewerLink)); add(metadataRow("Assignees", assigneeLink)); add(metadataRow("Labels", labelLink))
         }
-        add(com.intellij.ui.OnePixelSplitter(true, 0.5f).apply {
+        editor.add(com.intellij.ui.OnePixelSplitter(true, 0.5f).apply {
             firstComponent = JBScrollPane(files).apply { border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 85) }
             secondComponent = JBScrollPane(form).apply {
                 border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 210)
@@ -153,7 +169,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             }
             border = JBUI.Borders.empty()
         })
-        add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
+        editor.add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
             isOpaque = false; border = JBUI.Borders.emptyTop(10)
             add(JSeparator())
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply { isOpaque = false; add(progress, BorderLayout.WEST); add(status); add(cancel, BorderLayout.EAST) })
@@ -170,12 +186,17 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         unsubscribe = service.listen { state ->
             if (state.creatingPr && !disposed) {
                 if (repository != state.repository) { reset(); repository = state.repository }
-                if (options == null && !state.busy && !scheduled) {
+                if (!state.busy && !scheduled) {
                     scheduled = true
-                    SwingUtilities.invokeLater { if (!disposed && service.state.creatingPr && options == null) loadOptions() }
+                    showLoading()
+                    SwingUtilities.invokeLater {
+                        if (!disposed && service.state.creatingPr) {
+                            if (service.state.busy) scheduled = false else loadOptions()
+                        }
+                    }
                 }
                 refreshControls()
-            }
+            } else scheduled = false
         }
     }
     private fun metadataRow(label: String, link: ActionLink) = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
@@ -188,10 +209,13 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         val repo = repository ?: return
         if (service.state.busy) return
         scheduled = true
+        showLoading()
         duplicateChecked = false; existingPull = null
         val account = service.state.account
         service.task("Loading pull request options", { token ->
             if (service.demo) demoCreationOptions() else service.pullCreation(repo).options(account, token)
+        }, failed = { error ->
+            if (current(repo)) showLoading(error = error.message ?: "Could not load pull request options. Retry or return to the PR list.")
         }) { result ->
             if (!current(repo)) return@task
             options = result
@@ -203,11 +227,15 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     }
     private fun loadPreview() {
         val repo = repository ?: return
-        val b = base ?: return; val h = head ?: return
+        val b = base; val h = head
         preview = null; displayed = null; lastPreviewedPath = null
         existingPull = null; duplicateChecked = false
         files.model = DefaultTreeModel(changedFilesRoot(emptyList())); refreshControls()
-        if (b.name == h.name) { status.text = "Choose different base and head branches."; return }
+        if (b == null || h == null || b.name == h.name) {
+            showForm()
+            return
+        }
+        showLoading(b.name, h.name)
         val demoPulls = service.state.pulls
         service.task("Checking branches and existing pull requests", { token ->
             val existing = if (service.demo) existingOpenPullRequest(demoPulls, repo.slug, h.name, b.name)
@@ -215,10 +243,16 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             val comparison = if (existing != null) null else if (service.demo) demoCreationPreview(b, h)
                 else service.pullCreation(repo).preview(b, h, token)
             existing to comparison
+        }, failed = { error ->
+            if (current(repo) && base == b && head == h) {
+                showForm()
+                status.text = error.message ?: "Could not compare branches. Refresh to retry."
+            }
         }) { (existing, comparison) ->
             if (!current(repo) || base != b || head != h) return@task
             existingPull = existing; duplicateChecked = true; preview = comparison
             if (comparison != null) showComparison(comparison.allChanges()) else refreshControls()
+            showForm()
         }
     }
     private fun refreshControls() {

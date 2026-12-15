@@ -306,6 +306,51 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             }
         }
     }
+    fun restoreRemoteStack(stack: PrStack) {
+        fun available(): Boolean {
+            val reason = stackRestoreBlocker(service.state, service.demo, stack) ?: return true
+            com.intellij.openapi.ui.Messages.showInfoMessage(project, reason, "Repair stack")
+            return false
+        }
+        if (!available()) return
+        val repo = service.state.repository ?: return
+        val backend = StackModification(repo, service.runner)
+        saveWorkspaceDocuments()
+        val details = service.state.stackDetails?.takeIf { it.stack == stack }
+        val current = stack.copy(layers = stack.layers.map { layer ->
+            details?.layers?.firstOrNull { it.layer.branch == layer.branch }?.layer ?: layer
+        })
+        service.task("Comparing local and remote stack layers", { token -> backend.previewRestore(current, token) }) { plan ->
+            if (service.state.repository != repo || !available() || !StackRestoreDialog(project, plan).showAndGet()) return@task
+            if (service.state.repository != repo || !available()) return@task
+            saveWorkspaceDocuments()
+            service.stackTask("Repairing stack", { token -> backend.restoreRemote(plan, token) },
+                stack, needsStackCli = false) {
+                changed ->
+                if (service.state.repository != repo) return@stackTask
+                fun refresh(local: Boolean) {
+                    val restored = plan.stack.copy(locallyModified = local)
+                    service.rememberStack(restored, plan.checkout)
+                    service.openStack(restored, plan.checkout)
+                }
+                if (changed.isEmpty()) refresh(false)
+                else {
+                    val push = confirm(project, "Push repaired stack?",
+                        "Local repair succeeded. Backups are under ${plan.backup}/.\n\n" +
+                            "Force-push these rewritten branches to ${repo.remote} with explicit leases? " +
+                            "This replaces published history and can affect collaborators.\n\n" + changed.keys.joinToString("\n"),
+                        "Push repaired stack")
+                    if (!push || service.state.repository != repo) {
+                        if (service.state.repository == repo) refresh(true)
+                        return@stackTask
+                    }
+                    service.rememberStack(plan.stack.copy(locallyModified = true), plan.checkout)
+                    service.stackTask("Pushing repaired stack", { token -> backend.pushRepair(plan, changed, token) },
+                        stack, needsStackCli = false) { if (service.state.repository == repo) refresh(false) }
+                }
+            }
+        }
+    }
     fun restoreStackModification() {
         val repo = service.state.repository ?: return
         if (!confirm(project, "Restore interrupted modification", "Restore the stack's original branches and local tracking from the saved recovery data?", "Restore stack")) return

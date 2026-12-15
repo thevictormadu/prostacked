@@ -16,7 +16,7 @@ data class StackEditSnapshot(val stack: PrStack, val checkout: String, val catal
 data class StackEditPreview(val counts: Map<String, StackLayerCounts>, val heads: Map<String, String>)
 private val editJournalJson = com.google.gson.GsonBuilder().serializeNulls().create()
 private data class StackEditJournal(val oldCatalog: String, val newCatalog: String, val oldRefs: Map<String, String?>,
-    val newRefs: Map<String, String?>, val checkout: String, val finalCheckout: String, val backupPrefix: String)
+    val newRefs: Map<String, String?>, val checkout: String, val finalCheckout: String, val backupPrefix: String, val keepBackup: Boolean = false, val refsOnly: Boolean = false)
 
 /** Uses the same OS lock as gh-stack (flock on Unix, byte-range lock on Windows). */
 private fun stackCatalogLock(path: Path): AutoCloseable {
@@ -53,10 +53,7 @@ class StackModification(private val repo: Repository, private val runner: Proces
         git.ensureClean()
         val catalog = Files.readString(common.resolve("gh-stack"))
         val parsed = JsonParser.parseString(catalog).asJsonObject
-        require(parsed.int("schemaVersion") == 1) { "This gh-stack catalog version is not supported by the native editor." }
-        val tracked = parsed.items("stacks").singleOrNull {
-            it.child("trunk").str("branch") == stack.base && it.items("branches").map { b -> b.str("branch") } == stack.layers.map { l -> l.branch }
-        } ?: error("Local stack tracking differs from this view. Check out this stack and refresh first.")
+        val tracked = trackedStack(parsed, stack)
         require(stack.layers.none { it.state == "merged" }) { "Sync the stack to remove merged layers before modifying it." }
         val checkout = git.branch()
         require(checkout in stack.layers.map { it.branch }) { "Check out a layer of this stack first." }
@@ -171,43 +168,135 @@ class StackModification(private val repo: Repository, private val runner: Proces
         val backupPrefix = "refs/prostacked/modify/${UUID.randomUUID()}"
         oldRefs.filterValues { it != null }.entries.forEachIndexed { i, (_, sha) -> git.git("update-ref", "$backupPrefix/$i", sha!!) }
         val saved = StackEditJournal(snapshot.catalog, json.toJson(catalog), oldRefs, newRefs, snapshot.checkout, target, backupPrefix)
-        atomicWrite(journal, editJournalJson.toJson(saved))
-        try {
-            // Ignore cancellation only for the short, journalled commit/restore section.
-            progress("Applying prepared layers")
-            git.git("switch", "--detach", snapshot.heads.getValue(snapshot.checkout))
-            updateRefs(oldRefs, newRefs)
-            atomicWrite(common.resolve("gh-stack"), saved.newCatalog)
-            git.git("switch", "--", target)
-            finish(saved)
-        } catch (error: Throwable) {
-            runCatching { restore(saved) }.onFailure { error.addSuppressed(it) }
-            throw error
-        }
+        commit(saved, progress)
         progress("Stack modified. Push the stack to update GitHub. Dropped branches and their PRs were kept.")
         snapshot.stack.copy(locallyModified = true, layers = layers.map { edited ->
             snapshot.stack.layers.firstOrNull { it.branch == edited.branch } ?: StackLayer(edited.branch, null)
         })
     }
+    private fun commit(saved: StackEditJournal, progress: (String) -> Unit) {
+        atomicWrite(journal, editJournalJson.toJson(saved))
+        try {
+            // Ignore cancellation only for the short, journalled commit/restore section.
+            progress("Applying prepared layers")
+            // A restore launched on the base or an unrelated branch never needs to switch it.
+            val switchCheckout = saved.checkout in saved.oldRefs
+            if (switchCheckout) git.git("switch", "--detach", saved.oldRefs.getValue(saved.checkout)!!)
+            updateRefs(saved.oldRefs, saved.newRefs)
+            if (!saved.refsOnly) atomicWrite(common.resolve("gh-stack"), saved.newCatalog)
+            if (switchCheckout) {
+                if (saved.keepBackup) git.git("switch", "--no-overwrite-ignore", "--", saved.finalCheckout)
+                else git.git("switch", "--", saved.finalCheckout)
+            }
+            finish(saved)
+        } catch (error: Throwable) {
+            runCatching { restore(saved) }.onFailure { error.addSuppressed(it) }
+            throw error
+        }
+    }
+
+    private fun checkRestoreReady() {
+        check(!interrupted()) { "Restore the interrupted stack modification first." }
+        ensureIdle()
+        git.ensureClean()
+    }
+
+    internal fun previewRestore(stack: PrStack, token: Cancellation): StackRestorePlan = locked {
+        checkRestoreReady()
+        git.remoteRestorePlan(repo, stack, token)
+    }
+
+    internal fun prepareBranches(base: String, names: List<String>, replay: StackReplay, token: Cancellation): Unit = locked {
+        checkRestoreReady()
+        fun verify() {
+            check(git.composerReplay(base, names, token, replay.backup) == replay) { "Branches changed. Reopen the stack preview." }
+        }
+        verify()
+        val staged = stage(replay.snapshot, replay.edits, token, {})
+        checkRestoreReady()
+        verify()
+        val before = replay.snapshot.heads.filterKeys { it in staged.heads }
+        token.check()
+        backUp(before, replay.backup)
+        val checkout = replay.snapshot.checkout
+        commit(StackEditJournal("", "", before, staged.heads, checkout, checkout, replay.backup,
+            keepBackup = true, refsOnly = true)) {}
+    }
+
+    private fun backUp(before: Map<String, String>, prefix: String) {
+        val backups = before.entries.joinToString("") { (name, sha) -> "create $prefix/$name $sha\n" }
+        runner.run(repo.root, listOf("git", "update-ref", "--stdin"), input = backups).checked("Back up local stack")
+    }
+
+    internal fun restoreRemote(plan: StackRestorePlan, token: Cancellation): Map<String, String> = locked {
+        check(plan.allowed) { "Resolve the blocked layers before restoring." }
+        checkRestoreReady()
+        val current = git.remoteRestorePlan(repo, plan.stack, token, plan.backup)
+        check(current == plan) { "The stack changed since preview. Reopen Restore stack from remote." }
+        val staged = plan.replay?.let { stage(it.snapshot, it.edits, token, {}) }
+        if (staged != null) check(git.remoteRestorePlan(repo, plan.stack, token, plan.backup) == plan) {
+            "The stack changed during replay. Reopen Repair stack."
+        }
+        val catalog = JsonParser.parseString(plan.catalog).asJsonObject
+        trackedStack(catalog, plan.stack).items("branches").takeLast(plan.layers.size).forEachIndexed { i, branch ->
+            branch.addProperty("base", if (staged != null && i > 0)
+                staged.heads.getValue(plan.layers[i - 1].name) else plan.layers[i].parent)
+        }
+        val before = plan.layers.associate { it.name to it.local }
+        val after = staged?.heads ?: plan.layers.associate { it.name to it.remote }
+        val saved = StackEditJournal(plan.catalog, json.toJson(catalog), before, after, plan.checkout,
+            plan.checkout, plan.backup, keepBackup = true)
+        checkRestoreReady()
+        check(git.branch() == plan.checkout && Files.readString(common.resolve("gh-stack")) == plan.catalog) {
+            "Checkout or stack tracking changed. Reopen the preview."
+        }
+        token.check()
+        backUp(before, plan.backup)
+        commit(saved) {}
+        after.filter { (name, sha) -> plan.layers.single { it.name == name }.remote != sha }
+    }
+
+    internal fun pushRepair(plan: StackRestorePlan, changed: Map<String, String>, token: Cancellation): String = locked {
+        require(plan.replay != null && changed.isNotEmpty() && plan.remoteName == repo.remote)
+        checkRestoreReady()
+        require(changed.keys.all { it in plan.replay.rewritten }) { "Unexpected branch in repair push." }
+        val leases = plan.layers.map { layer ->
+            val expected = changed[layer.name] ?: layer.remote
+            check(git.git("rev-parse", "--verify", "refs/heads/${layer.name}") == expected) { "Local branches changed. Review the stack again." }
+            "--force-with-lease=refs/heads/${layer.name}:${layer.remote}"
+        }
+        val refs = changed.map { (name, sha) -> "$sha:refs/heads/$name" }
+        val remoteHeads = git.git("ls-remote", "--heads", repo.remote, *(
+            listOf(plan.stack.base) + plan.layers.map { it.name }).map { "refs/heads/$it" }.toTypedArray())
+            .lines().associate { it.substringAfter('\t') to it.substringBefore('\t') }
+        check(plan.replay.snapshot.heads.all { (name, sha) -> remoteHeads["refs/heads/$name"] == sha }) {
+            "Remote branches changed. Nothing pushed. Review the stack again."
+        }
+        runner.run(repo.root, listOf("git", "push", "--atomic", "--no-follow-tags") + leases + repo.remote + refs,
+            cancellation = token).checked("Push repaired stack")
+        "Pushed ${changed.size} repaired layer(s) to ${repo.remote}."
+    }
+
     fun restoreInterrupted(): Unit = locked {
         require(interrupted()) { "There is no interrupted modification." }
         restore(editJournalJson.fromJson(Files.readString(journal), StackEditJournal::class.java))
     }
     private fun restore(saved: StackEditJournal) {
         git.ensureClean()
-        val catalog = Files.readString(common.resolve("gh-stack"))
+        val catalog = if (saved.refsOnly) saved.oldCatalog else Files.readString(common.resolve("gh-stack"))
         check(catalog == saved.oldCatalog || catalog == saved.newCatalog) { "Stack metadata changed after modification. Recovery data was retained at $journal." }
         val refs = saved.oldRefs.keys.associateWith { runCatching { git.git("rev-parse", "--verify", "refs/heads/$it") }.getOrNull() }
         check(refs == saved.oldRefs || refs == saved.newRefs) { "Branches changed after modification. Recovery data was retained at $journal." }
-        val original = saved.oldRefs[saved.checkout] ?: git.git("rev-parse", "refs/heads/${saved.checkout}")
-        git.git("switch", "--detach", original)
+        val original = saved.oldRefs[saved.checkout]
+        if (original != null) git.git("switch", "--detach", original)
+        else check(git.branch() !in saved.oldRefs) { "Switch back to ${saved.checkout} before restoring the interrupted operation." }
         updateRefs(refs, saved.oldRefs)
-        atomicWrite(common.resolve("gh-stack"), saved.oldCatalog)
-        git.git("switch", "--", saved.checkout)
+        if (!saved.refsOnly) atomicWrite(common.resolve("gh-stack"), saved.oldCatalog)
+        if (original != null) git.git("switch", "--", saved.checkout)
         finish(saved)
     }
     private fun finish(saved: StackEditJournal) {
-        runCatching { git.git("for-each-ref", "--format=%(refname)", saved.backupPrefix).lines().filter(String::isNotBlank).forEach { git.git("update-ref", "-d", it) } }
+        if (!saved.keepBackup) runCatching { git.git("for-each-ref", "--format=%(refname)", saved.backupPrefix).lines().filter(String::isNotBlank).forEach { git.git("update-ref", "-d", it) } }
         Files.deleteIfExists(journal)
     }
     private fun updateRefs(before: Map<String, String?>, after: Map<String, String?>) {

@@ -32,9 +32,24 @@ internal class PrOpeningPanel(back: () -> Unit, cancel: () -> Unit, retry: () ->
     }
     fun update(pr: PullRequest, busy: Boolean, message: String) {
         title.text = "${pr.title} #${pr.number}"; title.toolTipText = title.text
+        branch.isVisible = true
         branch.text = "${pr.head} → ${pr.base}"
-        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else AllIcons.General.Warning
         progress.text = if (busy) "Opening PR #${pr.number}…" else "PR #${pr.number} did not finish opening"
+        showStatus(busy, message)
+    }
+
+    fun preparingCreation(base: String? = null, head: String? = null, error: String? = null) {
+        title.text = "New Pull Request"
+        branch.isVisible = base != null && head != null
+        branch.text = if (branch.isVisible) "$head → $base" else ""
+        progress.text = if (error == null) "Preparing pull request…" else "Pull request setup stopped"
+        showStatus(error == null, error ?: if (branch.isVisible)
+            "Checking for an existing pull request and loading commits and changed files…"
+        else "Finding branches, the default base, reviewers and labels…")
+    }
+
+    private fun showStatus(busy: Boolean, message: String) {
+        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else AllIcons.General.Warning
         progress.accessibleContext.accessibleName = progress.text
         detail.text = message; detail.caretPosition = 0
         cancelLink.isVisible = busy; retryLink.isVisible = !busy

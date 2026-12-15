@@ -100,14 +100,16 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
     fun stackGateway(repo: Repository = requireNotNull(state.repository)) = StackGateway(repo, runner, github(repo))
     private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
-    fun copilot(repo: Repository = requireNotNull(state.repository)) = CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
-        dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
-        dev.prostacked.settings.ProStackedToolSettings.get().state.options().copy(),
-        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).path(repo.slug, it.number) }
-            ?.let { ReviewAttachment.read(Path.of(it)) }, dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
-        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).instructions(repo.slug, it.number) }.orEmpty(),
-        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).strictScope(repo.slug, it.number) } == true)
-    fun feedbackAi(repo: Repository = requireNotNull(state.repository)): AiFeedbackProvider = copilot(repo)
+    private fun aiRunner(repo: Repository, selection: AiActionOptions? = null): CopilotRunner {
+        val tools = dev.prostacked.settings.ProStackedToolSettings.get().state
+        val provider = selection?.provider ?: tools.provider
+        val options = if (provider == AiProvider.CODEX) tools.codex else tools.copilot
+        return CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
+            dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
+            options.copy(model = selection?.model ?: options.model), provider = provider,
+            additionalContext = selection?.instructions.orEmpty(), strictScope = selection?.strictScope == true,
+            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) })
+    }
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
@@ -153,6 +155,9 @@ internal class WorkspaceService(val project: Project) : Disposable {
         notification.notify(project)
     }
     fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
+    fun <T> task(label: String, work: (Cancellation) -> T, failed: (Throwable) -> Unit, done: (T) -> Unit) =
+        runTask(label, false, work, failed = failed, done = done)
+
     fun reportStackFeedback(feedback: StackOperationFeedback) {
         change { it.copy(stackFeedback = feedback) }
         notify(if (demo) "Demo: ${feedback.title}" else feedback.title,
@@ -201,13 +206,14 @@ internal class WorkspaceService(val project: Project) : Disposable {
             done(value)
         }
     }
-    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true, done: (T) -> Unit = {}) {
+    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
+                            aiProvider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
+                            done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancelBackgroundRefresh()
         cancellation = Cancellation(); val token = cancellation
         val repository = state.repository?.slug.orEmpty()
         val pullNumber = state.snapshot?.pr?.number
-        val aiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
         val aiOperation = aiReview || label.startsWith("Analyzing") || label == "Opening AI fix terminal" || label == "Generating PR description" || label == "Generating AI reply"
         change { it.copy(busy = true, activeAiProvider = aiProvider.takeIf { aiOperation }, operationLabel = label, aiReviewRunning = aiReview, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
         scope.launch {
@@ -331,7 +337,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 val details = before.stack?.takeIf { stackVisible }?.let { old ->
                     val stack = stacks.firstOrNull { sameStack(it, old) } ?: old
                     runCatching { StackDetailsLoader(repo, readRunner, token).load(stack) }
-                        .getOrNull()?.takeIf { it.warning == null || before.stackDetails == null }
+                        .getOrNull()
                 }
                 token.check()
                 BackgroundUpdate(pulls, stacks, review, details)
@@ -561,7 +567,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (existing == null) com.intellij.ide.impl.ProjectUtil.openOrImport(path, null, true)
     }
 
-    fun withReviewCheckout(action: String, needsAi: Boolean = false, proceed: () -> Unit) {
+    fun withReviewCheckout(action: String, needsAi: Boolean = false,
+                           provider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider, proceed: () -> Unit) {
         val snapshot = state.snapshot ?: return
         val repo = state.repository ?: return
         if (state.offline || state.busy) return
@@ -583,7 +590,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     when (com.intellij.openapi.ui.Messages.showDialog(project, error.message.orEmpty(), "Checkout blocked",
                         arrayOf("Open local changes", "Retry checkout", "Cancel"), 2, null)) {
                         0 -> openLocalChanges()
-                        1 -> SwingUtilities.invokeLater { withReviewCheckout(action, needsAi, proceed) }
+                        1 -> SwingUtilities.invokeLater { withReviewCheckout(action, needsAi, provider, proceed) }
                     }
                 }
             }) {
@@ -600,7 +607,6 @@ internal class WorkspaceService(val project: Project) : Disposable {
             change { it.copy(worktrees = worktrees) }
             if (!current()) return@task
             if (needsAi && !demo) {
-                val provider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
                 if (runCatching { runner.executable(provider.executable) }.isFailure) {
                     notifyAiError(provider, "Install ${provider.label} CLI or configure its executable in ProStacked Settings, then retry $action.")
                     return@task
@@ -889,17 +895,19 @@ internal class WorkspaceService(val project: Project) : Disposable {
             done(result)
         }
     }
-    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}, excludeOutdated: Boolean = false) =
-        withReviewCheckout("Analyze feedback", needsAi = true) { analyzeOnCheckout(threads, done, excludeOutdated) }
-
-    private fun analyzeOnCheckout(threads: List<ReviewThread>, done: () -> Unit, excludeOutdated: Boolean) {
-        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
-        if (state.busy || state.offline) return
-        val account = state.account
+    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}, excludeOutdated: Boolean = false) {
+        val snapshot = state.snapshot ?: return
         val published = snapshot.threads.filter { candidate -> candidate.comments.isNotEmpty() && (!excludeOutdated || candidate.eligibleForBulkAnalysis) && threads.any { it.id == candidate.id } }
         if (published.isEmpty()) { message(if (excludeOutdated) "There are no current published review conversations to analyze. Outdated comments are skipped." else "There are no published review conversations to analyze."); return }
-        task("Analyzing ${published.size} review conversations with AI", { cancel ->
-            val provider = if (demo) null else feedbackAi(repo)
+        withAiOptions(AiAction.ANALYZE, published) { analyzeOnCheckout(published, done, it) }
+    }
+
+    private fun analyzeOnCheckout(published: List<ReviewThread>, done: () -> Unit, selection: AiActionOptions) {
+        val repo = state.repository ?: return
+        val snapshot = state.snapshot ?: return
+        val account = state.account
+        runTask("Analyzing ${published.size} review conversations with AI", false, { cancel ->
+            val provider = if (demo) null else aiRunner(repo, selection)
             val errors = mutableListOf<String>()
             published.forEachIndexed { index, thread ->
                 cancel.check()
@@ -923,10 +931,10 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 }
             }
             errors
-        }) { errors ->
+        }, aiProvider = selection.provider) { errors ->
             message(if (errors.isEmpty()) "Analyzed ${published.size} published conversations. Assessments are ready to review."
                 else "Feedback analysis completed with issues:\n${errors.joinToString("\n")}")
-            if (errors.isNotEmpty()) notifyAiError(dev.prostacked.settings.ProStackedToolSettings.get().state.provider, errors.joinToString("\n\n"))
+            if (errors.isNotEmpty()) notifyAiError(selection.provider, errors.joinToString("\n\n"))
             else notify("Feedback analysis complete", "${published.size} review conversations analyzed. Assessments are ready to review.", NotificationType.INFORMATION)
             done()
         }
@@ -947,7 +955,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             if (demo) {
                 repeat(4) { cancel.check(); Thread.sleep(100) }
                 "Thanks for the feedback. I'll review the suggested fix and regression coverage."
-            } else feedbackAi(repo).generateReply(snapshot, current, assessment, cancel, ::message)
+            } else aiRunner(repo).generateReply(snapshot, current, assessment, cancel, ::message)
         }) { reply ->
             if (state.repository == repo && state.account == account && state.snapshot?.pr == snapshot.pr &&
                 state.snapshot?.threads?.any { it == current } == true && state.assessments[current.id] == assessment) {
@@ -983,25 +991,33 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 state.copy(snapshot = state.snapshot.copy(threads = state.snapshot.threads.map { if (it.id == current.id) it.copy(resolved = !current.resolved) else it })) else state }
         }
     }
-    fun reviewWithAi() {
+    private fun withAiOptions(action: AiAction, threads: List<ReviewThread> = emptyList(), proceed: (AiActionOptions) -> Unit) {
         if (state.busy || state.offline) return
         val repo = state.repository ?: return
         val pr = state.snapshot?.pr ?: return
-        val settings = dev.prostacked.settings.ReviewContextSettings.get(project)
-        val dialog = AiReviewContextDialog(project, pr.number, settings.instructions(repo.slug, pr.number), settings.path(repo.slug, pr.number), settings.strictScope(repo.slug, pr.number))
+        val account = state.account
+        val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
+        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads,
+            saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
+            saved?.strictScope(repo.slug, pr.number) == true)
         if (!dialog.showAndGet()) return
-        if (state.repository != repo || state.snapshot?.pr != pr) {
-            message("The active PR changed. Open Review with AI again.")
+        val current = state.snapshot
+        if (state.repository != repo || state.account != account || current == null || current.pr.number != pr.number ||
+            current.pr.headSha != pr.headSha || current.pr.base != pr.base || !current.threads.containsAll(threads)) {
+            message("The active PR or feedback changed. Open ${action.label} again.")
             return
         }
-        settings.setInstructions(repo.slug, pr.number, dialog.instructions)
-        settings.set(repo.slug, pr.number, dialog.attachmentPath)
-        settings.setStrictScope(repo.slug, pr.number, dialog.strictScope)
-        withReviewCheckout("Review with AI", true, ::reviewOnCheckout)
+        val selection = dialog.selection()
+        saved?.setInstructions(repo.slug, pr.number, selection.instructions)
+        saved?.setPaths(repo.slug, pr.number, selection.attachments)
+        saved?.setStrictScope(repo.slug, pr.number, selection.strictScope)
+        withReviewCheckout(action.label, true, selection.provider) { proceed(selection) }
     }
 
-    private fun reviewOnCheckout() {
-        val reviewProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
+    fun reviewWithAi() = withAiOptions(AiAction.REVIEW, proceed = ::reviewOnCheckout)
+
+    private fun reviewOnCheckout(selection: AiActionOptions) {
+        val reviewProvider = selection.provider
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
         runTask("Reviewing PR with AI", true, { token ->
@@ -1015,8 +1031,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
                         body = "Demo AI review of ${file.path}: verify this change against the PR requirements and regression tests.", aiGenerated = true,
                         anchor = LineAnchor(snapshot.pr.headSha, file.path, DiffSide.RIGHT, line, line))
                 }.let { Triple(it, "Demo review covered ${snapshot.files.size} sample files.", "Demo overview: ${snapshot.pr.title}") }
-            } else copilot(repo).let { ai -> Triple(ai.review(snapshot, account, repo, token, ::message), ai.reviewCoverage, ai.reviewSummary) }
-        }) { (drafts, coverage, overview) ->
+            } else aiRunner(repo, selection).let { ai -> Triple(ai.review(snapshot, account, repo, token, ::message), ai.reviewCoverage, ai.reviewSummary) }
+        }, aiProvider = reviewProvider) { (drafts, coverage, overview) ->
             drafts.forEach(::save)
             val incomplete = coverage.contains("Not inspected")
             val completion = aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size, incomplete)
@@ -1043,9 +1059,13 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }
     }
 
-    fun fix(thread: ReviewThread) = withReviewCheckout("Fix feedback", needsAi = true) { fixOnCheckout(thread) }
+    fun fix(thread: ReviewThread) {
+        val current = state.snapshot?.threads?.firstOrNull { it.id == thread.id && it.comments.isNotEmpty() } ?: return
+        if (current.id in state.activeFixThreads) return
+        withAiOptions(AiAction.FIX, listOf(current)) { fixOnCheckout(current, it) }
+    }
 
-    private fun fixOnCheckout(thread: ReviewThread) {
+    private fun fixOnCheckout(thread: ReviewThread, selection: AiActionOptions) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (state.busy || state.offline) return
         val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
@@ -1053,13 +1073,13 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in Rider's Changes view."); return }
         saveWorkspaceDocuments()
         val fixAccount = state.account
-        val terminalProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
-        task("Opening AI fix terminal", { token ->
+        val terminalProvider = selection.provider
+        runTask("Opening AI fix terminal", false, { token ->
             change { it.copy(fixingThread = current.id) }
-            feedbackAi(repo).prepareTerminalFix(snapshot, current, token)
-        }) { command ->
+            aiRunner(repo, selection).prepareTerminalFix(snapshot, current, token)
+        }, aiProvider = terminalProvider) { command ->
             if (state.repository != repo || state.snapshot?.pr?.number != snapshot.pr.number || state.branch != snapshot.pr.head) {
-                message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@task
+                message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@runTask
             }
             change { it.copy(activeFixThreads = it.activeFixThreads + current.id, activeFixProviders = it.activeFixProviders + (current.id to terminalProvider)) }
             try {
@@ -1067,7 +1087,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     val status = when (outcome) {
                         "completed" -> "AI fix finished. Review and test the local changes before committing."
                         "failed" -> "AI fix did not finish. Check the terminal for details."
-                        else -> "AI terminal closed without a completion signal. Inspect any local changes."
+                        else -> "AI session ended without a completion signal. Inspect any local changes."
                     }
                     change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id,
                         feedbackFixStatus = it.feedbackFixStatus + (current.id to status)) }

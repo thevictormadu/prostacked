@@ -98,5 +98,13 @@ class VisibleWorkspaceRefreshTest {
         val details = StackDetails(stack, stack.layers.map { StackLayerDetails(it, checks = "SUCCESS") }, state.branch)
         val after = refreshedWorkspaceLists(before, before, state.pulls, state.stacks, details = details)
         assertEquals(details, after.stackDetails)
+        val local = details.copy(warning = "GitHub unavailable", layers = details.layers.map {
+            it.copy(checks = "", repairReason = "Missing recorded base")
+        })
+        val broken = refreshedWorkspaceLists(after, after, state.pulls, state.stacks, details = local)
+        assertTrue(broken.stackDetails!!.needsRepair)
+        assertEquals("SUCCESS", broken.stackDetails!!.layers.first().checks)
+        val repaired = refreshedWorkspaceLists(broken, broken, state.pulls, state.stacks, details = details)
+        assertFalse(repaired.stackDetails!!.needsRepair)
     }
 }

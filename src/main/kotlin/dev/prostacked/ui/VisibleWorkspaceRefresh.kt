@@ -57,7 +57,14 @@ internal fun refreshedWorkspaceLists(
             revision = current.revision + 1)
     }
     if (details != null && current.stack != null && sameStack(current.stack, details.stack)) {
-        next = next.copy(stack = details.stack, stackDetails = details, stackDetailsError = null,
+        // A failed GitHub read should neither erase known PR states nor hide local repairs.
+        val previous = current.stackDetails?.takeIf { details.warning != null && it.stack == details.stack }
+        val refreshed = if (previous == null) details else details.copy(layers = details.layers.map { fresh ->
+            val cached = previous.layers.firstOrNull { it.layer.branch == fresh.layer.branch && it.layer.pr == fresh.layer.pr }
+            cached?.copy(needsRebase = fresh.needsRebase, repairReason = fresh.repairReason, counts = fresh.counts ?: cached.counts)
+                ?: fresh
+        })
+        next = next.copy(stack = details.stack, stackDetails = refreshed, stackDetailsError = null,
             stackSelection = current.stackSelection?.takeIf { branch -> details.stack.layers.any { it.branch == branch } })
     }
     return next
