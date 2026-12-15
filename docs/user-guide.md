@@ -112,7 +112,9 @@ If a rebase pauses, open **Resolve conflicts…**, resolve and stage changes in 
 | Checkout/stack operation is blocked | Inspect uncommitted changes, branch ancestry, and any paused rebase. |
 | Preview still shows old UI | Rebuild the sandbox plugin and restart the sandbox IDE if dynamic reload cannot unload it. |
 
-ProStacked refreshes when you reopen the tool window and every 60 seconds while it stays visible. An open PR updates its changed files, diff, checks, comments, and reviews. An open stack updates its layers and checks. After a push, ProStacked keeps your selected file if it still exists and marks drafts anchored to an older commit for rechecking. Automatic refresh pauses during foreground operations, demo mode, and offline use. Use Refresh to check for updates immediately.
+Click **Refresh** in the tool window header to refresh immediately. Use the arrow beside it to select **30 seconds**, **1 minute** (default), **2 minutes**, **5 minutes**, **10 minutes**, or **Off**. ProStacked remembers the interval for this project and applies it to all tabs. With automatic refresh enabled, the visible tab also refreshes when reopened. **Off** leaves manual refresh available.
+
+An open PR updates its changed files, diff, checks, comments, and reviews. An open stack updates its layers and checks. After a push, ProStacked keeps your selected file if it still exists and marks drafts anchored to an older commit for rechecking. Automatic refresh pauses during foreground operations, demo mode, and offline use.
 
 PR authors, reviewers and published comment authors have small circular avatars. ProStacked loads them from GitHub’s avatar service and caches them for seven days under the IDE system directory in `prostacked/avatars/`. A cached picture or an initial appears if the image is unavailable.
 

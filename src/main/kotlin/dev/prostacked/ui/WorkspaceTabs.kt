@@ -46,7 +46,8 @@ internal data class WorkspaceTarget(val pr: Int? = null, val stack: Int? = null,
 
 private data class SavedTab(val target: WorkspaceTarget, val pinned: Boolean)
 
-internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWindow, panel: JComponent) :
+internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWindow, panel: JComponent,
+                             private val schedule: RefreshSchedule) :
     Disposable, ContentManagerListener {
     private val manager = window.contentManager
     private val factory = ContentFactory.getInstance()
@@ -258,7 +259,7 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
                     content.description = it.toString()
                 }
             }
-            refresh = VisibleWorkspaceRefresh(listOf(panel),
+            refresh = VisibleWorkspaceRefresh(listOf(panel), schedule = schedule,
                 eligible = { !service.demo && !service.state.busy && !service.state.offline &&
                     (number == null || service.state.snapshot != null) },
                 refresh = { service.refreshInBackground(home.state.pulls.any { it.state != "open" }, number != null, number == null) {

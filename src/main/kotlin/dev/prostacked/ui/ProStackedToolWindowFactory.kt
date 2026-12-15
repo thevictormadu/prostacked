@@ -36,13 +36,18 @@ import javax.swing.event.DocumentEvent
 class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val service = WorkspaceService.get(project)
-        val browser = BrowserPanel(service)
+        val preferences = com.intellij.ide.util.PropertiesComponent.getInstance(project)
+        val key = "prostacked.refreshIntervalSeconds"
+        val schedule = RefreshSchedule(preferences.getInt(key, RefreshInterval.MINUTE.seconds)) {
+            preferences.setValue(key, it, RefreshInterval.MINUTE.seconds)
+        }
+        val browser = BrowserPanel(service, schedule)
         Disposer.register(toolWindow.disposable, browser)
-        val tabs = WorkspaceTabs(service, toolWindow, browser.pullRequestsPanel)
+        val tabs = WorkspaceTabs(service, toolWindow, browser.pullRequestsPanel, schedule)
         Disposer.register(toolWindow.disposable, tabs)
         toolWindow.setContentUiType(ToolWindowContentUiType.TABBED, null)
         toolWindow.setTitleActions(listOf(
-            browser.refreshAction(),
+            workspaceRefreshAction(project, browser.refreshAction(), schedule),
             object : DumbAwareAction("ProStacked Settings", "Configure CLI paths and project review preferences", AllIcons.General.Settings) {
                 override fun actionPerformed(event: AnActionEvent) {
                     com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.ProStackedConfigurable::class.java)
@@ -52,7 +57,7 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
     }
 }
 
-internal class BrowserPanel(private val service: WorkspaceService) : Disposable {
+internal class BrowserPanel(private val service: WorkspaceService, private val schedule: RefreshSchedule) : Disposable {
     private val prs = DefaultListModel<PullRequest>()
     private val prList = object : SoftSelectionList<PullRequest>(prs) {
         override fun getToolTipText(event: MouseEvent): String? = pullRequestToolTip(event.point)
@@ -132,7 +137,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         popup("Scope", options, anchor)
     }) { currentStackOnly = false; renderLists(service.state) }
     private val automaticRefresh = VisibleWorkspaceRefresh(
-        listOf(pullRequestsPanel),
+        listOf(pullRequestsPanel), schedule = schedule,
         eligible = { !service.demo && !service.state.busy && !service.state.offline && service.state.repository != null },
         refresh = {
             val all = filters.needsClosedPullRequests
@@ -308,7 +313,10 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
 
     fun refreshAction() = object : DumbAwareAction("Refresh workspace", "Reload pull requests, stacks, and the active review", AllIcons.Actions.Refresh) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
-        override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.tabs?.active()?.state?.busy != true && !service.state.busy }
+        override fun update(e: AnActionEvent) {
+            e.presentation.text = schedule.interval.tooltip
+            e.presentation.isEnabled = service.tabs?.active()?.state?.busy != true && !service.state.busy
+        }
         override fun actionPerformed(e: AnActionEvent) {
             val active = service.tabs?.active() ?: service
             active.clearPickerCaches()

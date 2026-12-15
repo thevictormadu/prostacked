@@ -7,7 +7,7 @@ import java.awt.event.HierarchyListener
 import javax.swing.JComponent
 import javax.swing.Timer
 
-/** EDT-owned timer. Reopening refreshes immediately and restarts the minute timer; hidden panels never poll. */
+/** EDT-owned timer. Only the visible panel polls, and only while automatic refresh is enabled. */
 internal class VisibleWorkspaceRefresh(
     private val surfaces: List<JComponent>,
     private val eligible: () -> Boolean,
@@ -15,9 +15,19 @@ internal class VisibleWorkspaceRefresh(
     private val cancel: () -> Unit,
     private val visible: () -> Boolean = { surfaces.any { it.isShowing } },
     private val onShown: () -> Unit = {},
+    private val schedule: RefreshSchedule = RefreshSchedule(),
 ) : Disposable {
     private var disposed = false
-    private val timer = Timer(INTERVAL_MS) { tick() }.apply { isCoalesce = true }
+    private var showing = false
+    private val timer = Timer(schedule.interval.seconds * 1000) { tick() }
+    private val unsubscribe = schedule.listen {
+        timer.stop()
+        timer.delay = schedule.interval.seconds * 1000
+        timer.initialDelay = timer.delay
+        if (schedule.interval == RefreshInterval.OFF) cancel()
+        else if (showing && visible()) timer.start()
+    }
+    internal val delayMillis get() = timer.delay
     private val listener = HierarchyListener { event ->
         if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L)
             javax.swing.SwingUtilities.invokeLater { updateVisibility() }
@@ -26,17 +36,27 @@ internal class VisibleWorkspaceRefresh(
     init { surfaces.forEach { it.addHierarchyListener(listener) }; updateVisibility() }
     internal fun updateVisibility() {
         if (disposed) return
-        if (visible()) { if (!timer.isRunning) { timer.start(); onShown(); tick() } }
-        else { timer.stop(); cancel() }
+        val next = visible()
+        if (showing == next) return
+        showing = next
+        if (showing) {
+            onShown()
+            if (schedule.interval != RefreshInterval.OFF) {
+                timer.start()
+                tick()
+            }
+        } else {
+            timer.stop()
+            cancel()
+        }
     }
     internal fun tick() {
-        if (!disposed && visible() && eligible()) refresh()
+        if (!disposed && timer.isRunning && visible() && eligible()) refresh()
     }
     override fun dispose() {
-        disposed = true; timer.stop(); cancel()
+        disposed = true; unsubscribe(); timer.stop(); cancel()
         surfaces.forEach { it.removeHierarchyListener(listener) }
     }
-    companion object { const val INTERVAL_MS = 60_000 }
 }
 
 /** Keep navigation changes made during a read, but discard results after a foreground update. */

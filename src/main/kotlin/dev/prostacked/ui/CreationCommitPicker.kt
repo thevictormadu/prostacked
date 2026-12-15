@@ -102,7 +102,7 @@ internal class CreationBranchRow(private val base: JComponent, private val head:
         val headWidth = minOf(head.preferredSize.width, available - baseWidth)
         fun place(component: JComponent, x: Int, w: Int) {
             val h = minOf(height, component.preferredSize.height)
-            component.setBounds(x, (height - h) / 2, w, h)
+            component.setBounds(x, height / 2 - h / 2, w, h)
         }
         place(base, 0, baseWidth); place(arrow, baseWidth + gap, arrowWidth); place(head, baseWidth + gap * 2 + arrowWidth, headWidth)
     }

@@ -32,7 +32,7 @@ class VisibleWorkspaceRefreshTest {
             val surface = JPanel()
             val previousListeners = surface.hierarchyListeners.size
             val timer = VisibleWorkspaceRefresh(listOf(surface), { eligible }, { refreshed++ }, { cancelled++ }, { visible })
-            assertEquals(60_000, VisibleWorkspaceRefresh.INTERVAL_MS)
+            assertEquals(60_000, timer.delayMillis)
             assertFalse(timer.running)
             timer.tick(); assertEquals(0, refreshed)
             visible = true; timer.updateVisibility(); assertTrue(timer.running)
@@ -46,6 +46,80 @@ class VisibleWorkspaceRefreshTest {
             timer.dispose(); assertFalse(timer.running)
             assertEquals(previousListeners, surface.hierarchyListeners.size)
             timer.updateVisibility(); timer.tick(); assertEquals(3, refreshed)
+        }
+    }
+
+    @Test fun `refresh menu selects a single interval and applies it to the visible timer`() {
+        SwingUtilities.invokeAndWait {
+            var saved = 60
+            val schedule = RefreshSchedule(saved) { saved = it }
+            val timer = VisibleWorkspaceRefresh(emptyList(), { true }, {}, {}, { true }, schedule = schedule)
+            fun checkMenu(menu: RefreshIntervalStep, expected: RefreshInterval) {
+                assertTrue(menu.values.all { menu.getIconFor(it) == null })
+                assertEquals(expected, menu.values.single { menu.checkmark(it) != null })
+                assertEquals(expected, menu.values[menu.defaultOptionIndex])
+            }
+            checkMenu(RefreshIntervalStep(schedule), RefreshInterval.MINUTE)
+            try {
+                for (interval in RefreshInterval.entries + RefreshInterval.TWO_MINUTES) {
+                    val menu = RefreshIntervalStep(schedule)
+                    menu.onChosen(menu.values[interval.ordinal], true)
+                    assertEquals(interval.seconds, saved)
+                    assertEquals(interval != RefreshInterval.OFF, timer.running)
+                    assertEquals(saved * 1000, timer.delayMillis)
+                    checkMenu(RefreshIntervalStep(schedule), interval)
+                    checkMenu(RefreshIntervalStep(RefreshSchedule(saved)), interval)
+                }
+            } finally {
+                timer.dispose()
+            }
+        }
+    }
+
+    @Test fun `changing interval reschedules active and future tabs without refreshing hidden tabs`() {
+        SwingUtilities.invokeAndWait {
+            val saved = mutableListOf<Int>()
+            val schedule = RefreshSchedule(-1) { saved.add(it) }
+            assertEquals(RefreshInterval.MINUTE, schedule.interval)
+            var polls = 0
+            var shown = 0
+            var cancelled = 0
+            var visible = true
+            val active = VisibleWorkspaceRefresh(emptyList(), { true }, { polls++ }, { cancelled++ },
+                { visible }, { shown++ }, schedule)
+            val hidden = VisibleWorkspaceRefresh(emptyList(), { true }, { fail("hidden refresh") }, {},
+                { false }, schedule = schedule)
+            schedule.interval = RefreshInterval.HALF_MINUTE
+            assertEquals(30_000, active.delayMillis)
+            assertTrue(active.running)
+            assertFalse(hidden.running)
+            assertEquals(1, polls)
+            schedule.interval = RefreshInterval.OFF
+            assertFalse(active.running)
+            assertEquals(1, cancelled)
+            visible = false
+            active.updateVisibility()
+            visible = true
+            active.updateVisibility()
+            active.updateVisibility()
+            active.tick()
+            assertEquals(2, shown)
+            assertEquals(1, polls)
+            assertFalse(active.running)
+            assertEquals(RefreshInterval.OFF, RefreshSchedule(saved.last()).interval)
+            schedule.interval = RefreshInterval.FIVE_MINUTES
+            assertTrue(active.running)
+            assertEquals(300_000, active.delayMillis)
+            active.tick()
+            assertEquals(2, polls)
+            active.dispose()
+            hidden.dispose()
+            schedule.interval = RefreshInterval.TWO_MINUTES
+            assertFalse(active.running)
+            assertEquals(listOf(30, 0, 300, 120), saved)
+            val newTab = VisibleWorkspaceRefresh(emptyList(), { true }, {}, {}, { true }, schedule = schedule)
+            assertEquals(120_000, newTab.delayMillis)
+            newTab.dispose()
         }
     }
 
