@@ -7,7 +7,8 @@ object PullRequestTimeline {
     fun parse(events: List<JsonObject>): List<PullRequestActivity> = events.mapIndexed { index, event ->
         val kind = event.str("event")
         val sha = event.str("sha").ifBlank { event.str("commit_id") }
-        val actor = event.child("actor").str("login").ifBlank { event.child("user").str("login") }
+        val user = event.child("actor").takeIf { it.str("login").isNotBlank() } ?: event.child("user")
+        val actor = user.str("login")
             .ifBlank { event.child("author").str("name") }.ifBlank { "GitHub" }
         val date = event.str("created_at").ifBlank { event.str("submitted_at") }
             .ifBlank { event.child("author").str("date") }.ifBlank { event.child("committer").str("date") }
@@ -37,6 +38,7 @@ object PullRequestTimeline {
         }
         PullRequestActivity(event.str("id").ifBlank { "$kind:$sha:$index" }, kind, actor, date, title,
             if (kind in setOf("commented", "reviewed")) event.str("body") else "", event.str("html_url"),
+            avatarUrl = user.str("avatar_url").takeIf(String::isNotBlank),
             reviewState = event.str("state").takeIf { kind == "reviewed" }?.lowercase())
     }.sortedWith(compareBy<PullRequestActivity> { it.createdAt.isBlank() }.thenBy { it.createdAt })
 }

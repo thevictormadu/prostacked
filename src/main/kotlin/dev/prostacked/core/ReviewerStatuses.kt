@@ -10,5 +10,5 @@ internal fun reviewerStatuses(reviews: List<JsonObject>): List<ReviewerStatus> =
     .filterKeys(String::isNotBlank)
     .map { (author, history) ->
         val decision = history.lastOrNull { it.str("state").uppercase() in setOf("APPROVED", "CHANGES_REQUESTED", "DISMISSED") } ?: history.last()
-        ReviewerStatus(author, decision.str("state").uppercase())
+        ReviewerStatus(author, decision.str("state").uppercase(), decision.child("user").str("avatar_url").takeIf(String::isNotBlank))
     }

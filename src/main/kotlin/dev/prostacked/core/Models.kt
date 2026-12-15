@@ -13,7 +13,7 @@ data class PullRequest(
     val headRepository: String, val mergeable: String = "unknown",
     val reviewDecision: String = "", val checksStatus: String = "", val requestedReviewers: List<String> = emptyList(),
     val createdAt: String? = null, val updatedAt: String? = null, val commentCount: Int? = null,
-    val labels: List<String>? = emptyList(), val assignees: List<String>? = emptyList(),
+    val labels: List<String>? = emptyList(), val assignees: List<String>? = emptyList(), val avatarUrl: String? = null,
 ) {
     override fun toString() = "#$number  $title  ·  $head${if (draft) " · Draft" else ""}"
 }
@@ -24,7 +24,7 @@ data class ChangedFile(val path: String, val previousPath: String?, val status: 
 data class ReviewComment(val id: Long, val nodeId: String, val author: String, val body: String,
                          val url: String, val createdAt: String,
                          val isCopilotReview: Boolean = false, val copilotSeverity: CopilotSeverity? = null,
-                         val viewerCanUpdate: Boolean? = null, val viewerCanDelete: Boolean? = null)
+                         val viewerCanUpdate: Boolean? = null, val viewerCanDelete: Boolean? = null, val avatarUrl: String? = null)
 enum class CopilotSeverity(val label: String) {
     HIGH("High"), MEDIUM("Medium"), LOW("Low");
     companion object {
@@ -76,7 +76,7 @@ data class ReviewSnapshot(val pr: PullRequest, val files: List<ChangedFile>,
                           val activity: List<PullRequestActivity>? = null, val activityError: String? = null,
                           val publishedBaseSha: String? = null,
                           val reviewerStatuses: List<ReviewerStatus>? = null)
-data class ReviewerStatus(val author: String, val state: String)
+data class ReviewerStatus(val author: String, val state: String, val avatarUrl: String? = null)
 data class PullRequestActivity(val id: String, val kind: String, val author: String, val createdAt: String,
                                val title: String, val body: String = "", val url: String = "",
-                               val reviewState: String? = null)
+                               val reviewState: String? = null, val avatarUrl: String? = null)

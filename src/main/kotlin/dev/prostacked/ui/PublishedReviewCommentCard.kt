@@ -82,7 +82,7 @@ internal class PublishedReviewCommentCard(
         }
         add(commentHeader(comment.author, "Published", aiGenerated || comment.isCopilotReview,
             listOf(timestamp(comment.createdAt), anchor?.let(::location).orEmpty()).filter(String::isNotBlank).joinToString(" · "), links,
-            severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
+            avatar = githubAvatar(comment.author, comment.avatarUrl), severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
         if (editing) {
             editor.isEnabled = enabled
             add(JBScrollPane(editor).apply { border = JBUI.Borders.empty() })

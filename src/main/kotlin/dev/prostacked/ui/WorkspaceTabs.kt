@@ -131,7 +131,7 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         entry.show()
     }
 
-    fun openStack(stack: PrStack, branch: String?, source: WorkspaceService) {
+    fun openStack(stack: PrStack, branch: String?, source: WorkspaceService, resolve: Boolean = false) {
         val target = WorkspaceTarget.of(stack)
         val entry = entries.values.firstOrNull { it.target == target }
             ?: entries.values.firstOrNull { it.session === source && source.state.stack == stack }
@@ -140,8 +140,9 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         entry.branch = branch
         val loaded = entry.session
         entry.show()
-        if (loaded != null && (source === loaded || loaded.state.stack != stack) && !loaded.state.busy)
+        if (loaded != null && (resolve || source === loaded || loaded.state.stack != stack) && !loaded.state.busy)
             loaded.loadStack(stack, branch)
+        if (resolve) entry.resolveStack()
     }
 
     override fun selectionChanged(event: ContentManagerEvent) {
@@ -178,6 +179,10 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         var session: WorkspaceService? = null
         private var view: Disposable? = null
         private var refresh: VisibleWorkspaceRefresh? = null
+
+        fun resolveStack() {
+            (view as? StackOverviewPanel)?.requestResolution()
+        }
 
         fun show() {
             if (manager.selectedContent !== content) manager.setSelectedContent(content)

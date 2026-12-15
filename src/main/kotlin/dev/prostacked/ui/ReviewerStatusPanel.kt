@@ -10,12 +10,26 @@ import dev.prostacked.core.ReviewSnapshot
 import javax.swing.JPanel
 import java.awt.BorderLayout
 
-internal class ReviewerStatusPanel(private val openActivity: () -> Unit) : JPanel(VerticalLayout(JBUI.scale(7))) {
+internal class ReviewerStatusPanel(private val openActivity: () -> Unit, private val conflicts: PrConflictActions) : JPanel(VerticalLayout(JBUI.scale(7))) {
     init { isOpaque = false; border = JBUI.Borders.emptyLeft(8) }
-    fun update(snapshot: ReviewSnapshot) {
+    fun update(snapshot: ReviewSnapshot, state: WorkspaceState, demo: Boolean) {
         removeAll()
-        if (snapshot.pr.state.equals("open", true) && snapshot.pr.mergeable.lowercase() in setOf("dirty", "conflicting")) {
-            add(JBLabel("Branch has merge conflicts", AllIcons.General.Warning, JBLabel.LEADING))
+        val paused = state.pausedConflict
+        if (paused != null || (snapshot.pr.state == "open" && snapshot.pr.mergeable in setOf("dirty", "conflicting"))) {
+            val available = !state.busy && !demo && state.activeFixThreads.isEmpty()
+            add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JBLabel("Branch has merge conflicts", AllIcons.General.BalloonError, JBLabel.LEADING))
+                add(ActionLink("Resolve conflicts…").apply {
+                    isEnabled = available && (!state.offline || paused != null)
+                    addActionListener { if (paused == null) conflicts.start() else conflicts.openResolver() }
+                })
+            })
+            if (paused != null) {
+                val mode = paused.mode.name.lowercase()
+                add(row(ActionLink("Continue $mode") { conflicts.resume(false) }.apply { isEnabled = available },
+                    ActionLink("Abort $mode…") { conflicts.resume(true) }.apply { isEnabled = available }))
+            }
         }
         val statuses = snapshot.reviewerStatuses
         if (statuses == null) {
@@ -38,6 +52,8 @@ internal class ReviewerStatusPanel(private val openActivity: () -> Unit) : JPane
                 isOpaque = false
                 add(JBLabel(statusIcon), BorderLayout.WEST)
                 add(ActionLink("${reviewer.author} $label").apply {
+                    icon = githubAvatar(reviewer.author, reviewer.avatarUrl)
+                    iconTextGap = JBUI.scale(6)
                     foreground = UIUtil.getLabelForeground()
                     toolTipText = "Open Summary & Activity"
                     addActionListener { openActivity() }

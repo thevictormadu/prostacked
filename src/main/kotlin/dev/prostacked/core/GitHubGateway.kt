@@ -48,6 +48,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         if (o.bool("merged") || o.str("merged_at").isNotBlank()) "merged" else o.str("state"), o.bool("draft"),
         o.str("html_url"), o.str("node_id"), o.child("head").child("repo").str("full_name"), o.str("mergeable_state"),
         createdAt = o.str("created_at"), updatedAt = o.str("updated_at"),
+        avatarUrl = o.child("user").str("avatar_url").takeIf(String::isNotBlank),
         labels = o.items("labels").map { it.str("name") }, assignees = o.items("assignees").map { it.str("login") })
     open fun pull(repo: Repository, number: Int): PullRequest {
         val pull = pr(api("repos/${repo.slug}/pulls/$number").obj())
@@ -133,7 +134,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     private fun comment(o: JsonObject): ReviewComment {
         val copilot = o.bool("is_copilot_code_review")
         return ReviewComment(o.long("id"), o.str("node_id"), o.child("user").str("login"), o.str("body"), o.str("html_url"), o.str("created_at"),
-            isCopilotReview = copilot,
+            avatarUrl = o.child("user").str("avatar_url").takeIf(String::isNotBlank), isCopilotReview = copilot,
             copilotSeverity = if (copilot) CopilotSeverity.fromGitHub(o.str("copilot_code_review_severity")) else null)
     }
     fun reviewComment(repo: Repository, id: Long): ReviewComment {
@@ -152,7 +153,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
     fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
     open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
-    private val commentFields = "nodes { databaseId id author { login } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
+    private val commentFields = "nodes { databaseId id author { login avatarUrl(size: 48) } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
     fun threads(repo: Repository, number: Int): List<ReviewThread> {
         val result = mutableListOf<ReviewThread>(); var cursor: String? = null
         do {
@@ -164,6 +165,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
                 val values = mutableListOf<ReviewComment>()
                 while (true) {
                     values.addAll(comments.items("nodes").filter { it.child("pullRequestReview").str("state") != "PENDING" }.map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt"),
+                        avatarUrl = c.child("author").str("avatarUrl").takeIf(String::isNotBlank),
                         viewerCanUpdate = c.get("viewerCanUpdate")?.takeUnless { it.isJsonNull }?.asBoolean,
                         viewerCanDelete = c.get("viewerCanDelete")?.takeUnless { it.isJsonNull }?.asBoolean) })
                     if (!comments.child("pageInfo").bool("hasNextPage")) break

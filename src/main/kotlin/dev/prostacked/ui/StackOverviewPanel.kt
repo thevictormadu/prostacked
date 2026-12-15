@@ -173,7 +173,32 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             Triple("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") },
             Triple("Unstack…", canOperate()) { actions.unstack(stack) }))
     }
+    private var resolutionRequested = false
+
+    fun requestResolution() {
+        resolutionRequested = true
+        previewResolution(service.state)
+    }
+
+    private fun previewResolution(state: WorkspaceState) {
+        if (!resolutionRequested || state.busy) return
+        val stack = state.stack ?: return
+        if (state.stackDetails == null && state.stackDetailsError == null) return
+        resolutionRequested = false
+        SwingUtilities.invokeLater {
+            if (!isShowing || service.state.stack != stack || service.state.busy) return@invokeLater
+            when {
+                rebasePaused() -> service.openConflictTools(this)
+                historyBlocked() -> service.stackActionUnavailable("Repair the stack history before rebasing.")
+                service.state.stackDetailsError != null -> service.stackActionUnavailable("Refresh stack details before rebasing.")
+                canOperate() -> actions.operation(stack, "rebase")
+                else -> service.stackActionUnavailable("Check out a layer of this stack and retry the rebase.")
+            }
+        }
+    }
+
     private fun render(state: WorkspaceState) {
+        previewResolution(state)
         val stack = state.stack ?: return
         val details = state.stackDetails?.takeIf { it.stack == stack }
         val rows = stackDisplayRows(stack, details, state.branch)

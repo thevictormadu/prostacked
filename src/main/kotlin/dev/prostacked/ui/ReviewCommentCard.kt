@@ -64,10 +64,11 @@ internal open class ReviewCommentCard(
     }
 
     protected fun commentHeader(author: String, status: String?, aiGenerated: Boolean, metadata: String?,
-                                actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null): JComponent {
+                                actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null,
+                                avatar: javax.swing.Icon? = null): JComponent {
         val identity = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
             isOpaque = false
-            add(JBLabel(author).apply { font = font.deriveFont(java.awt.Font.BOLD) })
+            add(JBLabel(author).apply { icon = avatar; font = font.deriveFont(java.awt.Font.BOLD) })
             if (status != null) add(JBLabel(status).apply {
                 isOpaque = true; background = JBColor(0xECEDEF, 0x36383D); foreground = JBColor(0x60656D, 0xBDC0C7)
                 border = JBUI.Borders.empty(1, 5)

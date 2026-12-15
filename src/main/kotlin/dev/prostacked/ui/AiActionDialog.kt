@@ -366,6 +366,7 @@ internal fun aiFeedbackPreview(threads: List<ReviewThread>): JBScrollPane {
                     toolTipText = location
                 }, BorderLayout.CENTER)
                 add(JBLabel("@${comment.author}").apply {
+                    icon = githubAvatar(comment.author, comment.avatarUrl)
                     foreground = UIUtil.getContextHelpForeground()
                     font = JBUI.Fonts.smallFont()
                 }, BorderLayout.EAST)

@@ -28,6 +28,10 @@ class ProjectContextPickerTest {
             override fun getIcon() = image
         }
         assertSame(image, contextFileIcon(known))
+        val missing = object : FileType by UnknownFileType.INSTANCE {
+            override fun getIcon() = AllIcons.FileTypes.Unknown
+        }
+        assertSame(AllIcons.FileTypes.Text, contextFileIcon(missing))
     }
 
     @Test fun `search stays in the dialog focus hierarchy and dismiss removes the overlay`() {

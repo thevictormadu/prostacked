@@ -40,6 +40,7 @@ internal data class WorkspaceState(
     val activeFixProviders: Map<String, AiProvider> = emptyMap(),
     val attachingContext: Boolean = false,
     val feedbackFixStatus: Map<String, String> = emptyMap(),
+    val pausedConflict: ResolutionPlan? = null,
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
     val operationLabel: String? = null, val stackFeedback: StackOperationFeedback? = null,
 )
@@ -273,10 +274,10 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             }
         }
     }
-    val checkoutInUse get() = stackTerminal != null || state.activeFixThreads.isNotEmpty() ||
+    val checkoutInUse get() = state.pausedConflict != null || stackTerminal != null || state.activeFixThreads.isNotEmpty() ||
         state.activeAiProvider != null || state.operationLabel?.startsWith("Checking out ") == true
 
-    private fun checkoutAvailable(): Boolean {
+    fun checkoutAvailable(): Boolean {
         if (tabs?.checkoutInUseByOther(this) != true) return true
         notify("Working tree in use", "Finish the AI or Git operation in the other ProStacked tab before changing this checkout.", NotificationType.WARNING)
         return false
@@ -577,8 +578,16 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     fun openConflictTools(component: javax.swing.JComponent) {
         val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
         val action = manager.getAction("Git.ResolveConflicts")
-        if (action == null || demo) openLocalChanges()
-        else manager.tryToExecute(action, null, component, "ProStacked", true)
+        if (action == null || demo) return openLocalChanges()
+        // Git.ResolveConflicts reads the IDE change list, which can lag behind a CLI merge.
+        com.intellij.openapi.vfs.VirtualFileManager.getInstance().asyncRefresh {
+            if (disposed || project.isDisposed) return@asyncRefresh
+            com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+            com.intellij.openapi.vcs.changes.ChangeListManager.getInstance(project).invokeAfterUpdate(true) {
+                if (!disposed && !project.isDisposed && component.isShowing)
+                    manager.tryToExecute(action, null, component, "ProStacked", true)
+            }
+        }
     }
 
     fun openLocalChanges() {

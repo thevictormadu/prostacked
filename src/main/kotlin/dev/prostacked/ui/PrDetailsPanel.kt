@@ -83,7 +83,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
     }
     private val checks = CheckStatusPanel(service::openChecks)
-    private val reviewerStatus = ReviewerStatusPanel(service::openSummary)
+    private val reviewerStatus = ReviewerStatusPanel(service::openSummary, PrConflictActions(service, this))
     private val drafts = DraftQueuePanel(service::navigateDraft) { draft, included ->
         val snapshot = service.state.snapshot ?: return@DraftQueuePanel
         val rows = currentDrafts(snapshot, service.drafts())
@@ -405,7 +405,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             updatingTree = false
         }
         checks.update(s.checks)
-        reviewerStatus.update(s)
+        reviewerStatus.update(s, state, service.demo)
         val pendingComments = pendingReviewComments(s, allDrafts)
         updatingTabs = true
         try {

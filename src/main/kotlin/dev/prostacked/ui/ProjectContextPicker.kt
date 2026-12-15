@@ -1,9 +1,6 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.fileTypes.FileType
-import com.intellij.openapi.fileTypes.FileTypeManager
-import com.intellij.openapi.fileTypes.UnknownFileType
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.dsl.listCellRenderer.LcrInitParams
 import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
@@ -60,9 +57,6 @@ internal fun contextEntries(root: Path, query: String, cancelled: () -> Boolean 
     return entries.sortedWith(compareBy<ContextEntry>({ !it.folder }, { it.path.fileName.toString().lowercase() }))
 }
 
-internal fun contextFileIcon(type: FileType): Icon =
-    if (type === UnknownFileType.INSTANCE) AllIcons.FileTypes.Text else type.icon ?: AllIcons.FileTypes.Text
-
 internal class ProjectContextPicker(
     private val root: Path,
     private val upload: () -> Unit,
@@ -88,7 +82,7 @@ internal class ProjectContextPicker(
                 ContextSource.PROJECT -> AllIcons.Nodes.Project
                 ContextSource.LOCAL -> AllIcons.Nodes.Folder
                 is ContextEntry -> if (item.folder) AllIcons.Nodes.Folder
-                    else contextFileIcon(FileTypeManager.getInstance().getFileTypeByFileName(item.label))
+                    else reviewFileIcon(item.label)
             }
             icon(image)
             text(item.label)

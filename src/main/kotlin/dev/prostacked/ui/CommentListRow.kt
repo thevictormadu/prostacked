@@ -31,7 +31,7 @@ internal class CommentListRow : JPanel(BorderLayout(0, JBUI.scale(4))) {
             add(badges, BorderLayout.EAST)
         }, BorderLayout.SOUTH)
     }
-    fun update(list: JList<*>, body: String, details: String, selected: Boolean, statuses: List<String> = emptyList(), muted: Boolean = false, accent: Color? = null) {
+    fun update(list: JList<*>, body: String, details: String, selected: Boolean, statuses: List<String> = emptyList(), muted: Boolean = false, accent: Color? = null, avatar: javax.swing.Icon? = null) {
         background = list.background
         cardFill = if (selected && !muted) list.selectionBackground else JBColor(0xF7F8FA, 0x222427)
         cardAccent = accent
@@ -41,6 +41,7 @@ internal class CommentListRow : JPanel(BorderLayout(0, JBUI.scale(4))) {
         excerpt.font = list.font.deriveFont(Font.PLAIN)
         val mutedColor = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
         excerpt.foreground = if (muted) mutedColor else textColor
+        metadata.icon = avatar
         metadata.text = details
         metadata.font = list.font.deriveFont(Font.PLAIN, (list.font.size2D - 2).coerceAtLeast(10f))
         metadata.foreground = if (selected && !muted) textColor else mutedColor
