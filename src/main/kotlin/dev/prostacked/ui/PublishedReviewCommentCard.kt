@@ -20,6 +20,7 @@ internal class PublishedReviewCommentCard(
                 actions: List<JComponent>, editorBackground: () -> Color) :
         this(comment, anchor, original, aiGenerated, actions, editorBackground, "", null)
 
+    internal var commitSuggestion: ((ReviewComment, String, String) -> Unit)? = null
     private var editing = false
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     private var waiting = false
@@ -88,6 +89,20 @@ internal class PublishedReviewCommentCard(
             add(JBScrollPane(editor).apply { border = JBUI.Borders.empty() })
         } else add(inlineCommentBody(comment.body, original, anchor))
         val footer = column().apply { isOpaque = false }
+        val commit = commitSuggestion
+        if (!editing && commit != null && original != null && anchor?.side == DiffSide.RIGHT) {
+            val document = commentMarkdownDocument(comment.body)
+            val suggestions = generateSequence(document.firstChild) { it.next }
+                .filterIsInstance<org.commonmark.node.FencedCodeBlock>()
+                .filter { it.info?.trim() == "suggestion" && it.closingFenceLength != null }.toList()
+            suggestions.forEachIndexed { index, block ->
+                val label = if (suggestions.size == 1) "Commit suggestion…" else "Commit suggestion ${index + 1}…"
+                footer.add(commentCardButton(label).apply {
+                    isEnabled = enabled && (block.literal.isEmpty() || block.literal.removeSuffix("\n") != original)
+                    addActionListener { commit(comment, original, block.literal) }
+                })
+            }
+        }
         error?.let { footer.add(prose(it)) }
         if (editing) {
             footer.add(JBTextArea("Changes are saved to GitHub. Your review decision stays unchanged.").apply {

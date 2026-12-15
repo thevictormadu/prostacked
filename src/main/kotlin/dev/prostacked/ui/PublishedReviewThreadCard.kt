@@ -17,6 +17,7 @@ internal class PublishedReviewThreadCard(
     private val fix: () -> Unit = {}, private val resolve: () -> Unit = {}, private val dismiss: () -> Unit = {},
     private val account: String = "",
     private val changeComment: PublishedCommentChange? = null,
+    private val commitSuggestion: ((ReviewComment, String, String) -> Unit)? = null,
     private val generateReply: () -> Unit = {},
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
@@ -90,6 +91,7 @@ internal class PublishedReviewThreadCard(
                     PublishedReviewCommentCard(comment, anchor, original(), comment.id in knownAiComments, actions, editorBackground,
                         account, changeComment).also { it.resized = { resized() } }
                 }
+                card.commitSuggestion = commitSuggestion?.takeUnless { thread.outdated || thread.resolved || presentation.demo }
                 card.updateActions(actions, !presentation.busy && !presentation.offline)
                 card.setThreadCommentStyle(index > 0)
                 add(if (index == 0) card else nestedReplyRow(card))

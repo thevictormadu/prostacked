@@ -149,6 +149,27 @@ class ReviewCommentCardTest {
             render(rated, "copilot-comment-severity")
         }
     }
+    @Test fun `published suggestion offers the exact replacement and shows compact diff`() {
+        SwingUtilities.invokeAndWait {
+            val original = "    def test_checkout_total(self):\n        checkout = Checkout()\n        self.assertEqual(2000, checkout.total)"
+            val replacement = original.replace("checkout =", "check =")
+            val published = comment(suggestionMarkdown(replacement))
+            val card = PublishedReviewCommentCard(published, anchor, original, false, emptyList(), { Color.WHITE })
+            var selected: String? = null
+            card.commitSuggestion = { c, old, literal ->
+                assertEquals(published, c)
+                assertEquals(original, old)
+                selected = literal
+            }
+            card.updateActions(emptyList(), true)
+            fun button() = descendants(card).filterIsInstance<JButton>().single { it.text == "Commit suggestion…" }
+            button().doClick()
+            assertEquals(replacement + "\n", selected)
+            render(card, "suggestion")
+            card.updateActions(emptyList(), false)
+            assertFalse(button().isEnabled)
+        }
+    }
     private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
     private fun labels(root: Container) = descendants(root).filterIsInstance<JLabel>().map { it.text }
     private fun render(card: JPanel, name: String) {
