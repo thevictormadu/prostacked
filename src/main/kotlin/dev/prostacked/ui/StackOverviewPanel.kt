@@ -109,13 +109,12 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, { !service.state.busy && !rebasePaused() && !historyBlocked() }) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
-        action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate) { showRebase() }
-        action("More stack actions", "Merge through a layer, unstack, or continue/abort a paused rebase.", AllIcons.Actions.MoreHorizontal) { showMore() }
+        action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate, ::showRebase)
+        action("More stack actions", "Merge through a layer, unstack, or continue/abort a paused rebase.", ProStackedIcons.MoreMenu, run = ::showMore)
         toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.Stack", group, true).apply { targetComponent = this@StackOverviewPanel }
         notice.add(note, BorderLayout.NORTH); notice.add(rebaseLink)
         add(JPanel(BorderLayout()).apply {
             add(JPanel(BorderLayout()).apply {
-                add(backNavigationRow(backButton("Back to stack list", service::backToStacks)), BorderLayout.NORTH)
                 add(toolbar.component)
             }, BorderLayout.NORTH)
             add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(8))).apply {
@@ -140,29 +139,32 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         val row = list.selectedValue ?: return
         service.checkoutLayer(row.details?.layer ?: StackLayer(row.branch, null))
     }
-    private fun popup(title: String, entries: List<Triple<String, Boolean, () -> Unit>>) {
+    private fun popup(event: AnActionEvent, title: String, entries: List<Triple<String, Boolean, () -> Unit>>) {
         val group = DefaultActionGroup()
         entries.forEach { (text, enabled, run) -> group.add(object : DumbAwareAction(text) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled }
             override fun actionPerformed(e: AnActionEvent) = run()
         }) }
+        val anchor = (event.inputEvent?.component as? JComponent)
+            ?.takeIf { it.isShowing && SwingUtilities.isDescendingFrom(it, toolbar.component) }
+            ?: toolbar.component
         JBPopupFactory.getInstance().createActionGroupPopup(title, group, DataManager.getInstance().getDataContext(this),
-            JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true).showUnderneathOf(toolbar.component)
+            JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true).showUnderneathOf(anchor)
     }
-    private fun showRebase() {
+    private fun showRebase(event: AnActionEvent) {
         val stack = service.state.stack ?: return
-        popup("Rebase stack", StackRebaseMode.entries.map { mode ->
+        popup(event, "Rebase stack", StackRebaseMode.entries.map { mode ->
             Triple(mode.label, canOperate() && (mode !in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK) || selected() != null)) {
                 actions.operation(stack, "rebase", mode, selected())
             }
         })
     }
-    private fun showMore() {
+    private fun showMore(event: AnActionEvent) {
         val stack = service.state.stack ?: return
         val legacy = WorkspaceActions(service)
         val layer = list.selectedValue?.details?.layer
-        popup("Stack actions", listOf(
+        popup(event, "Stack actions", listOf(
             Triple("Restore interrupted modification…", !service.state.busy && service.state.repository?.let { java.nio.file.Files.isRegularFile(service.git(it).commonDir().resolve("prostacked-modify.json")) } == true) { legacy.restoreStackModification() },
             Triple("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
             Triple("Repair stack…", true) { legacy.restoreRemoteStack(stack) },

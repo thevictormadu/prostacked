@@ -64,11 +64,15 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         val rows = pages("repos/${repo.slug}/pulls?state=$state&sort=updated&direction=desc")
         val summaries = runCatching { summaries(repo, state) }.getOrDefault(emptyMap())
         return rows.map { row ->
-            val summary = summaries[row.int("number")]
-            pr(row).copy(mergeable = summary?.str("mergeStateStatus")?.takeIf { it.isNotBlank() }?.lowercase() ?: pr(row).mergeable, reviewDecision = summary?.str("reviewDecision").orEmpty(),
+            val pull = pr(row)
+            val data = summaries[pull.number]
+            val summary = data?.takeIf { pull.headSha.isNotBlank() && it.str("headRefOid") == pull.headSha }
+            val merge = if (summary?.str("mergeable") == "CONFLICTING") "dirty"
+                else summary?.str("mergeStateStatus")?.lowercase() ?: "unknown"
+            pull.copy(mergeable = merge, reviewDecision = summary?.str("reviewDecision").orEmpty(),
                 checksStatus = summary?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(),
                 requestedReviewers = row.items("requested_reviewers").map { it.str("login") },
-                commentCount = summary?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
+                commentCount = data?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
         }
     }
     fun pullForBranch(repo: Repository, branch: String, currentPr: Int): PullRequest? {
@@ -80,7 +84,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         val values = mutableMapOf<Int, JsonObject>(); var cursor: String? = null
         val states = if (state == "open") "[OPEN]" else "[OPEN,CLOSED,MERGED]"
         do {
-            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequests(first:100,after:\$cursor,states:$states,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number totalCommentsCount mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}pageInfo{hasNextPage endCursor}}}}"
+            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequests(first:100,after:\$cursor,states:$states,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number totalCommentsCount headRefOid mergeable mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}pageInfo{hasNextPage endCursor}}}}"
             val c = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "cursor" to cursor)).child("repository").child("pullRequests")
             c.items("nodes").forEach { values[it.int("number")] = it }
             cursor = c.child("pageInfo").str("endCursor").takeIf { c.child("pageInfo").bool("hasNextPage") }

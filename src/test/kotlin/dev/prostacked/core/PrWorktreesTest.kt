@@ -35,7 +35,7 @@ class PrWorktreesTest {
         val trees = git.worktrees()
         assertTrue(sameWorktreePath(other, assertNotNull(prWorktree(trees, pr, repo.slug)).path))
         assertEquals("In another worktree", worktreeLabel(trees, pr, repo.slug, repo.root))
-        assertEquals("Current worktree", worktreeLabel(trees, pr, repo.slug, other))
+        assertNull(worktreeLabel(trees, pr, repo.slug, other))
         assertNull(prWorktree(trees, pr.copy(headRepository = "fork/app", headSha = "different"), repo.slug))
     }
     @Test fun `explicit worktree creation preserves current checkout and dirty work`() {

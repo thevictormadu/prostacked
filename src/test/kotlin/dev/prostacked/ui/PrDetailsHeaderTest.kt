@@ -15,9 +15,9 @@ class PrDetailsHeaderTest {
         SwingUtilities.invokeAndWait {
             val pr = PullRequest(142, "Add authentication API", "", "alex", "feature/auth-api", "feature/database",
                 "head", "base", "open", false, "https://github.com/acme/app/pull/142", "", "acme/app")
-            val header = PrDetailsHeader({}, {}, {})
+            val header = PrDetailsHeader({}, {})
             for (width in listOf(480, 280)) {
-                header.update(if (width == 480) pr else pr.copy(head = "feature/long-authentication-api-branch", base = "feature/long-database-migration-branch"), 3)
+                header.update(if (width == 480) pr else pr.copy(head = "feature/long-authentication-api-branch", base = "feature/long-database-migration-branch"))
                 header.setSize(width, header.preferredSize.height)
                 fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
                 fun labels(c: Container): List<JLabel> = c.components.flatMap { (if (it is JLabel) listOf(it) else emptyList()) + if (it is Container) labels(it) else emptyList() }
@@ -25,7 +25,6 @@ class PrDetailsHeaderTest {
                 val all = labels(header)
                 val title = all.single { it.text == pr.title }
                 assertFalse(all.any { it.text == "Changed files" })
-                assertEquals("3 files", header.count.text)
                 fun position(component: java.awt.Component) = SwingUtilities.convertRectangle(component.parent, component.bounds, header)
                 assertTrue(position(title).y < position(header.base).y)
                 assertTrue(header.base.width > 0)

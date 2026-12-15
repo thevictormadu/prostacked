@@ -45,23 +45,30 @@ internal data class WorkspaceState(
 )
 
 @Service(Service.Level.PROJECT)
-internal class WorkspaceService(val project: Project) : Disposable {
+internal class WorkspaceHost(project: Project) : Disposable {
+    val home = WorkspaceService(project)
+    override fun dispose() = home.dispose()
+}
+
+internal class WorkspaceService(val project: Project, private val home: WorkspaceService? = null) : Disposable {
+    var tabs: WorkspaceTabs? = home?.tabs
+    private var disposed = false
     val demo = java.lang.Boolean.getBoolean("prostacked.demo")
     val runner = ProcessRunner { dev.prostacked.settings.ProStackedToolSettings.get().state.overrides() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArrayList<(WorkspaceState) -> Unit>()
     private var cancellation = Cancellation()
-    @Volatile var state = WorkspaceState(); private set
+    @Volatile var state: WorkspaceState = home?.state?.tabInitialState() ?: WorkspaceState(); private set
     val dataDir: Path = Path.of(PathManager.getSystemPath(), "prostacked", if (demo) "demo" else "live")
-    private val cache = WorkspaceCache(dataDir.resolve("workspaces"))
+    private val cache: WorkspaceCache = home?.cache ?: WorkspaceCache(dataDir.resolve("workspaces"))
     val reviewActions by lazy { WorkspaceActions(this) }
-    val progress = ReviewProgressStore(dataDir.resolve("review-progress"))
+    val progress: ReviewProgressStore = home?.progress ?: ReviewProgressStore(dataDir.resolve("review-progress"))
     fun session(pr: PullRequest = requireNotNull(state.snapshot).pr): ReviewSession {
         val repo = requireNotNull(state.repository)
         return ReviewSession(repo.root.toString(), repo.slug, state.account, pr.number)
     }
     fun showDrafts() {
-        selectWorkspaceTab("Pull Requests")
+        tabs?.select(this)
         com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("ProStacked")?.show()
         change { it.copy(showDrafts = true, reviewDetails = true) }
         val snapshot = state.snapshot ?: return
@@ -69,9 +76,9 @@ internal class WorkspaceService(val project: Project) : Disposable {
             !needsReviewRecheck(it, snapshot) && draftTarget(snapshot, it)?.path in snapshot.files.map { file -> file.path }
         }?.let(::navigateDraft)
     }
-    val store = ReviewStore(dataDir.resolve("drafts"))
+    val store: ReviewStore = home?.store ?: ReviewStore(dataDir.resolve("drafts"))
     private val editorFiles = mutableMapOf<ReviewTabKey, ReviewVirtualFile>()
-    private val demoViewedFiles = mutableMapOf<Int, MutableSet<String>>()
+    private val demoViewedFiles: MutableMap<Int, MutableSet<String>> = home?.demoViewedFiles ?: mutableMapOf()
     private var demoRecoveryPaused = true
     fun finishDemoRebase(stack: PrStack) {
         if (demo && stack == DemoData.pausedStack) { demoRecoveryPaused = false; refreshStackDetails(stack) }
@@ -113,8 +120,22 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
-    private fun edt(block: () -> Unit) { if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) block() } }
-    fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
+    private fun edt(block: () -> Unit) { if (disposed) return; if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!disposed && !project.isDisposed) block() } }
+    fun change(transform: (WorkspaceState) -> WorkspaceState): Unit = edt {
+        val previous = state
+        state = transform(previous)
+        if (home != null && state.repository == home.state.repository && state.account == home.state.account) {
+            val next = home.state.withRepositoryChanges(previous, state)
+            if (next != home.state) home.change { next }
+        }
+        listeners.forEach { it(state) }
+    }
+    fun updateRepository(before: WorkspaceState, after: WorkspaceState) {
+        val updated = state.withRepositoryChanges(before, after)
+        if (updated == state) return
+        state = updated
+        listeners.forEach { it(state) }
+    }
     @Volatile private var stackTerminal: StackOperationTerminal? = null
     fun message(text: String) {
         stackTerminal?.append(text)
@@ -172,7 +193,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         "Stack action unavailable", detail, StackFeedbackKind.WARNING,
         repository = state.repository?.slug.orEmpty(), stack = state.stack))
     fun <T> stackTask(label: String, work: (Cancellation) -> T, stack: PrStack? = state.stack, needsStackCli: Boolean = true, done: (T) -> Unit = {}) {
-        if (state.busy) return
+        if (state.busy || !checkoutAvailable()) return
         val repo = state.repository
         var paused = false
         val terminal = repo?.let { StackOperationTerminal.open(project, it.root, label) }
@@ -252,6 +273,15 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
         }
     }
+    val checkoutInUse get() = stackTerminal != null || state.activeFixThreads.isNotEmpty() ||
+        state.activeAiProvider != null || state.operationLabel?.startsWith("Checking out ") == true
+
+    private fun checkoutAvailable(): Boolean {
+        if (tabs?.checkoutInUseByOther(this) != true) return true
+        notify("Working tree in use", "Finish the AI or Git operation in the other ProStacked tab before changing this checkout.", NotificationType.WARNING)
+        return false
+    }
+
     fun cancel() { cancellation.cancel(); message("Cancelling… any partial code changes remain available for inspection.") }
     fun connect(root: Path) {
         if (demo) { change { DemoData.state(root) }; return }
@@ -290,7 +320,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return
         val stacks = state.stacks.filterNot { sameStack(it, stack) } + stack
         cache.write(repo, state.account, state.pulls, stacks)
-        change { it.copy(stacks = stacks, stack = stack, branch = branch) }
+        change { it.copy(stacks = stacks, stack = stack.takeIf { state.stack != null }, branch = branch) }
     }
     private fun startWatcher() {
         if (initialized) return; initialized = true
@@ -363,7 +393,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun refresh(all: Boolean = false, includeStacks: Boolean = true) {
         val repo = state.repository ?: return
         if (demo) { message("Demo data · no GitHub requests or branch changes"); return }
-        if (state.offline) { connect(repo.root); return }
+        if (state.offline) { (home ?: this).connect(repo.root); return }
         var stackReadError: String? = null
         task(if (includeStacks) "Refreshing pull requests and stacks" else "Refreshing pull requests", { _ ->
             val api = github(repo)
@@ -452,19 +482,18 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }
     }
     private val origins = mutableMapOf<ReviewSession, PrStack?>()
-    fun openReview(pr: PullRequest) = openPublished(pr, null, null)
-    fun retryOpenReview() { state.openingPr?.let { openPublished(it, state.stackOrigin, null) } }
+    fun openReview(pr: PullRequest) {
+        tabs?.let { it.openReview(pr); return }
+        loadReview(pr, null)
+    }
+    fun loadReview(pr: PullRequest, origin: PrStack?) = openPublished(pr, origin, null)
     fun openEditorReview(pr: PullRequest, kind: ReviewTabKind) = openPublished(pr, origins[session(pr)], kind)
     fun reviewLayer(stack: PrStack, layer: StackLayer) {
         val number = layer.pr ?: return
         val pr = state.pulls.firstOrNull { it.number == number }
-        if (pr != null) openPublished(pr, stack, null)
+        if (pr != null) tabs?.openReview(pr, stack) ?: openPublished(pr, stack, null)
         else if (state.offline) message("Reconnect to load PR #$number.")
-        else task("Finding PR #$number", { github().pull(requireNotNull(state.repository), number) }) { openPublished(it, stack, null) }
-    }
-    fun selectWorkspaceTab(title: String) {
-        val window = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("ProStacked") ?: return
-        window.contentManager.contents.firstOrNull { it.displayName == title }?.let { window.contentManager.setSelectedContent(it) }
+        else task("Finding PR #$number", { github().pull(requireNotNull(state.repository), number) }) { tabs?.openReview(it, stack) ?: openPublished(it, stack, null) }
     }
     private fun openPublished(pr: PullRequest, origin: PrStack?, editor: ReviewTabKind?, draftsFirst: Boolean = false) {
         val repo = state.repository ?: return
@@ -473,7 +502,6 @@ internal class WorkspaceService(val project: Project) : Disposable {
         refreshWorktrees()
         origins[key] = origin
         change { it.copy(stackOrigin = origin) }
-        selectWorkspaceTab("Pull Requests")
         runTask("Opening PR #${pr.number}…", false, { token ->
             if (demo) {
                 repeat(4) { token.check(); Thread.sleep(100) }
@@ -508,14 +536,19 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 assessments = emptyMap(), feedbackFixStatus = emptyMap(), reviewCommentTarget = null, discussionDraft = null,
                 reviewDetails = true, selectedDiffPath = file?.path) }
             if (draftsFirst) showDrafts()
-            else if (file != null && editor != ReviewTabKind.SUMMARY) openDiff(file, focus = true) else openSummary()
+            else if (tabs == null || tabs?.active() == this) {
+                if (file != null && editor != ReviewTabKind.SUMMARY) openDiff(file, focus = true) else openSummary()
+            }
         }
     }
     fun openStack(stack: PrStack, selectedBranch: String? = null) {
+        tabs?.let { it.openStack(stack, selectedBranch, this); return }
+        loadStack(stack, selectedBranch)
+    }
+    fun loadStack(stack: PrStack, selectedBranch: String?) {
         change { it.copy(stack = stack, stackSelection = selectedBranch, stackDetails = null, stackDetailsError = null) }
         refreshStackDetails(stack)
     }
-    fun backToStacks() { change { it.copy(stack = null, stackDetails = null, stackDetailsError = null) } }
     fun refreshStackDetails(stack: PrStack) {
         val repo = state.repository ?: return
         if (state.busy || state.stack?.let { sameStack(it, stack) } != true) return
@@ -539,6 +572,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val remaining = state.stacks.filterNot { sameStack(it, stack) }
         cache.write(repo, state.account, state.pulls, remaining)
         change { it.copy(stacks = remaining, stack = null, stackDetails = null, stackDetailsError = null) }
+        tabs?.close(this)
     }
     fun openConflictTools(component: javax.swing.JComponent) {
         val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
@@ -571,13 +605,13 @@ internal class WorkspaceService(val project: Project) : Disposable {
                            provider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider, proceed: () -> Unit) {
         val snapshot = state.snapshot ?: return
         val repo = state.repository ?: return
-        if (state.offline || state.busy) return
+        if (state.offline || state.busy || !checkoutAvailable()) return
         val account = state.account
         val pr = snapshot.pr
         fun current() = state.repository == repo && state.account == account &&
             state.snapshot?.pr == pr && !state.busy && !state.offline
         fun checkout() {
-            if (!current()) return
+            if (!current() || !checkoutAvailable()) return
             if (!demo) saveWorkspaceDocuments()
             runTask("Checking out ${pr.head}", false, { token ->
                 if (!demo) {
@@ -605,7 +639,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
         }) { (branch, matches, worktrees) ->
             change { it.copy(worktrees = worktrees) }
-            if (!current()) return@task
+            if (!current() || !checkoutAvailable()) return@task
             if (needsAi && !demo) {
                 if (runCatching { runner.executable(provider.executable) }.isFailure) {
                     notifyAiError(provider, "Install ${provider.label} CLI or configure its executable in ProStacked Settings, then retry $action.")
@@ -649,15 +683,6 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }, needsStackCli = false) { branch ->
             change { it.copy(branch = branch, message = "Checked out $branch.") }
             state.stack?.let(::refreshStackDetails)
-        }
-    }
-    fun backFromReview() {
-        val origin = state.stackOrigin
-        val number = state.openingPr?.number ?: state.snapshot?.pr?.number
-        backToPullRequests()
-        if (origin != null) {
-            selectWorkspaceTab("Stacks")
-            state.stacks.firstOrNull { sameStack(it, origin) }?.let { stack -> openStack(stack, stack.layers.firstOrNull { it.pr == number }?.branch) }
         }
     }
     fun backToPullRequests() {
@@ -770,7 +795,8 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return@edt
         val pr = if (kind == ReviewTabKind.STACK) null else state.snapshot?.pr ?: return@edt
         val key = ReviewTabKey(repo.root.toString(), repo.slug, pr?.number, kind, state.account)
-        val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr) }
+        lastEditor = kind
+        val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr, this) }
         WriteIntentReadAction.run { FileEditorManager.getInstance(project).openFile(file, focus) }
     }
     fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, done: (Result<Pair<String, String>>) -> Unit): Job {
@@ -1041,7 +1067,6 @@ internal class WorkspaceService(val project: Project) : Disposable {
             val title = if (incomplete) "AI review incomplete — ${drafts.size} findings" else completion.title
             val openDrafts: () -> Unit = {
                 if (state.repository == repo && state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) {
-                    selectWorkspaceTab("Pull Requests")
                     showDrafts()
                 } else if (state.repository == repo && state.account == account && !state.busy) {
                     openPublished(snapshot.pr, origins[session(snapshot.pr)], null, draftsFirst = true)
@@ -1116,6 +1141,15 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }
     }
     fun dismissAssessment(threadId: String) { change { it.copy(assessments = it.assessments - threadId) } }
-    override fun dispose() { stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
-    companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
+    fun activateEditor() {
+        if (state.snapshot == null) return
+        val kind = lastEditor ?: if (state.selectedDiffPath == null) ReviewTabKind.SUMMARY else ReviewTabKind.DIFF
+        openTab(kind, false)
+    }
+    var lastEditor: ReviewTabKind? = null
+    fun closeEditors() {
+        if (!project.isDisposed) editorFiles.values.toList().forEach { FileEditorManager.getInstance(project).closeFile(it) }
+    }
+    override fun dispose() { disposed = true; tabs = null; stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
+    companion object { fun get(project: Project) = project.getService(WorkspaceHost::class.java).home }
 }

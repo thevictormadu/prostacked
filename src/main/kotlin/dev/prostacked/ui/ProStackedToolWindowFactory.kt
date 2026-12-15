@@ -24,7 +24,6 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.popup.AbstractPopup
 import com.intellij.ui.components.*
-import com.intellij.ui.content.ContentFactory
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.*
@@ -36,11 +35,11 @@ import javax.swing.event.DocumentEvent
 
 class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
-        val browser = BrowserPanel(WorkspaceService.get(project))
+        val service = WorkspaceService.get(project)
+        val browser = BrowserPanel(service)
         Disposer.register(toolWindow.disposable, browser)
-        val factory = ContentFactory.getInstance()
-        toolWindow.contentManager.addContent(factory.createContent(browser.pullRequestsPanel, "Pull Requests", false))
-        toolWindow.contentManager.addContent(factory.createContent(browser.stacksPanel, "Stacks", false))
+        val tabs = WorkspaceTabs(service, toolWindow, browser.pullRequestsPanel)
+        Disposer.register(toolWindow.disposable, tabs)
         toolWindow.setContentUiType(ToolWindowContentUiType.TABBED, null)
         toolWindow.setTitleActions(listOf(
             browser.refreshAction(),
@@ -55,19 +54,36 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
 
 internal class BrowserPanel(private val service: WorkspaceService) : Disposable {
     private val prs = DefaultListModel<PullRequest>()
-    private val prList = SoftSelectionList(prs)
+    private val prList = object : SoftSelectionList<PullRequest>(prs) {
+        override fun getToolTipText(event: MouseEvent): String? = pullRequestToolTip(event.point)
+    }
     private val stacks = DefaultListModel<PrStack>()
     private val stackList = SoftSelectionList(stacks)
     private val search = SearchTextField(false).apply {
-        textEditor.emptyText.text = "Search pull requests"
-        textEditor.accessibleContext.accessibleName = "Search pull requests"
+        textEditor.emptyText.text = "Search pull requests and stacks"
+        textEditor.accessibleContext.accessibleName = "Search pull requests and stacks"
         toolTipText = "Search by title, number, branch, or author"
     }
     private val preferences = com.intellij.ide.util.PropertiesComponent.getInstance(service.project)
     private var inboxKey: String? = null
     private var restoring = false
     private var groups = emptyMap<Int, InboxGroup>()
-    private var groupByStack = false
+    private var groupByStack = true
+    private var type = InboxType.ALL
+    private val collapsed = mutableSetOf<String>()
+    private val typeFilter = CompactFilterControl("All", { anchor ->
+        val menu = DefaultActionGroup()
+        InboxType.entries.forEach { item ->
+            menu.add(checkedOption(item.label, type == item) { selectType(item) })
+        }
+        popup("Type", menu, anchor)
+    }) { selectType(InboxType.ALL) }
+
+    private fun selectType(value: InboxType) {
+        type = value
+        persistInbox()
+        renderLists(service.state)
+    }
     private val grouping = CompactFilterControl("Group by", { anchor ->
         val options = DefaultActionGroup()
         options.add(checkedOption("Stack", groupByStack) { setGrouping(it) })
@@ -81,21 +97,19 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     }
     private var filters = PullRequestFilter()
     private val filterControls = linkedMapOf<String, CompactFilterControl>()
-    private val createPr = createIconButton("New pull request") { WorkspaceActions(service).createPr() }
+    private val createPr = createIconButton("Create", ::showCreateMenu)
+    private fun showCreateMenu() {
+        val menu = DefaultActionGroup()
+        menu.add(checkedOption("New pull request…", false, !service.state.offline) { WorkspaceActions(service).createPr() })
+        menu.add(checkedOption("New stack…", false) { WorkspaceActions(service).createStack() })
+        popup("Create", menu, createPr).showUnderneathOf(createPr)
+    }
     private val statusLabels = mutableListOf<JBLabel>()
     private val cancelButtons = mutableListOf<JButton>()
     val pullRequestsPanel = JPanel(CardLayout())
     private val prBrowserPanel = JPanel(BorderLayout())
-    private val prDetailsPanel = PrDetailsPanel(service)
     private val prCreationPanel = PullRequestCreationPanel(service)
-    private val openingPanel = PrOpeningPanel(service::backToPullRequests, service::cancel, service::retryOpenReview)
-    val stacksPanel = JPanel(CardLayout())
-    private val stackBrowserPanel = JPanel(BorderLayout())
-    private val stackDetailsPanel = StackOverviewPanel(service)
-    private val stackSearch = SearchTextField(false).apply {
-        textEditor.emptyText.text = "Search stacks by branch, title, or number"
-        textEditor.accessibleContext.accessibleName = "Search stacks"
-    }
+    private val lists = JPanel(CardLayout())
     private var stackStatus: String? = null
     private var currentStackOnly = false
     private val stackStatusFilter = CompactFilterControl("Status", { anchor ->
@@ -117,14 +131,13 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         })
         popup("Scope", options, anchor)
     }) { currentStackOnly = false; renderLists(service.state) }
-    private val createStack = createIconButton("New stack") { WorkspaceActions(service).createStack() }
     private val automaticRefresh = VisibleWorkspaceRefresh(
-        listOf(pullRequestsPanel, stacksPanel),
+        listOf(pullRequestsPanel),
         eligible = { !service.demo && !service.state.busy && !service.state.offline && service.state.repository != null },
         refresh = {
             val all = filters.needsClosedPullRequests
-            service.refreshInBackground(all, prDetailsPanel.isShowing, stackDetailsPanel.isShowing) {
-                (pullRequestsPanel.isShowing || stacksPanel.isShowing) && filters.needsClosedPullRequests == all
+            service.refreshInBackground(all, false, false) {
+                pullRequestsPanel.isShowing && filters.needsClosedPullRequests == all
             }
         },
         cancel = service::cancelBackgroundRefresh,
@@ -135,7 +148,10 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     init {
         val filterRow = JPanel(FilterWrapLayout()).apply {
             isOpaque = false
+            add(typeFilter)
             add(grouping)
+            add(stackStatusFilter)
+            add(stackScopeFilter)
             listOf("State", "Author", "Review", "Sort").forEach { name ->
                 val control = CompactFilterControl(name, { anchor -> filterPopup(name, anchor) }) { clearFilter(name) }
                 filterControls[name] = control
@@ -155,7 +171,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         prList.apply {
             // Keep clipped rows inside the tool window; the renderer supplies the full-title tooltip.
             setExpandableItemsEnabled(false)
-            cellRenderer = GroupedPullRequestRenderer(worktree = { pr -> service.state.repository?.let { repo ->
+            cellRenderer = GroupedPullRequestRenderer(collapsed = { it.key in collapsed }, worktree = { pr -> service.state.repository?.let { repo ->
                 dev.prostacked.core.worktreeLabel(service.state.worktrees, pr, repo.slug, repo.root) } }) { groups }
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             fixedCellHeight = JBUI.scale(52)
@@ -165,33 +181,16 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             emptyText.text = "Loading pull requests…"
             accessibleContext.accessibleName = "Pull requests"
         }
-        Disposer.register(this, prDetailsPanel)
         prBrowserPanel.add(top, BorderLayout.NORTH)
-        prBrowserPanel.add(listScrollPane(prList))
+        lists.add(listScrollPane(prList), "prs")
+        lists.add(listScrollPane(stackList), "stacks")
+        prBrowserPanel.add(lists)
         prBrowserPanel.add(statusBar(), BorderLayout.SOUTH)
         pullRequestsPanel.add(prBrowserPanel, "list")
-        pullRequestsPanel.add(prDetailsPanel, "details")
-        pullRequestsPanel.add(openingPanel, "opening")
         pullRequestsPanel.add(prCreationPanel, "create")
         stackList.cellRenderer = StackListRenderer({ service.state.pulls }, { service.state.stackDetails }) { service.state.branch }
         stackList.fixedCellWidth = 0
         stackList.selectionMode = ListSelectionModel.SINGLE_SELECTION
-        stackBrowserPanel.add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-            border = JBUI.Borders.empty(10, 12, 6, 12)
-            add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                add(stackSearch, BorderLayout.CENTER)
-                add(createStack, BorderLayout.EAST)
-            }, BorderLayout.NORTH)
-            add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
-                add(stackStatusFilter)
-                add(stackScopeFilter)
-            }, BorderLayout.SOUTH)
-        }, BorderLayout.NORTH)
-        stackBrowserPanel.add(listScrollPane(stackList))
-        stackBrowserPanel.add(statusBar(), BorderLayout.SOUTH)
-        stacksPanel.add(stackBrowserPanel, "list"); stacksPanel.add(stackDetailsPanel, "details")
-        Disposer.register(this, stackDetailsPanel)
-        stackSearch.addDocumentListener(object : DocumentAdapter() { override fun textChanged(e: DocumentEvent) { renderLists(service.state) } })
 
         search.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) { if (!restoring) { filters = filters.copy(query = search.text); persistInbox(); renderLists(service.state) } }
@@ -212,7 +211,6 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             return group?.takeIf { stackHeaderLinkHit(it, pr, point, prList.getCellBounds(index, index), prList.font) }
         }
         fun openGroup(group: InboxGroup) {
-            service.selectWorkspaceTab("Stacks")
             service.openStack(group.stack)
         }
         prList.addMouseMotionListener(object : MouseAdapter() {
@@ -227,8 +225,14 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
                     return
                 }
                 val index = prList.locationToIndex(e.point)
-                if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && prList.getCellBounds(index, index).contains(e.point)) {
-                    prList.selectedValue?.let(service::openReview)
+                if (e.clickCount == 1 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && prList.getCellBounds(index, index).contains(e.point)) {
+                    val pr = prs.getElementAt(index)
+                    val group = groups[pr.number]
+                    if (group != null && group.visible.firstOrNull() == pr && e.y - prList.getCellBounds(index,index).y < stackHeaderHeight(prList.font)) {
+                        if (!collapsed.add(group.key)) collapsed.remove(group.key)
+                        prs.clear()
+                        renderLists(service.state)
+                    } else service.openReview(pr)
                 }
             }
             override fun mousePressed(e: MouseEvent) { selectPopupRow(e) }
@@ -262,7 +266,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         stackList.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 val index = stackList.locationToIndex(e.point)
-                if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && stackList.getCellBounds(index, index).contains(e.point))
+                if (e.clickCount == 1 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && stackList.getCellBounds(index, index).contains(e.point))
                     stackList.selectedValue?.let(service::openStack)
             }
         })
@@ -271,16 +275,8 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             override fun actionPerformed(e: java.awt.event.ActionEvent) { stackList.selectedValue?.let(service::openStack) }
         })
         unsubscribe = service.listen { state ->
-            state.openingPr?.let { openingPanel.update(it, state.busy, state.message) }
-            (pullRequestsPanel.layout as CardLayout).show(pullRequestsPanel, when {
-                state.creatingPr -> "create"
-                state.reviewDetails && state.openingPr != null -> "opening"
-                state.reviewDetails && state.snapshot != null -> "details"
-                else -> "list"
-            })
-            (stacksPanel.layout as CardLayout).show(stacksPanel, if (state.stack == null) "list" else "details")
-            createStack.isEnabled = !state.busy && state.repository != null
-            createPr.isEnabled = !state.busy && state.repository != null && !state.offline
+            (pullRequestsPanel.layout as CardLayout).show(pullRequestsPanel, if (state.creatingPr) "create" else "list")
+            createPr.isEnabled = !state.busy && state.repository != null
             cancelButtons.forEach { it.isVisible = state.busy }
             statusLabels.forEach {
                 it.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
@@ -312,11 +308,12 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
 
     fun refreshAction() = object : DumbAwareAction("Refresh workspace", "Reload pull requests, stacks, and the active review", AllIcons.Actions.Refresh) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
-        override fun update(e: AnActionEvent) { e.presentation.isEnabled = !service.state.busy }
+        override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.tabs?.active()?.state?.busy != true && !service.state.busy }
         override fun actionPerformed(e: AnActionEvent) {
-            service.clearPickerCaches()
+            val active = service.tabs?.active() ?: service
+            active.clearPickerCaches()
             if (service.state.repository == null) connectProject()
-            else service.refresh(filters.needsClosedPullRequests, includeStacks = true)
+            else active.refresh(filters.needsClosedPullRequests, includeStacks = true)
         }
     }
 
@@ -427,7 +424,8 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
     private fun persistInbox() {
         val key = inboxKey ?: return
         preferences.setValue("$key.filters", json.toJson(filters))
-        preferences.setValue("$key.group", groupByStack)
+        preferences.setValue("$key.group", groupByStack, true)
+        preferences.setValue("$key.type", type.name)
     }
 
     private fun restoreInbox(state: WorkspaceState) {
@@ -440,7 +438,9 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             prList.clearSelection()
             stackList.clearSelection()
             filters = runCatching { json.fromJson(preferences.getValue("$key.filters"), PullRequestFilter::class.java) }.getOrNull()?.copy(label = null, assignee = null) ?: PullRequestFilter()
-            groupByStack = preferences.getBoolean("$key.group", false)
+            groupByStack = preferences.getBoolean("$key.group", true)
+            collapsed.clear()
+            type = InboxType.entries.firstOrNull { it.name == preferences.getValue("$key.type") } ?: InboxType.ALL
             preferences.unsetValue("$key.selection")
             search.text = filters.query
         } finally { restoring = false }
@@ -458,15 +458,28 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
             "Sort" to filters.sort.label.takeUnless { filters.sort == PullRequestSort.UPDATED },
         )
         filterControls.forEach { (name, control) -> control.showValue(descriptions[name]) }
-        grouping.showValue(if (groupByStack) "Stack" else null)
+        val stacksOnly = type == InboxType.STACKS
+        val grouped = type.grouped(groupByStack)
+        typeFilter.showValue(type.label.takeUnless { type == InboxType.ALL })
+        grouping.isVisible = type == InboxType.ALL
+        stackStatusFilter.isVisible = stacksOnly
+        stackScopeFilter.isVisible = stacksOnly
+        filterControls.values.forEach { it.isVisible = !stacksOnly }
+        (lists.layout as CardLayout).show(lists, if (stacksOnly) "stacks" else "prs")
+        grouping.showValue(if (grouped) "Stack" else null)
         val selected = prList.selectedValue?.number
-        val filtered = filters.apply(state.pulls, state.account)
-        val nextGroups = if (groupByStack) groupInbox(filtered, state.stacks)
+        val stackSearch = Regex("""(?i)^stack\s*#?(\d+)$""").matchEntire(filters.query.trim())
+        val filtered = if (type == InboxType.ALL && stackSearch != null) {
+            val stack = state.stacks.firstOrNull { it.number == stackSearch.groupValues[1].toIntOrNull() }
+            val members = stack?.layers.orEmpty().mapNotNull { it.pr }.toSet()
+            filters.copy(query = "").apply(state.pulls, state.account).filter { it.number in members }
+        } else filters.apply(state.pulls, state.account)
+        val nextGroups = if (grouped && !stacksOnly) groupInbox(filtered, state.stacks)
             .flatMap { group -> group.visible.map { it.number to group } }.toMap() else emptyMap()
         val layoutChanged = nextGroups != groups
         groups = nextGroups
-        val values = orderInbox(filtered, groups)
-        prList.fixedCellHeight = if (groupByStack) -1 else JBUI.scale(52)
+        val values = orderInbox(filtered, groups, collapsed)
+        prList.fixedCellHeight = if (grouped) -1 else JBUI.scale(52)
         if (layoutChanged || prs.elements().toList() != values) {
             prs.clear(); values.forEach(prs::addElement)
             values.firstOrNull { it.number == selected }?.let { prList.setSelectedValue(it, false) }
@@ -479,7 +492,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         }
         stackStatusFilter.showValue(stackStatus)
         stackScopeFilter.showValue(if (currentStackOnly) "Current stack" else null)
-        val visibleStacks = filterStacks(state.stacks, stackSearch.text).filter { stack ->
+        val visibleStacks = filterStacks(state.stacks, search.text).filter { stack ->
             (!currentStackOnly || stack.layers.any { it.branch == state.branch }) &&
                 (stackStatus == null || stackStatusBadges(stack, state.pulls, state.stackDetails).any { it.label == stackStatus })
         }
@@ -500,7 +513,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
 }
 
 /** Blend with the current theme instead of painting translucent renderer backgrounds. */
-private class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
+private open class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
     override fun getSelectionBackground(): Color {
         val selection = super.getSelectionBackground() ?: return background
         val base = background ?: return selection

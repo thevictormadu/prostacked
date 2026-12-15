@@ -49,7 +49,7 @@
   <depends>org.jetbrains.plugins.terminal</depends>
   <extensions defaultExtensionNs="com.intellij">
     <applicationConfigurable parentId="tools" id="dev.prostacked.settings" displayName="ProStacked" instance="dev.prostacked.settings.ProStackedConfigurable"/>
-    <toolWindow id="ProStacked" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
+    <toolWindow id="ProStacked" canCloseContents="true" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
     <fileEditorProvider implementation="dev.prostacked.ui.ReviewEditorProvider"/>
     <diff.DiffExtension implementation="dev.prostacked.ui.ReviewDiffExtension"/>
     <postStartupActivity implementation="dev.prostacked.ui.DemoStartup"/>

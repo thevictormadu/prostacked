@@ -18,10 +18,11 @@ fun prWorktree(worktrees: List<PrWorktree>, pr: PullRequest, repository: String)
 }
 fun sameWorktreePath(first: Path, second: Path): Boolean = runCatching { Files.isSameFile(first, second) }
     .getOrElse { first.toAbsolutePath().normalize() == second.toAbsolutePath().normalize() }
+fun otherPrWorktree(worktrees: List<PrWorktree>, pr: PullRequest, repository: String, root: Path): PrWorktree? =
+    prWorktree(worktrees, pr, repository)?.takeUnless { sameWorktreePath(it.path, root) }
+
 fun worktreeLabel(worktrees: List<PrWorktree>, pr: PullRequest, repository: String, root: Path): String? =
-    prWorktree(worktrees, pr, repository)?.let {
-        if (sameWorktreePath(it.path, root)) "Current worktree" else "In another worktree"
-    }
+    otherPrWorktree(worktrees, pr, repository, root)?.let { "In another worktree" }
 
 /** Creates a separate checkout only on explicit user request. Existing branches are never reset. */
 fun GitWorkspace.createPrWorktree(pr: PullRequest, repo: Repository, target: Path, cancel: Cancellation): Path = exclusive {

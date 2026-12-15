@@ -30,13 +30,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val aiAnimation = AiReviewAnimation { repaint() }
     private val aiReview = button("Review with AI", service::reviewWithAi).apply {
         icon = aiAnimation.icon
+        isRequestFocusEnabled = false
         toolTipText = "Generate private draft comments for this PR"
     }
-    private val back = backButton("Back to PR list", service::backToPullRequests)
     private var toolbar: ActionToolbar? = null
     private val heading = PrDetailsHeader(
         { service.state.snapshot?.pr?.url?.takeIf(String::isNotBlank)?.let(BrowserUtil::browse) },
-        ::showBaseMenu, service::openSummary)
+        ::showBaseMenu)
     private var baseLookup: Job? = null
     private var baseLookupKey: List<Any?>? = null
     private var baseLookupPulls: List<PullRequest>? = null
@@ -58,25 +58,28 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         addActionListener { showCommitPicker() }
     }
     private val commitCaption = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
+    private val fileCount = JBLabel().apply {
+        foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+        font = JBUI.Fonts.smallFont()
+    }
     private val commitRow = JPanel(BorderLayout()).apply {
         border = JBUI.Borders.empty(0, 12, 8, 12)
         add(JPanel(BorderLayout()).apply {
             add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                 add(JBLabel("Changes from ").apply { font = font.deriveFont(java.awt.Font.BOLD) }); add(commitSelector)
             })
-            add(heading.count, BorderLayout.EAST)
+            add(fileCount, BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(commitCaption)
     }
-    private val fileProgress = FileReviewProgress()
-    private val worktreeLink = ActionLink("").apply {
-        autoHideOnDisable = false
+    private val worktreeLink = ActionLink("Open PR worktree").apply {
+        isVisible = false
         border = JBUI.Borders.empty(0, 12, 8, 12)
         addActionListener {
             val state = service.state
             val repo = state.repository ?: return@addActionListener
             val pr = state.snapshot?.pr ?: return@addActionListener
-            prWorktree(state.worktrees, pr, repo.slug)?.let { service.openPrWorktree(it.path) }
+            otherPrWorktree(state.worktrees, pr, repo.slug, repo.root)?.let { service.openPrWorktree(it.path) }
         }
     }
     private val checks = CheckStatusPanel(service::openChecks)
@@ -118,6 +121,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             file?.let(colors::getFileColor)
         }
     }
+    val preferredFocus: JComponent get() = if (pages.selectedIndex == 0) tree else pages
+
     private val createSuggestedStack = ActionLink("Create stack…").apply {
         addActionListener { service.state.snapshot?.pr?.let { pr -> basePull?.let { actions.createStackFromPull(pr, it) } } }
     }
@@ -147,6 +152,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val unsubscribe: () -> Unit
     init {
         val group = DefaultActionGroup()
+        group.add(object : DumbAwareAction("View activities and checks", null, AllIcons.Vcs.History) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.state.snapshot != null }
+            override fun actionPerformed(e: AnActionEvent) = service.openSummary()
+        })
         group.add(actions.moreActions { toolbar?.component })
         val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply {
             targetComponent = this@PrDetailsPanel
@@ -172,17 +182,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         add(JPanel(BorderLayout()).apply {
             add(JPanel(BorderLayout()).apply {
-                add(backNavigationRow(back).apply { border = JBUI.Borders.empty(4, 6, 2, 6) }, BorderLayout.NORTH)
                 add(toolbarRow)
             }, BorderLayout.NORTH)
             add(JPanel(BorderLayout()).apply { add(heading); add(worktreeLink, BorderLayout.SOUTH) })
             add(stackSuggestion, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         pages.addTab("Changed files", JPanel(BorderLayout()).apply {
-            add(JPanel(BorderLayout()).apply {
-                add(commitRow, BorderLayout.NORTH)
-                add(fileProgress, BorderLayout.SOUTH)
-            }, BorderLayout.NORTH)
+            add(commitRow, BorderLayout.NORTH)
             add(JBScrollPane(tree).apply { border = JBUI.Borders.empty() })
         })
         pages.addTab("Comments", reviews)
@@ -193,6 +199,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             }
         }
         add(pages)
+        // Swing transfers focus when the loading card gives way to the review.
+        isFocusTraversalPolicyProvider = true
+        focusTraversalPolicy = object : LayoutFocusTraversalPolicy() {
+            override fun getDefaultComponent(container: java.awt.Container) = preferredFocus
+        }
         add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.empty(10, 12)
             add(operationProgress); add(checks); add(reviewerStatus)
@@ -359,14 +370,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         aiReview.isEnabled = !state.busy && !state.offline
         aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
         val s = state.snapshot ?: return
-        state.repository?.let { repo ->
-            val label = worktreeLabel(state.worktrees, s.pr, repo.slug, repo.root)
-            worktreeLink.isVisible = label != null
-            worktreeLink.text = if (label == "In another worktree") "Open PR worktree" else label.orEmpty()
-            worktreeLink.isEnabled = label == "In another worktree"
-            worktreeLink.toolTipText = prWorktree(state.worktrees, s.pr, repo.slug)?.path?.toString()
-        }
-        fileProgress.update(s.files)
+        val other = state.repository?.let { repo -> otherPrWorktree(state.worktrees, s.pr, repo.slug, repo.root) }
+        worktreeLink.isVisible = other != null
+        worktreeLink.toolTipText = other?.path?.toString()
         updateCommits(state)
         val allDrafts = service.drafts()
         val indicators = if (commitChanges == null) fileCommentIndicators(s, allDrafts) else emptyMap()
@@ -374,7 +380,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             if (renderer.comments != indicators) { renderer.comments = indicators; tree.repaint() }
         }
         val displayedFiles = commitChanges?.files ?: s.files
-        heading.update(s.pr, displayedFiles.size)
+        heading.update(s.pr)
+        fileCount.text = fileReviewProgress(displayedFiles)
         resolveBasePull(state)
         // Repaint status without rebuilding the model and collapsing folders.
         (tree.cellRenderer as ChangedFilesRenderer).let { renderer ->

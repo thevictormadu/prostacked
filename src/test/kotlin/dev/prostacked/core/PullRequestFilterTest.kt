@@ -18,7 +18,8 @@ class PullRequestFilterTest {
     }
 
     @Test fun `draft and review filters preserve open and ready semantics`() {
-        val rows = listOf(pr(1).copy(draft = true), pr(2).copy(reviewDecision = "APPROVED", checksStatus = "SUCCESS"),
+        val rows = listOf(pr(1).copy(draft = true), pr(2).copy(reviewDecision = "APPROVED", checksStatus = "SUCCESS", mergeable = "clean"),
+            pr(4).copy(reviewDecision = "APPROVED", checksStatus = "SUCCESS", mergeable = "dirty"),
             pr(3, "merged").copy(reviewDecision = "APPROVED", checksStatus = "SUCCESS"))
         assertEquals(listOf(1), PullRequestFilter(state = PullRequestState.DRAFT).apply(rows, "me").map { it.number })
         assertEquals(listOf(2), PullRequestFilter(state = PullRequestState.ALL, review = PullRequestReview.READY).apply(rows, "me").map { it.number })
@@ -38,11 +39,12 @@ class PullRequestFilterTest {
         val gateway = object : GitHubGateway(Path.of("."), ProcessRunner()) {
             override fun api(endpoint: String, method: String, body: JsonObject?): JsonElement {
                 endpoints.add(endpoint)
-                return JsonParser.parseString(if (endpoint == "graphql") """{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"totalCommentsCount":12}],"pageInfo":{"hasNextPage":false}}}}}"""
-                else """[{"number":7,"title":"Sign in","state":"open","user":{"login":"alex"},"head":{"ref":"auth"},"base":{"ref":"main"},"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-12T09:00:00Z","labels":[{"name":"backend"}],"assignees":[{"login":"me"}]}]""")
+                return JsonParser.parseString(if (endpoint == "graphql") """{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"totalCommentsCount":12,"headRefOid":"stale","mergeStateStatus":"CLEAN"}],"pageInfo":{"hasNextPage":false}}}}}"""
+                else """[{"number":7,"title":"Sign in","state":"open","user":{"login":"alex"},"head":{"ref":"auth","sha":"current"},"base":{"ref":"main"},"created_at":"2026-12-01T09:00:00Z","updated_at":"2026-12-12T09:00:00Z","labels":[{"name":"backend"}],"assignees":[{"login":"me"}]}]""")
             }
         }
         val row = gateway.pulls(Repository(Path.of("."), "acme", "app")).single()
+        assertEquals("unknown", row.mergeable)
         assertEquals(12, row.commentCount)
         assertEquals("2026-12-01T09:00:00Z", row.createdAt)
         assertEquals(listOf("backend"), row.labels)

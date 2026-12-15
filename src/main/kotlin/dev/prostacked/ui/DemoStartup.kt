@@ -13,7 +13,6 @@ class DemoStartup : ProjectActivity {
             val service = WorkspaceService.get(project)
             service.connect(Path.of(project.basePath ?: return@invokeLater))
             ToolWindowManager.getInstance(project).getToolWindow("ProStacked")?.show()
-            service.state.pulls.firstOrNull()?.let(service::openReview)
         }
     }
 }
