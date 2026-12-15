@@ -302,8 +302,12 @@ internal class WorkspaceService(val project: Project) : Disposable {
     }
     fun cancelBackgroundRefresh() { backgroundRefresh?.cancel(); backgroundRefresh = null }
 
-    /** Refresh only browser data: keep the open review, editors, drafts, and foreground status intact. */
-    fun refreshInBackground(all: Boolean, stillVisible: () -> Boolean) {
+    private data class BackgroundUpdate(
+        val pulls: List<PullRequest>, val stacks: List<PrStack>, val review: ReviewSnapshot?, val details: StackDetails?,
+    )
+
+    /** Read visible details independently so a failed request leaves the last good data in place. */
+    fun refreshInBackground(all: Boolean, reviewVisible: Boolean, stackVisible: Boolean, stillVisible: () -> Boolean) {
         val before = state; val repo = before.repository ?: return
         if (demo || before.busy || before.offline || backgroundRefresh != null || !stillVisible()) return
         val token = Cancellation(); backgroundRefresh = token
@@ -315,20 +319,34 @@ internal class WorkspaceService(val project: Project) : Disposable {
                         runner.run(root, arguments, input, token, timeout, onLine)
                 }
                 val api = GitHubGateway(repo.root, readRunner)
-                val pulls = api.pulls(repo, if (all) "all" else "open")
+                val pulls = runCatching { api.pulls(repo, if (all) "all" else "open") }.getOrDefault(before.pulls)
                 token.check()
-                // Some GitHub hosts do not expose stacks; retain the last known stack list on failure.
+                val review = before.snapshot?.takeIf { reviewVisible }?.let { old ->
+                    runCatching { ReviewLoader(repo, runner, token).load(old.pr.number) }.getOrNull()
+                }
+                token.check()
                 val stacks = runCatching { cache.mergeStacks(StackGateway(repo, readRunner, api).remote(), before.stacks) }
                     .getOrDefault(before.stacks)
                 token.check()
-                pulls to stacks
+                val details = before.stack?.takeIf { stackVisible }?.let { old ->
+                    val stack = stacks.firstOrNull { sameStack(it, old) } ?: old
+                    runCatching { StackDetailsLoader(repo, readRunner, token).load(stack) }
+                        .getOrNull()?.takeIf { it.warning == null || before.stackDetails == null }
+                }
+                token.check()
+                BackgroundUpdate(pulls, stacks, review, details)
             }
             edt {
                 if (backgroundRefresh === token) {
                     backgroundRefresh = null
-                    if (stillVisible()) result.onSuccess { (pulls, stacks) ->
-                        val next = refreshedWorkspaceLists(before, state, pulls, stacks)
-                        if (next != state) change { next }
+                    if (stillVisible()) result.onSuccess { update ->
+                        val next = refreshedWorkspaceLists(before, state, update.pulls, update.stacks, update.review, update.details)
+                        if (next != state) {
+                            val pr = next.snapshot?.pr
+                            if (pr != null && pr.headSha != before.snapshot?.pr?.headSha)
+                                store.invalidate(before.account, repo.slug, pr.number, pr.headSha)
+                            change { next }
+                        }
                     }
                 }
                 // A transient read failure keeps the current lists; the next visible tick retries.

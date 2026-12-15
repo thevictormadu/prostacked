@@ -90,6 +90,6 @@ If a rebase pauses, open **Resolve conflicts…**, resolve and stage changes in 
 | Checkout/stack operation is blocked | Inspect uncommitted changes, branch ancestry, and any paused rebase. |
 | Preview still shows old UI | Rebuild the sandbox plugin and restart the sandbox IDE if dynamic reload cannot unload it. |
 
-Pull requests and stacks refresh every 60 seconds while their tool window is visible. Refresh pauses during foreground operations, demo mode, and offline use. Use Refresh to reload the active review's diff and conversations.
+ProStacked refreshes when you reopen the tool window and every 60 seconds while it stays visible. An open PR updates its changed files, diff, checks, comments, and reviews. An open stack updates its layers and checks. After a push, ProStacked keeps your selected file if it still exists and marks drafts anchored to an older commit for rechecking. Automatic refresh pauses during foreground operations, demo mode, and offline use. Use Refresh to check for updates immediately.
 
 Private state is stored under the IDE system directory in `prostacked/`, outside the repository. Previously cached review content can be available offline; uncached content requires a connection.

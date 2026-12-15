@@ -36,15 +36,16 @@ class VisibleWorkspaceRefreshTest {
             assertFalse(timer.running)
             timer.tick(); assertEquals(0, refreshed)
             visible = true; timer.updateVisibility(); assertTrue(timer.running)
-            timer.tick(); assertEquals(1, refreshed)
-            eligible = false; timer.tick(); assertEquals(1, refreshed)
+            assertEquals(1, refreshed)
+            timer.tick(); assertEquals(2, refreshed)
+            eligible = false; timer.tick(); assertEquals(2, refreshed)
             eligible = true; visible = false; timer.updateVisibility()
             assertFalse(timer.running); assertTrue(cancelled > 0)
-            timer.tick(); assertEquals(1, refreshed)
-            visible = true; timer.updateVisibility(); timer.tick(); assertEquals(2, refreshed)
+            timer.tick(); assertEquals(2, refreshed)
+            visible = true; timer.updateVisibility(); assertEquals(3, refreshed)
             timer.dispose(); assertFalse(timer.running)
             assertEquals(previousListeners, surface.hierarchyListeners.size)
-            timer.updateVisibility(); timer.tick(); assertEquals(2, refreshed)
+            timer.updateVisibility(); timer.tick(); assertEquals(3, refreshed)
         }
     }
 
@@ -70,5 +71,32 @@ class VisibleWorkspaceRefreshTest {
         changed.forEach { current ->
             assertSame(current, refreshedWorkspaceLists(before, current, emptyList(), emptyList()))
         }
+    }
+
+    @Test fun `visible review picks up completed checks and pushed files without losing navigation`() {
+        val state = DemoData.state(Path.of("/tmp/demo"))
+        val old = DemoData.snapshot(state.pulls.first()).copy(checks = listOf(CheckResult("CI", "queued", "", "")))
+        val before = state.copy(snapshot = old, reviewDetails = true)
+        val path = old.files.first().path
+        val current = before.copy(selectedDiffPath = path)
+        val passed = old.copy(checks = listOf(CheckResult("CI", "completed", "success", "")))
+        val checked = refreshedWorkspaceLists(before, current, before.pulls, before.stacks, passed)
+        assertEquals("All reported checks passed", checkStatusText(checked.snapshot!!.checks))
+        assertEquals(path, checked.selectedDiffPath)
+        val pushed = passed.copy(pr = passed.pr.copy(headSha = "new"),
+            files = passed.files + passed.files.first().copy(path = "new.txt"))
+        val updated = refreshedWorkspaceLists(checked, checked, checked.pulls, checked.stacks, pushed)
+        assertEquals(pushed, updated.snapshot)
+        assertEquals(path, updated.selectedDiffPath)
+        assertSame(updated, refreshedWorkspaceLists(checked, updated, emptyList(), emptyList(), passed))
+    }
+
+    @Test fun `visible stack picks up layer check results`() {
+        val state = DemoData.state(Path.of("/tmp/demo"))
+        val stack = state.stacks.first()
+        val before = state.copy(stack = stack)
+        val details = StackDetails(stack, stack.layers.map { StackLayerDetails(it, checks = "SUCCESS") }, state.branch)
+        val after = refreshedWorkspaceLists(before, before, state.pulls, state.stacks, details = details)
+        assertEquals(details, after.stackDetails)
     }
 }

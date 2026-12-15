@@ -123,7 +123,7 @@ internal class BrowserPanel(private val service: WorkspaceService) : Disposable 
         eligible = { !service.demo && !service.state.busy && !service.state.offline && service.state.repository != null },
         refresh = {
             val all = filters.needsClosedPullRequests
-            service.refreshInBackground(all) {
+            service.refreshInBackground(all, prDetailsPanel.isShowing, stackDetailsPanel.isShowing) {
                 (pullRequestsPanel.isShowing || stacksPanel.isShowing) && filters.needsClosedPullRequests == all
             }
         },
