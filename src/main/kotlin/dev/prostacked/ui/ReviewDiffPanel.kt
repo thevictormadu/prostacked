@@ -7,7 +7,9 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.Disposable
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.ex.CheckboxAction
 import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
+import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.vcsUtil.VcsUtil
 import com.intellij.ui.components.JBLabel
@@ -21,38 +23,15 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
     private var diff: NativeReviewDiffProcessor? = null
     private var chainKey: List<Any?>? = null
     private var synchronizingSelection = false
-    private val filename = JBLabel()
-    private val commentsLink = com.intellij.ui.components.ActionLink("Comments").apply {
-        isVisible = false
-        addActionListener { commentsPane.isVisible = !commentsPane.isVisible; updateCommentsToggle(); revalidate(); repaint() }
-    }
-    private val commentsPane = JPanel(BorderLayout()).apply { isVisible = false }
-    private var displayedThreads: List<ReviewThread>? = null
-    private var commentsPath: String? = null
-    private val viewed = JCheckBox("Mark file viewed")
     private var disposed = false
     private val sourceRequest: SimpleDiffRequest? get() = (diff?.activeRequest as? SimpleDiffRequest)
         ?.takeIf { it.getUserData(DiffReviewContext.KEY)?.file?.path == service.state.selectedDiffPath }
     private val unsubscribe: () -> Unit
     init {
-        add(JPanel(BorderLayout(com.intellij.util.ui.JBUI.scale(12), 0)).apply {
-            border = com.intellij.util.ui.JBUI.Borders.emptyRight(10)
-            add(JPanel(BorderLayout(com.intellij.util.ui.JBUI.scale(12), 0)).apply {
-                add(viewed, BorderLayout.WEST)
-                add(filename)
-            })
-            add(row(commentsLink), BorderLayout.EAST)
-        }, BorderLayout.NORTH)
         add(diffHost)
-        add(commentsPane, BorderLayout.EAST)
         add(JBLabel("Hover a line or select several → click + to comment or suggest a change").apply {
             border = com.intellij.util.ui.JBUI.Borders.empty(5, 10)
         }, BorderLayout.SOUTH)
-        viewed.addActionListener {
-            val path = service.state.selectedDiffPath ?: return@addActionListener
-            service.setFileViewed(tab.key, path, viewed.isSelected)
-            render(service.state)
-        }
         unsubscribe = service.listen(::render)
     }
     private fun reviewActions(): List<AnAction> {
@@ -106,35 +85,43 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
                 }
             }
         }
-        return listOf(edit, refresh)
+        val viewed = object : CheckboxAction("Mark viewed"), DumbAware {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+            // The chain caches requests. Read the live flag and ignore clicks during a file switch.
+            private fun currentFile(): ChangedFile? {
+                val context = sourceRequest?.getUserData(DiffReviewContext.KEY) ?: return null
+                if (!context.current()) return null
+                return service.state.snapshotFor(tab.key)?.files?.firstOrNull { it.path == context.file.path }
+            }
+
+            override fun isSelected(e: AnActionEvent) = currentFile()?.viewed == true
+
+            override fun setSelected(e: AnActionEvent, selected: Boolean) {
+                val file = currentFile() ?: return
+                if (file.viewed != null && file.viewed != selected) service.setFileViewed(tab.key, file.path, selected)
+            }
+
+            override fun update(e: AnActionEvent) {
+                super.update(e)
+                val file = currentFile()
+                val state = service.state
+                e.presentation.isEnabled = file?.viewed != null && !state.busy && !state.offline
+                e.presentation.description = when {
+                    state.offline -> "Reconnect to GitHub to update viewed status."
+                    file == null -> "Waiting for the selected file."
+                    file.viewed == null -> "Refresh the PR to load viewed status for ${file.path}."
+                    service.demo -> "Remember ${file.path} in this demo session."
+                    else -> "Update viewed status on GitHub for ${file.path}."
+                }
+            }
+        }
+        return listOf(edit, refresh, Separator.getInstance(), viewed)
     }
     private fun render(state: WorkspaceState) {
         if (disposed) return
         val snapshot = state.snapshotFor(tab.key)
         val file = snapshot?.files?.firstOrNull { it.path == state.selectedDiffPath }
-        val fileThreads = snapshot?.threads.orEmpty().filter { it.path == file?.path }
-        commentsLink.isVisible = fileThreads.any { it.comments.isNotEmpty() }
-        commentsLink.toolTipText = "Show all published comments for this file, including resolved and outdated conversations."
-        if (displayedThreads != fileThreads || commentsPath != file?.path) {
-            val changedFile = commentsPath != file?.path
-            commentsPath = file?.path; displayedThreads = fileThreads
-            commentsPane.removeAll()
-            if (fileThreads.isNotEmpty()) commentsPane.add(fileReviewComments(service, fileThreads))
-            if (changedFile) commentsPane.isVisible = false
-            if (fileThreads.isEmpty()) commentsPane.isVisible = false
-            commentsPane.revalidate(); commentsPane.repaint()
-        }
-        updateCommentsToggle()
-        viewed.isSelected = file?.viewed == true
-        viewed.text = if (file != null && file.viewed == null) "Viewed status unavailable" else "Mark file viewed"
-        viewed.toolTipText = when {
-            file?.viewed == null -> "Refresh the PR to load your viewed status from GitHub."
-            service.demo -> "Remember this file's viewed state in the demo session."
-            else -> "Save this file's viewed state to your GitHub account."
-        }
-        viewed.isEnabled = snapshot != null && file?.viewed != null && !state.busy && !state.offline
-        filename.text = file?.path.orEmpty()
-        filename.toolTipText = file?.path
         val repository = state.repository
         if (snapshot == null || repository == null || file == null) {
             clearDiff()
@@ -144,7 +131,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
             return
         }
         // Comment, draft and viewed-state changes do not rebuild the viewer or interrupt editors.
-        val key = listOf(repository, state.account, snapshot.pr.number, snapshot.pr.base,
+        val key = listOf(repository, state.account, snapshot.pr.number, snapshot.pr.base, snapshot.pr.head,
             snapshot.pr.baseSha, snapshot.pr.headSha, snapshot.files.map { it.copy(viewed = null) })
         if (chainKey != key) {
             clearDiff()
@@ -190,7 +177,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         val path = VcsUtil.getFilePath(java.nio.file.Path.of(tab.key.root).resolve(file.path).toString(), false)
         val request = SimpleDiffRequest("PR #${snapshot.pr.number} · ${file.path}",
             factory.create(service.project, value.first, path), factory.create(service.project, value.second, path),
-            "PR base", "Published PR")
+            "${snapshot.pr.base} (base)", "${snapshot.pr.head} · ${file.path.substringAfterLast('/')}")
         request.putUserData(DiffUserDataKeys.FORCE_READ_ONLY, true)
         request.putUserData(DiffUserDataKeys.GO_TO_SOURCE_DISABLE, true)
         fun current() = !disposed && service.state.snapshotFor(tab.key)?.pr?.let {
@@ -199,12 +186,6 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         request.putUserData(DiffReviewContext.KEY, DiffReviewContext(service, file, snapshot, ::current,
             { thread -> if (current()) ThreadDialog(service, thread).show() }))
         return request
-    }
-    private fun updateCommentsToggle() {
-        val count = displayedThreads.orEmpty().flatMap { it.comments }.distinctBy { it.id }.size
-        commentsLink.text = if (commentsPane.isVisible) "Close all comments" else "View all ($count) comments"
-        commentsLink.toolTipText = if (commentsPane.isVisible) "Hide the file comments panel" else
-            "Show all published comments for this file, including resolved and outdated conversations."
     }
     override fun dispose() { disposed = true; unsubscribe(); clearDiff() }
 }

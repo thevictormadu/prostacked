@@ -26,10 +26,11 @@ internal fun applySuggestion(text: String, anchor: LineAnchor, original: String,
 
 internal fun GitHubGateway.commitSuggestion(pr: PullRequest, anchor: LineAnchor, comment: ReviewComment,
                                             original: String, literal: String, headline: String, token: Cancellation) {
-    check(anchor.commit == pr.headSha && headline.isNotBlank())
+    token.check()
+    check(anchor.commit == pr.headSha && headline.isNotBlank() && anchor.side == DiffSide.RIGHT)
     val data = graphql("""
         query(${'$'}pr: ID!, ${'$'}comment: ID!, ${'$'}path: String!) {
-          comment: node(id: ${'$'}comment) { ... on PullRequestReviewComment { body outdated } }
+          comment: node(id: ${'$'}comment) { ... on PullRequestReviewComment { body outdated path line startLine pullRequest { id } } }
           pr: node(id: ${'$'}pr) { ... on PullRequest {
             state headRef { id name repository { nameWithOwner } target { ... on Commit {
               oid file(path: ${'$'}path) { mode object { ... on Blob { text byteSize isTruncated } } }
@@ -40,7 +41,10 @@ internal fun GitHubGateway.commitSuggestion(pr: PullRequest, anchor: LineAnchor,
     val branch = data.child("pr").child("headRef")
     val target = branch.child("target")
     val source = data.child("comment")
-    check(data.child("pr").str("state") == "OPEN" && branch.str("id").isNotBlank() &&
+    val startLine = source.int("startLine").takeIf { it > 0 } ?: source.int("line")
+    check(source.child("pullRequest").str("id") == pr.nodeId && source.str("path") == anchor.path &&
+        startLine == anchor.startLine && source.int("line") == anchor.endLine &&
+        data.child("pr").str("state") == "OPEN" && branch.str("id").isNotBlank() &&
         branch.str("name") == pr.head && branch.child("repository").str("nameWithOwner") == pr.headRepository &&
         target.str("oid") == anchor.commit && !source.bool("outdated") && source.str("body") == comment.body) {
         "The PR or suggestion changed. Refresh and review it again."

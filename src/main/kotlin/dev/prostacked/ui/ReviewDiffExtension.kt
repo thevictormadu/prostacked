@@ -110,12 +110,12 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
                     generateReply = { if (active()) service.generateReply(thread) },
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
-                    commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal ->
+                    commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
                         val pr = snapshot.pr
                         val dialog = SuggestionCommitDialog(service.project, pr, anchor, original, literal)
                         if (active() && dialog.showAndGet() && active()) {
                             val headline = dialog.headline
-                            service.guarded("Committing suggestion") { repo, current, token ->
+                            service.guarded("Committing suggestion", SuggestionKey(comment.id, index)) { repo, current, token ->
                                 check(current.pr.nodeId == pr.nodeId && current.pr.headSha == pr.headSha) { "Refresh the PR first." }
                                 service.github(repo).commitSuggestion(pr, anchor, comment, original, literal, headline, token)
                             }
@@ -131,14 +131,14 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     threads.add(inlay)
                     body.resized = { SwingUtilities.invokeLater { if (inlay.isValid) inlay.update() } }
                 }
-                // Unmappable conversations remain available through View all comments.
+                // Unmappable conversations remain available in the PR Comments tab.
 
             }
         }
         threadPanels.forEach { (id, panel) ->
             val state = service.state
             panel.update(state.assessments[id], state.busy, state.offline, state.analyzingThread == id,
-                state.fixingThread == id || id in state.activeFixThreads, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id)
+                state.fixingThread == id || id in state.activeFixThreads, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id, state.committingSuggestion)
         }
         val stored = allDrafts.filter { draft ->
             needsLocalReviewCard(draft, snapshot) && when (draft.kind) {

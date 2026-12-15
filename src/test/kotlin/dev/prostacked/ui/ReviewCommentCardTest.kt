@@ -156,18 +156,44 @@ class ReviewCommentCardTest {
             val published = comment(suggestionMarkdown(replacement))
             val card = PublishedReviewCommentCard(published, anchor, original, false, emptyList(), { Color.WHITE })
             var selected: String? = null
-            card.commitSuggestion = { c, old, literal ->
+            card.commitSuggestion = { c, old, literal, index ->
+                assertEquals(0, index)
                 assertEquals(published, c)
                 assertEquals(original, old)
                 selected = literal
             }
-            card.updateActions(emptyList(), true)
+            val reply = JButton("Reply")
+            card.updateActions(listOf(reply), true)
             fun button() = descendants(card).filterIsInstance<JButton>().single { it.text == "Commit suggestion…" }
+            assertSame(reply.parent, button().parent)
+            assertSame(button(), reply.parent.getComponent(0))
+            assertFalse(button().isOpaque)
+            assertEquals(false, button().getClientProperty("JButton.paintShadow"))
             button().doClick()
             assertEquals(replacement + "\n", selected)
             render(card, "suggestion")
             card.updateActions(emptyList(), false)
             assertFalse(button().isEnabled)
+        }
+    }
+    @Test fun `commit spinner follows only the confirmed suggestion and clears when the task ends`() {
+        SwingUtilities.invokeAndWait {
+            val published = comment(suggestionMarkdown("first") + "\n\n" + suggestionMarkdown("second"))
+            val card = PublishedReviewCommentCard(published, anchor, "old", false, emptyList(), { Color.WHITE })
+            var selected: SuggestionKey? = null
+            card.commitSuggestion = { c, _, _, index -> selected = SuggestionKey(c.id, index) }
+            fun action(label: String) = descendants(card).filterIsInstance<JButton>().single { it.text == label }
+            card.updateActions(emptyList(), true)
+            action("Commit suggestion 2…").doClick()
+            card.updateActions(emptyList(), false, selected)
+            val running = action("Committing…")
+            assertFalse(running.isEnabled)
+            assertNotNull(running.icon)
+            assertSame(running.icon, running.disabledIcon)
+            assertNull(action("Commit suggestion 1…").icon)
+            card.updateActions(emptyList(), true)
+            assertTrue(action("Commit suggestion 2…").isEnabled)
+            assertNull(action("Commit suggestion 2…").icon)
         }
     }
     private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }

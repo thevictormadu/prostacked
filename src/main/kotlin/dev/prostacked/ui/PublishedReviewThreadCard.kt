@@ -17,7 +17,7 @@ internal class PublishedReviewThreadCard(
     private val fix: () -> Unit = {}, private val resolve: () -> Unit = {}, private val dismiss: () -> Unit = {},
     private val account: String = "",
     private val changeComment: PublishedCommentChange? = null,
-    private val commitSuggestion: ((ReviewComment, String, String) -> Unit)? = null,
+    private val commitSuggestion: CommitSuggestionAction? = null,
     private val generateReply: () -> Unit = {},
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
@@ -37,10 +37,12 @@ internal class PublishedReviewThreadCard(
     private var expanded = !thread.resolved
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     private data class Presentation(val assessment: Assessment? = null, val busy: Boolean = false, val offline: Boolean = false,
-        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false, val generatingReply: Boolean = false)
+        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false, val generatingReply: Boolean = false,
+        val committing: SuggestionKey? = null)
     private var presentation = Presentation()
-    fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false, generatingReply: Boolean = false) {
-        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo, generatingReply)
+    fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false, generatingReply: Boolean = false,
+               committing: SuggestionKey? = null) {
+        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo, generatingReply, committing)
         if (presentation != next) {
             presentation = next
             if (analyzing || fixing) expanded = true
@@ -50,9 +52,7 @@ internal class PublishedReviewThreadCard(
     private fun action(
         text: String, ai: Boolean = false, running: Boolean = false,
         enabled: Boolean = true, description: String, run: () -> Unit,
-    ) = (if (ai) AiActionButton(text, running, run) else button(text, run)).apply {
-        isOpaque = false
-        putClientProperty("JButton.paintShadow", false)
+    ) = (if (ai) AiActionButton(text, running, run) else button(text, run)).onCommentCard().apply {
         isEnabled = enabled && !presentation.busy && !presentation.offline
         toolTipText = description
     }
@@ -92,7 +92,7 @@ internal class PublishedReviewThreadCard(
                         account, changeComment).also { it.resized = { resized() } }
                 }
                 card.commitSuggestion = commitSuggestion?.takeUnless { thread.outdated || thread.resolved || presentation.demo }
-                card.updateActions(actions, !presentation.busy && !presentation.offline)
+                card.updateActions(actions, !presentation.busy && !presentation.offline, presentation.committing)
                 card.setThreadCommentStyle(index > 0)
                 add(if (index == 0) card else nestedReplyRow(card))
             }

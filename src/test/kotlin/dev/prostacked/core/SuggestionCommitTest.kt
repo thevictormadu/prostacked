@@ -23,6 +23,7 @@ class SuggestionCommitTest {
         val comment = ReviewComment(1, "comment", "me", "suggestion", "", "")
         var head = "other"
         var currentBody = comment.body
+        var line = 2
         val writes = mutableListOf<JsonObject>()
         val api = object : GitHubGateway(Path.of("."), ProcessRunner()) {
             override fun api(endpoint: String, method: String, body: JsonObject?): JsonObject {
@@ -35,7 +36,8 @@ class SuggestionCommitTest {
                 val ref = objectOf("id" to "branch", "name" to "feature", "target" to target,
                     "repository" to objectOf("nameWithOwner" to "owner/repo"))
                 return objectOf("data" to objectOf("pr" to objectOf("state" to "OPEN", "headRef" to ref),
-                    "comment" to objectOf("body" to currentBody)))
+                    "comment" to objectOf("body" to currentBody, "path" to anchor.path, "line" to line,
+                        "pullRequest" to objectOf("id" to pr.nodeId))))
             }
         }
         fun commit() = api.commitSuggestion(pr, anchor, comment, "b", "x\n", "Update", Cancellation())
@@ -45,6 +47,10 @@ class SuggestionCommitTest {
         assertFails { commit() }
         assertTrue(writes.isEmpty())
         currentBody = comment.body
+        line = 3
+        assertFails { commit() }
+        assertTrue(writes.isEmpty())
+        line = 2
         commit()
         val input = writes.single()
         assertEquals("head", input.str("expectedHeadOid"))

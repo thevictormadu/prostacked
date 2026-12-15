@@ -12,7 +12,7 @@
       <li>Navigate changed files in a native file tree, compare the full PR or individual commits, and mark files as viewed.</li>
       <li>Add inline comments to a single line or a selected range of lines. Create multiline code suggestions from the selected code, then edit the replacement directly in the comment.</li>
       <li>Keep comments and suggestions as private, editable drafts. Publish one comment or submit selected drafts together with a review summary and a Comment, Approve, or Request changes decision.</li>
-      <li>Reply to published conversations, resolve or reopen threads, and edit or delete your own published comments. View all comments for a file, including replies and outdated discussions.</li>
+      <li>Reply to published conversations, resolve or reopen threads, and edit or delete your own published comments. Browse replies and outdated discussions in the PR Comments tab.</li>
     </ul>
 
     <h3>Use AI with you in control</h3>

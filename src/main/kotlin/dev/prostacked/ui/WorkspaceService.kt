@@ -24,6 +24,8 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.SwingUtilities
 
+internal data class SuggestionKey(val commentId: Long, val index: Int)
+
 internal data class WorkspaceState(
     val repository: Repository? = null, val account: String = "", val pulls: List<PullRequest> = emptyList(),
     val stacks: List<PrStack> = emptyList(), val snapshot: ReviewSnapshot? = null, val stack: PrStack? = null,
@@ -36,6 +38,7 @@ internal data class WorkspaceState(
     val aiReviewRunning: Boolean = false, val activeAiProvider: AiProvider? = null,
     val openingPr: PullRequest? = null,
     val generatingReplyThread: String? = null, val analyzingThread: String? = null, val fixingThread: String? = null,
+    val committingSuggestion: SuggestionKey? = null,
     val activeFixThreads: Set<String> = emptySet(),
     val activeFixProviders: Map<String, AiProvider> = emptyMap(),
     val attachingContext: Boolean = false,
@@ -230,6 +233,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
     private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
                             aiProvider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
+                            committingSuggestion: SuggestionKey? = null,
                             done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancelBackgroundRefresh()
@@ -237,7 +241,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val repository = state.repository?.slug.orEmpty()
         val pullNumber = state.snapshot?.pr?.number
         val aiOperation = aiReview || label.startsWith("Analyzing") || label == "Opening AI fix terminal" || label == "Generating PR description" || label == "Generating AI reply"
-        change { it.copy(busy = true, activeAiProvider = aiProvider.takeIf { aiOperation }, operationLabel = label, aiReviewRunning = aiReview, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
+        change { it.copy(busy = true, committingSuggestion = committingSuggestion, activeAiProvider = aiProvider.takeIf { aiOperation }, operationLabel = label, aiReviewRunning = aiReview, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
         scope.launch {
             // Keep the existing ProStacked Cancel action: blocking CLI work checks its token.
             // Disabling cancellation in the IDE indicator avoids a second cancellation mechanism.
@@ -246,7 +250,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
             edt {
-                change { it.copy(busy = false, activeAiProvider = null, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                change { it.copy(busy = false, committingSuggestion = null, activeAiProvider = null, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, assessments = emptyMap()) }
                 result.fold(onSuccess = { value ->
                     operationCompletionTitle(label)?.takeIf { notifyOutcome }?.let { title ->
@@ -439,12 +443,17 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val session = ReviewSession(repo.root.toString(), repo.slug, account, number)
         return dataDir.resolve("cache/${session.storageKey}.json")
     }
+    private fun cacheSnapshot(repo: Repository, account: String, snapshot: ReviewSnapshot) {
+        cacheReview(cachedSnapshot(repo, account, snapshot.pr.number), snapshot) { error ->
+            com.intellij.openapi.diagnostic.Logger.getInstance(WorkspaceService::class.java)
+                .warn("Could not update the offline review cache", error)
+        }
+    }
     private fun load(repo: Repository, number: Int, checkoutPr: PullRequest? = null,
                      token: Cancellation = Cancellation(), progress: (String) -> Unit = {}): ReviewSnapshot {
         val snapshot = ReviewLoader(repo, runner, token).load(number, checkoutPr, progress)
         store.invalidate(state.account, repo.slug, number, snapshot.pr.headSha)
-        Files.createDirectories(dataDir.resolve("cache"))
-        Files.writeString(cachedSnapshot(repo, state.account, number), json.toJson(snapshot))
+        cacheSnapshot(repo, state.account, snapshot)
         return snapshot
     }
     fun findBaseBranchPullRequest(pr: PullRequest, done: (Result<PullRequest?>) -> Unit): Job {
@@ -752,8 +761,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 requireReviewIdentity(repo, snapshot, tab.account)
                 api.viewed(snapshot.pr, path, viewed)
                 val updated = snapshot.copy(files = snapshot.files.map { if (it.path == path) it.copy(viewed = viewed) else it })
-                Files.createDirectories(dataDir.resolve("cache"))
-                Files.writeString(cachedSnapshot(repo, tab.account, snapshot.pr.number), json.toJson(updated))
+                cacheSnapshot(repo, tab.account, updated)
             }
         }, failed = { apply(file.viewed) })
     }
@@ -858,15 +866,15 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             "PR #${pr.number} changed. Refresh its published review."
         }
     }
-    fun guarded(label: String, action: (Repository, ReviewSnapshot, Cancellation) -> Unit) {
+    fun guarded(label: String, suggestion: SuggestionKey? = null, action: (Repository, ReviewSnapshot, Cancellation) -> Unit) {
         if (demo) { message("Demo mode: this action would write to GitHub or your checkout. Use a real repository to run it."); return }
         if (state.offline) { message("Reconnect to GitHub before publishing or changing PR state."); return }
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
-        task(label, { token -> git(repo).exclusive {
+        runTask(label, false, { token -> git(repo).exclusive {
             requireReviewIdentity(repo, snapshot, account)
             action(repo, snapshot, token)
-        } }) {
+        } }, committingSuggestion = suggestion) {
             if (label == "Requesting review") reviewerLists.clear()
             if (label == "Publishing comment" || label == "Publishing review") refreshPublishedComments() else refresh()
         }
@@ -912,8 +920,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 requireReviewIdentity(repo, snapshot, account)
                 val after = PublishedCommentEditing(github(repo), store).change(repo, snapshot.pr.number, account, current, body)
                 // Cache refresh is best effort; a confirmed GitHub write must still update the visible card.
-                runCatching { Files.writeString(cachedSnapshot(repo, account, snapshot.pr.number),
-                    json.toJson(snapshot.withPublishedComment(current, after))) }
+                cacheSnapshot(repo, account, snapshot.withPublishedComment(current, after))
                 after
             }
         }, failed = { done(Result.failure(it)) }) { result ->
