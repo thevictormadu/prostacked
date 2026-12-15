@@ -1,4 +1,4 @@
-from catalog import Product
+from catalog import Apple
 
 
 def total_cents(product: Product, quantity: int, discount_percent: int = 0) -> int:
