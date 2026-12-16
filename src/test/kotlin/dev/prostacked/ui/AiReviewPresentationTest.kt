@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import javax.swing.SwingUtilities
 import kotlin.test.*
-
 class AiReviewPresentationTest {
     private fun snapshot() = DemoData.snapshot(DemoData.state(Path.of("/tmp/demo")).pulls.first())
     private fun draft(path: String = "src/AuthService.cs") = ReviewDraft(account = "you", repo = "demo/acme", pr = 142,
