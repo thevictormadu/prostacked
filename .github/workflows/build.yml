@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -15,6 +20,21 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.release_tag && '0' || '1' }}
+      - name: Check release tag and main branch ancestry
+        if: inputs.release_tag
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "::error::Expected a version tag like v0.3.0"
+            exit 1
+          }
+          git merge-base --is-ancestor HEAD origin/main || {
+            echo "::error::Release commits must already be on main"
+            exit 1
+          }
       - name: Make room for the Rider SDK
         # These preinstalled SDKs are unused by this JVM plugin build.
         run: |
@@ -31,6 +51,11 @@ jobs:
           # restoring/saving the previous multi-gigabyte Gradle cache.
           cache-disabled: true
       - run: ./gradlew test buildPlugin verifyPluginProjectConfiguration --console=plain --stacktrace
+      - name: Validate the packaged plugin ID, version and release notes
+        if: inputs.release_tag
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: python3 scripts/check-release.py "$TAG"
       - name: Verify plugin compatibility with Rider and IntelliJ IDEA
         run: ./gradlew verifyPlugin -PverifyBaseline=true --console=plain --stacktrace
       - name: Report disk usage

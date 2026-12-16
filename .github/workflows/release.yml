@@ -1,0 +1,75 @@
+name: JetBrains Marketplace release
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Dry run' || 'Submit to Marketplace' }} · ${{ inputs.tag || github.ref_name }}
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Expected version tag for the dry run (e.g. v0.3.0). No upload.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/build.yml
+    with:
+      release_tag: ${{ inputs.tag || github.ref_name }}
+
+  package:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-and-test-results
+          path: verified
+      - name: Check the verified archive and record its digest
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cd verified/distributions
+          zip="prostacked-${TAG#v}.zip"
+          unzip -tq "$zip"
+          sha256sum "$zip" | tee SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marketplace-${{ inputs.tag || github.ref_name }}
+          path: verified/distributions/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: jetbrains-marketplace
+    concurrency:
+      group: jetbrains-marketplace
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: marketplace-${{ github.ref_name }}
+      - run: sha256sum --check SHA256SUMS
+      - name: Submit verified ZIP to JetBrains Marketplace for Stable review
+        env:
+          MARKETPLACE_TOKEN: ${{ secrets.JETBRAINS_MARKETPLACE_TOKEN }}
+        run: |
+          if [[ -z "$MARKETPLACE_TOKEN" ]]; then
+            echo "::error::Set JETBRAINS_MARKETPLACE_TOKEN in the jetbrains-marketplace environment."
+            exit 1
+          fi
+          status=$(curl --silent --show-error --fail-with-body --output response.json \
+            --write-out '%{http_code}' --max-time 180 \
+            --header "Authorization: Bearer $MARKETPLACE_TOKEN" \
+            --form pluginId=37299 --form "file=@prostacked-${GITHUB_REF_NAME#v}.zip" \
+            https://plugins.jetbrains.com/api/updates/upload)
+          [[ "$status" == 2* ]]
+          echo "Submitted $GITHUB_REF_NAME for Marketplace review." >> "$GITHUB_STEP_SUMMARY"
