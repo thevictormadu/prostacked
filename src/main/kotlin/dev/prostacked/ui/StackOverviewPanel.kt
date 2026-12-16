@@ -27,6 +27,20 @@ internal fun WorkspaceState.stackBrowserUrl(): String? {
     return "$origin/stack/$number"
 }
 
+internal fun WorkspaceState.currentStackTracking(): StackTracking =
+    stackDetails?.takeIf { it.stack == stack && it.branch == branch && stackDetailsError == null }
+        ?.tracking ?: StackTracking.UNKNOWN
+
+internal fun WorkspaceState.canRegisterStack(): Boolean {
+    val target = stack ?: return false
+    return target.number != null && !target.locallyModified && !offline && !hasPausedStackRebase(this) &&
+        currentStackTracking() == StackTracking.MISSING && target.layers.any { it.branch == branch }
+}
+
+internal fun WorkspaceState.canOperateStack(): Boolean =
+    !busy && !offline && !hasPausedStackRebase(this) && stackDetails?.needsRepair != true &&
+        currentStackTracking() == StackTracking.TRACKED && stack?.layers?.any { it.branch == branch } == true
+
 internal fun WorkspaceState.stackCheckoutChoices(): List<StackLayer> {
     val current = stack ?: return emptyList()
     if (offline || hasPausedStackRebase(this) || current.layers.any { it.branch == branch }) return emptyList()
@@ -69,10 +83,13 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     }
     private val checkoutLink = ActionLink("Check out a layer…").apply {
         autoHideOnDisable = false
-        addActionListener { showCheckoutChoices() }
+        addActionListener {
+            if (service.state.canRegisterStack()) actions.checkoutStack() else showCheckoutChoices()
+        }
     }
+    private val checkoutMessage = JBLabel()
     private val checkoutBanner = ActionBanner().apply {
-        add(JBLabel("Check out a layer to use stack actions."))
+        add(checkoutMessage)
         add(checkoutLink, BorderLayout.SOUTH)
     }
     private val notice = ActionBanner()
@@ -144,7 +161,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private fun selected() = list.selectedValue?.takeUnless { it.base }?.branch
     private fun rebasePaused() = hasPausedStackRebase(service.state)
     private fun historyBlocked() = service.state.let { it.stackDetails?.stack == it.stack && it.stackDetails?.needsRepair == true }
-    private fun canOperate() = !historyBlocked() && !service.state.busy && !service.state.offline && !rebasePaused() && service.state.stack?.layers?.any { it.branch == service.state.branch } == true
+    private fun canOperate() = service.state.canOperateStack()
     init {
         val group = DefaultActionGroup()
         fun action(text: String, description: String, icon: Icon, enabled: () -> Boolean = { !service.state.busy }, run: (AnActionEvent) -> Unit) {
@@ -162,7 +179,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 override fun actionPerformed(e: AnActionEvent) = run(e)
             })
         }
-        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, { !service.state.busy && !rebasePaused() && !historyBlocked() }) { service.state.stack?.let(actions::add) }
+        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, ::canOperate) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
         action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate, ::showRebase)
@@ -251,7 +268,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 val current = service.state
                 if (canCheckout() && current.repository == state.repository && current.stack == state.stack &&
                     current.stackCheckoutChoices().any { it.branch == layer.branch && it.pr == layer.pr }) {
-                    service.checkoutLayer(layer)
+                    service.checkoutLayer(layer, trackStack = !service.demo && state.stack?.number != null && !state.stack.locallyModified)
                 }
             }
         })
@@ -322,6 +339,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 historyBlocked() -> service.stackActionUnavailable("Repair the stack history before rebasing.")
                 service.state.stackDetailsError != null -> service.stackActionUnavailable("Refresh stack details before rebasing.")
                 canOperate() -> actions.operation(stack, "rebase")
+                service.state.canRegisterStack() -> service.stackActionUnavailable("Check out the stack to set up local tracking before rebasing.")
                 else -> service.stackActionUnavailable("Check out a layer of this stack and retry the rebase.")
             }
         }
@@ -357,18 +375,26 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         continueRebase.isEnabled = !state.busy; abortRebase.isEnabled = !state.busy
         val firstBehind = details?.layers?.firstOrNull { it.needsRebase == true }
         val issues = details?.layers.orEmpty().mapNotNull { it.repairReason }
-        repairBanner.isVisible = issues.isNotEmpty() && !recovery.isVisible
+        repairBanner.isVisible = issues.isNotEmpty() && !recovery.isVisible && !state.canRegisterStack()
         if (repairBanner.isVisible) {
             repairMessage.text = issues.singleOrNull() ?: "${issues.size} layers have inconsistent ancestry. Review the affected branches before continuing."
             repairLink.isEnabled = !state.busy
         }
-        checkoutBanner.isVisible = !repairBanner.isVisible && state.stackCheckoutChoices().isNotEmpty()
+        val register = state.canRegisterStack()
+        checkoutMessage.text = if (register) "This stack isn't tracked locally." else "Check out a layer to use stack actions."
+        checkoutLink.text = if (register) "Check out stack…" else "Check out a layer…"
+        checkoutBanner.isVisible = register || (!repairBanner.isVisible && state.stackCheckoutChoices().isNotEmpty())
         checkoutLink.isEnabled = canCheckout()
         publishBanner.isVisible = !checkoutBanner.isVisible && stack.locallyModified && !repairBanner.isVisible && !recovery.isVisible
         pushLink.isEnabled = canOperate()
-        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (firstBehind != null || details?.warning != null)
-        note.text = details?.warning ?: firstBehind?.let { "${it.layer.branch} is behind ${it.effectiveBase ?: stack.base}." }
-        note.toolTipText = details?.warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
+        val warning = when (state.currentStackTracking()) {
+            StackTracking.DIFFERENT -> "Local stack differs from this view. Refresh the stack."
+            StackTracking.MISSING -> if (!register) "Local tracking is missing. Refresh the stack." else details?.warning
+            else -> details?.warning
+        }
+        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (warning != null || (!register && firstBehind != null))
+        note.text = warning ?: firstBehind?.let { "${it.layer.branch} is behind ${it.effectiveBase ?: stack.base}." }
+        note.toolTipText = warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
         rebaseLink.isVisible = !checkoutBanner.isVisible && !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
         toolbar.updateActionsAsync()
     }

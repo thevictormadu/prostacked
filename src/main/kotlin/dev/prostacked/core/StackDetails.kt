@@ -10,7 +10,8 @@ data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, 
     val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null,
     val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null)
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
-    val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null) {
+    val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null,
+    val tracking: StackTracking = StackTracking.UNKNOWN) {
     val needsRepair get() = layers.any { it.repairReason != null }
 }
 
@@ -127,8 +128,14 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val recovery = stackRebaseBranch(git, stack)
         val checked = if (recovery != null || layers.none { it.layer.branch in local }) layers
             else checkHistory(stack, layers, local)
-        return StackDetails(stack, checked, current, recovery != null,
-            response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" }, recovery)
+        val tracking = runCatching {
+            if (recovery == null && stack.layers.any { it.branch == current }) StackGateway(repo, runner, api).tracking(stack)
+            else StackTracking.UNKNOWN
+        }
+        token.check()
+        val warning = tracking.exceptionOrNull()?.let { "Could not verify local stack tracking: ${it.message}" }
+            ?: response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" }
+        return StackDetails(stack, checked, current, recovery != null, warning, recovery, tracking.getOrDefault(StackTracking.UNKNOWN))
     }
 
     private fun checkHistory(stack: PrStack, layers: List<StackLayerDetails>, local: Set<String>): List<StackLayerDetails> {

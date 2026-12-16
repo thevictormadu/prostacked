@@ -84,7 +84,7 @@ internal fun refreshedWorkspaceLists(
             cached?.copy(needsRebase = fresh.needsRebase, effectiveBase = fresh.effectiveBase, repairReason = fresh.repairReason, counts = fresh.counts ?: cached.counts)
                 ?: fresh
         })
-        next = next.copy(stack = details.stack, stackDetails = refreshed, stackDetailsError = null,
+        next = next.copy(stack = details.stack, branch = details.branch, stackDetails = refreshed, stackDetailsError = null,
             stackSelection = current.stackSelection?.takeIf { branch -> details.stack.layers.any { it.branch == branch } })
     }
     return next

@@ -54,6 +54,49 @@ class StackWorkflowTest {
         assertFails { validateStackPlan(git, "main", listOf("new-layer", "one")) }
         assertEquals(before, git.head()); assertEquals("main", git.branch())
     }
+    @Test fun `branch checkout alone does not enable writes and stack checkout verifies registration`() {
+        val git = repo()
+        git.git("switch", "one")
+        val repository = Repository(temp, "acme", "app")
+        val commands = mutableListOf<List<String>>()
+        val log = mutableListOf<String>()
+        var view = CommandResult(2, "", "× current branch one is not part of a stack")
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                             timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                if (arguments[1] == "api") return CommandResult(1, "", "unavailable")
+                commands.add(arguments)
+                if (arguments[2] == "view") return view
+                if (arguments == listOf("gh", "stack", "checkout", "4")) {
+                    view = CommandResult(0, """{"trunk":"main","branches":[{"name":"one"},{"name":"two"}]}""", "")
+                    onLine("Fetched stack")
+                }
+                return CommandResult(0, "", "")
+            }
+        }
+        val loader = StackDetailsLoader(repository, runner, Cancellation())
+        val gateway = StackGateway(repository, runner, GitHubGateway(temp, runner))
+        assertEquals(StackTracking.MISSING, loader.load(stack).tracking)
+        for (action in listOf("sync", "rebase")) {
+            assertFails { gateway.operation(action, Cancellation(), log::add, stack) }
+        }
+        assertFails { StackSubmission(repository, runner).submit(stack, mapOf("one" to true, "two" to true), Cancellation(), log::add) }
+        assertTrue(log.isEmpty())
+        assertTrue(commands.all { it[2] == "view" })
+        gateway.checkoutStack(stack, "one", Cancellation(), log::add)
+        assertEquals(listOf("$ gh stack checkout 4", "Fetched stack"), log)
+        assertEquals("view", commands.last()[2])
+        assertEquals(StackTracking.TRACKED, loader.load(stack).tracking)
+        assertEquals(StackTracking.DIFFERENT, gateway.tracking(stack.copy(base = "other")))
+        gateway.operation("sync", Cancellation(), log::add, stack)
+        assertEquals("$ gh stack sync --remote origin", log.last())
+        view = CommandResult(2, "", "unrelated CLI error")
+        val failed = loader.load(stack)
+        assertEquals(StackTracking.UNKNOWN, failed.tracking)
+        assertContains(failed.warning.orEmpty(), "unrelated CLI error")
+    }
+
     @Test fun `wrong local stack refuses writes and scoped rebase checks out selected layer`() {
         val git = repo(); git.git("switch", "two")
         val commands = mutableListOf<List<String>>()

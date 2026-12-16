@@ -7,6 +7,22 @@ import javax.swing.JComponent
 
 /** Stack writes are explicit toolbar actions; list/detail loading never changes branches. */
 internal class StackWorkspaceActions(private val service: WorkspaceService) {
+    fun checkoutStack() {
+        val state = service.state
+        val stack = state.stack ?: return
+        val repo = state.repository ?: return
+        if (!state.canRegisterStack() || state.busy) return
+        val message = "Fetch the layers of stack #${stack.number} and set up local tracking? GitHub CLI may switch branches."
+        if (!confirm(service.project, "Check out stack", message, "Check out stack")) return
+        if (service.state != state) return
+        saveWorkspaceDocuments()
+        service.stackTask("Check out stack", { token ->
+            service.stackGateway(repo).checkoutStack(stack, state.branch, token, service::message)
+        }, stack) {
+            if (service.state.repository == repo && service.state.stack == stack) service.refreshStackDetails(stack)
+        }
+    }
+
     fun create() = composer(null)
     fun add(stack: PrStack) = composer(stack)
     private fun composer(stack: PrStack?) {
@@ -206,7 +222,6 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         }
         saveWorkspaceDocuments()
         service.stackTask(title, { token ->
-            service.message(displayStackCommand(listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)))
             service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null, checkout)
         }, stack = stack) {
             if (action.startsWith("unstack")) service.forgetStack(stack)

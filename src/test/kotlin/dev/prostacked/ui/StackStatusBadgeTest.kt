@@ -9,6 +9,21 @@ class StackStatusBadgeTest {
     private fun pr(number: Int) = PullRequest(number, "PR", "", "me", if (number == 1) "one" else "two",
         "main", "head", "base", "open", false, "", "", "owner/repo")
 
+    @Test fun `stack actions require verified tracking for this checkout`() {
+        val details = StackDetails(stack, emptyList(), "one", tracking = StackTracking.MISSING)
+        val state = WorkspaceState(stack = stack, branch = "one", stackDetails = details)
+        assertTrue(state.canRegisterStack())
+        assertFalse(state.canOperateStack())
+        assertFalse(state.copy(offline = true).canRegisterStack())
+        assertFalse(state.copy(stackDetails = details.copy(rebaseInProgress = true)).canRegisterStack())
+        assertFalse(state.copy(stackDetails = details.copy(tracking = StackTracking.DIFFERENT)).canRegisterStack())
+        val tracked = state.copy(stackDetails = details.copy(tracking = StackTracking.TRACKED))
+        assertTrue(tracked.canOperateStack())
+        assertFalse(tracked.canRegisterStack())
+        assertFalse(tracked.copy(branch = "two").canOperateStack())
+        assertFalse(tracked.copy(stackDetailsError = "refresh failed").canOperateStack())
+    }
+
     @Test fun `checkout prompt offers active layers only when outside the stack`() {
         val state = WorkspaceState(stack = stack, branch = "main")
         assertEquals(listOf("two", "one"), state.stackCheckoutChoices().map { it.branch })

@@ -567,7 +567,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             val details = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
                 val pr = state.pulls.firstOrNull { it.number == layer.pr }
                 StackLayerDetails(layer, pr?.draft, 12 + index * 9, index, pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1))
-            }, state.branch, rebaseInProgress = stack == DemoData.pausedStack && demoRecoveryPaused,
+            }, state.branch, tracking = StackTracking.TRACKED, rebaseInProgress = stack == DemoData.pausedStack && demoRecoveryPaused,
                 pausedBranch = "demo/rebase-recovery".takeIf { stack == DemoData.pausedStack && demoRecoveryPaused })
             change { it.copy(stackDetails = details, stackDetailsError = null) }; return
         }
@@ -575,7 +575,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         runTask("Loading stack details", false, { token -> StackDetailsLoader(repo, runner, token).load(stack) },
             failed = { error -> if (state.stack?.let { sameStack(it, stack) } == true) change { it.copy(stackDetailsError = error.message) } }) { details ->
             if (state.repository == repo && state.stack?.let { sameStack(it, stack) } == true)
-                change { it.copy(stack = stack, stackDetails = details, stackDetailsError = null) }
+                change { it.copy(stack = stack, branch = details.branch, stackDetails = details, stackDetailsError = null) }
         }
     }
     fun forgetStack(stack: PrStack) {
@@ -692,7 +692,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }
     }
 
-    fun checkoutLayer(layer: StackLayer) {
+    fun checkoutLayer(layer: StackLayer, trackStack: Boolean = false) {
         val repo = state.repository ?: return
         val stack = state.stack ?: return
         val account = state.account
@@ -711,6 +711,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     if (runCatching { workspace.branch() }.getOrNull() != layer.branch) {
                         check(!stackRebaseInProgress(workspace, stack)) { "Continue or abort the paused stack rebase before checking out a branch." }
                         when {
+                            trackStack -> stackGateway(repo).checkout(layer, token)
                             layer.branch in workspace.branches() -> workspace.checkoutBranch(layer.branch)
                             layer.pr != null -> workspace.checkout(github(repo).pull(repo, layer.pr), repo, token)
                             else -> stackGateway(repo).checkout(layer, token)
@@ -729,7 +730,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }
 
         if (!current()) return
-        if (confirm(project, "Checkout branch", "Check out ${layer.branch} in the current working tree?", "Checkout here")) checkout()
+        val prompt = if (trackStack) "Check out ${layer.branch} and set up local tracking for stack #${stack.number}?"
+            else "Check out ${layer.branch} in the current working tree?"
+        if (confirm(project, "Checkout branch", prompt, "Checkout here")) checkout()
     }
     fun backToPullRequests() {
         if (state.openingPr != null && state.busy) cancel()

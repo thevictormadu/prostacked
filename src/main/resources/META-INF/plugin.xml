@@ -41,7 +41,7 @@
   <change-notes><![CDATA[
     <p>The plugin now appears as <b>ProStacked - GitHub PRs, Stacks &amp; AI Review</b> in the plugin manager. The IDE tool window is still called ProStacked.</p>
     <ul>
-      <li>Check out a layer from the stack banner to enable stack actions.</li>
+      <li>Check out a stack from the banner when GitHub CLI is missing local tracking, even if a layer is already checked out.</li>
       <li>Rebase warnings now follow the pull request's current base after lower layers merge.</li>
     </ul>
   ]]></change-notes>
