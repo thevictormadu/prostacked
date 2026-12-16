@@ -81,7 +81,7 @@ internal fun refreshedWorkspaceLists(
         val previous = current.stackDetails?.takeIf { details.warning != null && it.stack == details.stack }
         val refreshed = if (previous == null) details else details.copy(layers = details.layers.map { fresh ->
             val cached = previous.layers.firstOrNull { it.layer.branch == fresh.layer.branch && it.layer.pr == fresh.layer.pr }
-            cached?.copy(needsRebase = fresh.needsRebase, repairReason = fresh.repairReason, counts = fresh.counts ?: cached.counts)
+            cached?.copy(needsRebase = fresh.needsRebase, effectiveBase = fresh.effectiveBase, repairReason = fresh.repairReason, counts = fresh.counts ?: cached.counts)
                 ?: fresh
         })
         next = next.copy(stack = details.stack, stackDetails = refreshed, stackDetailsError = null,

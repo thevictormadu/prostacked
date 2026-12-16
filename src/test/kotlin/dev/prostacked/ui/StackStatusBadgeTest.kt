@@ -9,6 +9,17 @@ class StackStatusBadgeTest {
     private fun pr(number: Int) = PullRequest(number, "PR", "", "me", if (number == 1) "one" else "two",
         "main", "head", "base", "open", false, "", "", "owner/repo")
 
+    @Test fun `checkout prompt offers active layers only when outside the stack`() {
+        val state = WorkspaceState(stack = stack, branch = "main")
+        assertEquals(listOf("two", "one"), state.stackCheckoutChoices().map { it.branch })
+        assertTrue(state.copy(branch = "one").stackCheckoutChoices().isEmpty())
+        assertTrue(state.copy(offline = true).stackCheckoutChoices().isEmpty())
+        val rows = listOf(StackLayerDetails(stack.layers.first().copy(state = "merged")), StackLayerDetails(stack.layers.last()))
+        val details = StackDetails(stack, rows, "other")
+        assertEquals("two", state.copy(branch = "other", stackDetails = details).stackCheckoutChoices().single().branch)
+        assertTrue(state.copy(stackDetails = details.copy(rebaseInProgress = true)).stackCheckoutChoices().isEmpty())
+    }
+
     @Test fun `only the highest priority badge is shown with affected layers`() {
         val checks = pr(1).copy(checksStatus = "FAILURE")
         val review = pr(2).copy(reviewDecision = "CHANGES_REQUESTED", mergeable = "behind")

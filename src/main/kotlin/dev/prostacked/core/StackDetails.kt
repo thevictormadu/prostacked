@@ -8,7 +8,7 @@ import java.time.Duration
 data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, val additions: Int? = null,
     val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null,
     val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null,
-    val onlyOptionalCheckIssues: Boolean = false)
+    val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null)
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
     val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null) {
     val needsRepair get() = layers.any { it.repairReason != null }
@@ -77,7 +77,7 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val api = GitHubGateway(repo.root, runner)
         val response = runCatching {
             if (numbers.isEmpty()) objectOf() else {
-                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft headRefOid mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
+                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft baseRefName headRefOid mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
                 api.graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
                     objectOf("owner" to repo.owner, "name" to repo.name)).child("repository")
             }
@@ -86,16 +86,27 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val optional = response.getOrNull()?.let { result ->
             api.optionalCheckIssues(repo, numbers.associateWith { result.child("pr$it") })
         }.orEmpty()
-        val layers = stack.layers.mapIndexed { index, layer ->
+        var previousActive = stack.base
+        val layers = stack.layers.map { layer ->
             val pr = layer.pr?.let { response.getOrNull()?.child("pr$it") }?.takeIf { it.has("state") }
-            val parent = if (index == 0) stack.base else stack.layers[index - 1].branch
-            val needsRebase = if (layer.branch !in local || parent !in local || layer.state == "merged") null else {
-                val localCheck = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", "refs/heads/$parent", "refs/heads/${layer.branch}"))
-                if (localCheck.code !in 0..1) null else {
-                    val remoteBase = "refs/remotes/${repo.remote}/${stack.base}"
-                    val remoteBehind = index == 0 && runner.run(repo.root, listOf("git", "show-ref", "--verify", "--quiet", remoteBase)).code == 0 &&
-                        runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", remoteBase, "refs/heads/${layer.branch}")).code == 1
-                    localCheck.code == 1 || remoteBehind
+            val state = pr?.str("state")?.lowercase() ?: layer.state
+            val merged = state.equals("merged", true)
+            // A squash merge leaves the old head outside the retargeted PR's history.
+            // Unpublished stack edits still follow the local dependency order.
+            val parent = pr?.str("baseRefName")?.takeIf { it.isNotBlank() && !stack.locallyModified } ?: previousActive
+            if (!merged) previousActive = layer.branch
+            val needsRebase = if (merged || layer.branch !in local) null else {
+                val bases = buildList {
+                    if (parent in local) add("refs/heads/$parent")
+                    if (parent == stack.base) add("refs/remotes/${repo.remote}/$parent")
+                }
+                val checks = bases.map { ref ->
+                    runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", ref, "refs/heads/${layer.branch}")).code
+                }
+                when {
+                    1 in checks -> true
+                    0 in checks -> false
+                    else -> null
                 }
             }
             val stats = if (pr != null) pr.int("additions") to pr.int("deletions") else if (layer.branch in local && parent in local) {
@@ -107,10 +118,10 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
             }.getOrNull() else null
             val counts = localCounts ?: if (pr != null && pr.has("changedFiles") && pr.child("commits").has("totalCount"))
                 StackLayerCounts(pr.int("changedFiles"), pr.child("commits").int("totalCount")) else null
-            StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = pr?.str("state")?.lowercase() ?: layer.state),
+            StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = state),
                 pr?.bool("isDraft"), stats?.first, stats?.second,
                 pr?.rollup()?.str("state").orEmpty(), needsRebase, counts,
-                pr?.str("mergeStateStatus").orEmpty(), pr?.str("reviewDecision").orEmpty(), onlyOptionalCheckIssues = layer.pr in optional)
+                pr?.str("mergeStateStatus").orEmpty(), pr?.str("reviewDecision").orEmpty(), onlyOptionalCheckIssues = layer.pr in optional, effectiveBase = parent)
         }
         token.check()
         val recovery = stackRebaseBranch(git, stack)
@@ -125,7 +136,7 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val trunk = if (stack.base in local) "refs/heads/${stack.base}" else "refs/remotes/${repo.remote}/${stack.base}"
         return layers.mapIndexed { index, row ->
             val name = row.layer.branch
-            val parent = layers.getOrNull(index - 1)?.layer
+            val parent = layers.subList(0, index).lastOrNull { it.layer.branch == row.effectiveBase }?.layer
             val reason = when {
                 row.layer.state.equals("merged", true) -> return@mapIndexed row.copy(needsRebase = null)
                 name in broken -> "$name no longer contains its recorded base."

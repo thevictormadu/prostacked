@@ -27,6 +27,14 @@ internal fun WorkspaceState.stackBrowserUrl(): String? {
     return "$origin/stack/$number"
 }
 
+internal fun WorkspaceState.stackCheckoutChoices(): List<StackLayer> {
+    val current = stack ?: return emptyList()
+    if (offline || hasPausedStackRebase(this) || current.layers.any { it.branch == branch }) return emptyList()
+    val details = stackDetails?.takeIf { it.stack == current }
+    val layers = details?.layers?.map { it.layer } ?: current.layers
+    return layers.asReversed().filterNot { it.state.equals("merged", true) || it.state.equals("closed", true) }
+}
+
 internal class StackOverviewPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
     private val actions = StackWorkspaceActions(service)
     private var pendingSelection: String? = null
@@ -58,6 +66,14 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private val publishBanner = ActionBanner().apply {
         add(JBLabel("Stack changes are local. Review them before publishing."))
         add(pushLink, BorderLayout.SOUTH)
+    }
+    private val checkoutLink = ActionLink("Check out a layer…").apply {
+        autoHideOnDisable = false
+        addActionListener { showCheckoutChoices() }
+    }
+    private val checkoutBanner = ActionBanner().apply {
+        add(JBLabel("Check out a layer to use stack actions."))
+        add(checkoutLink, BorderLayout.SOUTH)
     }
     private val notice = ActionBanner()
     private val note = JBLabel()
@@ -166,7 +182,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                     }, BorderLayout.WEST)
                     add(summary.apply { horizontalAlignment = SwingConstants.RIGHT })
                 })
-                add(progressRow); add(recovery); add(repairBanner); add(notice); add(publishBanner)
+                add(progressRow); add(recovery); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
@@ -219,6 +235,29 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     }
 
     private fun popup(event: AnActionEvent, title: String, vararg sections: List<MenuItem>) {
+        val anchor = (event.inputEvent?.component as? JComponent)
+            ?.takeIf { it.isShowing && SwingUtilities.isDescendingFrom(it, toolbar.component) }
+            ?: toolbar.component
+        popup(anchor, title, *sections)
+    }
+
+    private fun showCheckoutChoices() {
+        val state = service.state
+        val layers = state.stackCheckoutChoices()
+        if (!canCheckout() || layers.isEmpty()) return
+        popup(checkoutLink, "Check out a layer", layers.map { layer ->
+            val label = layer.pr?.let { "#$it  ${layer.branch}" } ?: layer.branch
+            MenuItem(label, true) {
+                val current = service.state
+                if (canCheckout() && current.repository == state.repository && current.stack == state.stack &&
+                    current.stackCheckoutChoices().any { it.branch == layer.branch && it.pr == layer.pr }) {
+                    service.checkoutLayer(layer)
+                }
+            }
+        })
+    }
+
+    private fun popup(anchor: JComponent, title: String, vararg sections: List<MenuItem>) {
         val group = DefaultActionGroup()
         sections.forEachIndexed { index, section ->
             if (index > 0) group.addSeparator()
@@ -230,9 +269,6 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 })
             }
         }
-        val anchor = (event.inputEvent?.component as? JComponent)
-            ?.takeIf { it.isShowing && SwingUtilities.isDescendingFrom(it, toolbar.component) }
-            ?: toolbar.component
         JBPopupFactory.getInstance().createActionGroupPopup(title, group, DataManager.getInstance().getDataContext(this),
             JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true).showUnderneathOf(anchor)
     }
@@ -326,13 +362,14 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             repairMessage.text = issues.singleOrNull() ?: "${issues.size} layers have inconsistent ancestry. Review the affected branches before continuing."
             repairLink.isEnabled = !state.busy
         }
-        publishBanner.isVisible = stack.locallyModified && !repairBanner.isVisible && !recovery.isVisible
+        checkoutBanner.isVisible = !repairBanner.isVisible && state.stackCheckoutChoices().isNotEmpty()
+        checkoutLink.isEnabled = canCheckout()
+        publishBanner.isVisible = !checkoutBanner.isVisible && stack.locallyModified && !repairBanner.isVisible && !recovery.isVisible
         pushLink.isEnabled = canOperate()
         notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (firstBehind != null || details?.warning != null)
-        val parent = firstBehind?.let { val i = stack.layers.indexOfFirst { layer -> layer.branch == it.layer.branch }; if (i <= 0) stack.base else stack.layers[i - 1].branch }
-        note.text = details?.warning ?: firstBehind?.let { "${it.layer.branch} is behind $parent." }
+        note.text = details?.warning ?: firstBehind?.let { "${it.layer.branch} is behind ${it.effectiveBase ?: stack.base}." }
         note.toolTipText = details?.warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
-        rebaseLink.isVisible = !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
+        rebaseLink.isVisible = !checkoutBanner.isVisible && !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
         toolbar.updateActionsAsync()
     }
     override fun dispose() { unsubscribe() }

@@ -92,6 +92,46 @@ class StackWorkflowTest {
         assertEquals("main", git.branch()); assertEquals(before, git.head()); assertFalse(git.dirty())
         assertTrue(commands.all { it.take(2) == listOf("gh", "api") && "graphql" in it })
     }
+    @Test fun `retargeted PR follows main after squash merge and detects later remote advances`() {
+        val git = repo()
+        git.git("switch", "one")
+        Files.writeString(temp.resolve("file.txt"), "parent")
+        git.git("add", ".")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "parent")
+        git.git("switch", "main")
+        git.git("merge", "--squash", "one")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "squashed parent")
+        git.git("switch", "-C", "two", "main")
+        git.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "child")
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                             timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                return CommandResult(0, """{"data":{"repository":{
+                    "pr1":{"state":"MERGED","baseRefName":"main"},
+                    "pr2":{"state":"OPEN","baseRefName":"main"}
+                }}}""", "")
+            }
+        }
+        val repo = Repository(temp, "acme", "app")
+        val loader = StackDetailsLoader(repo, runner, Cancellation())
+        val details = loader.load(stack)
+        assertNull(details.layers.first().needsRebase)
+        val child = details.layers.last()
+        assertEquals("main", child.effectiveBase)
+        assertEquals(false, child.needsRebase)
+        assertEquals(1, child.counts?.commits)
+        assertFalse(details.needsRepair)
+
+        val cached = stack.copy(layers = details.layers.map { it.layer })
+        val offline = StackDetailsLoader(repo, fake(), Cancellation())
+        assertEquals(false, offline.load(cached).layers.last().needsRebase)
+        git.git("switch", "-c", "advanced", "main")
+        git.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "new trunk")
+        git.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        assertEquals(true, loader.load(stack).layers.last().needsRebase)
+    }
+
     @Test fun `PR metadata is fetched in one batch with independent draft and check states`() {
         repo()
         var requests = 0
@@ -99,16 +139,18 @@ class StackWorkflowTest {
             override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
                 if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
                 requests++
+                assertTrue(input.orEmpty().contains("baseRefName"))
                 assertTrue(input.orEmpty().contains("pr1:pullRequest(number:1)"))
                 assertTrue(input.orEmpty().contains("pr2:pullRequest(number:2)"))
                 return CommandResult(0, """{"data":{"repository":{
                   "pr1":{"title":"First","state":"OPEN","isDraft":true,"additions":5,"deletions":2,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}},
-                  "pr2":{"title":"Second","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
+                  "pr2":{"title":"Second","baseRefName":"main","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
                 }}}""", "")
             }
         }
         val details = StackDetailsLoader(Repository(temp, "acme", "app"), runner, Cancellation()).load(stack)
         assertEquals(1, requests); assertNull(details.warning)
+        assertEquals("main", details.layers.last().effectiveBase)
         assertEquals(listOf(true, false), details.layers.map { it.draft })
         assertEquals(listOf("FAILURE", "SUCCESS"), details.layers.map { it.checks })
         assertEquals(listOf(5, 8), details.layers.map { it.additions })
