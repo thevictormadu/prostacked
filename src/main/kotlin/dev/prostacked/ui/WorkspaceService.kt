@@ -34,6 +34,7 @@ internal data class WorkspaceState(
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
     val showChecks: Boolean = false, val reviewDetails: Boolean = false, val selectedDiffPath: String? = null, val creatingPr: Boolean = false,
     val discussionDraft: String? = null, val showDrafts: Boolean = false, val stackOrigin: PrStack? = null, val stackSelection: String? = null,
+    val inspection: CommitInspection? = null,
     val reviewCommentTarget: ReviewCommentTarget? = null,
     val aiReviewRunning: Boolean = false, val activeAiProvider: AiProvider? = null,
     val openingPr: PullRequest? = null,
@@ -127,7 +128,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     private fun edt(block: () -> Unit) { if (disposed) return; if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!disposed && !project.isDisposed) block() } }
     fun change(transform: (WorkspaceState) -> WorkspaceState): Unit = edt {
         val previous = state
-        state = transform(previous)
+        state = transform(previous).validateInspection(previous)
         if (home != null && state.repository == home.state.repository && state.account == home.state.account) {
             val next = home.state.withRepositoryChanges(previous, state)
             if (next != home.state) home.change { next }
@@ -191,7 +192,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 StackFeedbackKind.INFORMATION -> NotificationType.INFORMATION
                 StackFeedbackKind.WARNING -> NotificationType.WARNING
                 StackFeedbackKind.ERROR -> NotificationType.ERROR
-            }, "View details") { showText(project, feedback.title, feedback.detail + "\n\n" + feedback.output) }
+            }, "View details") { showText(project, feedback.title, listOf(feedback.detail, feedback.output).filter(String::isNotBlank).joinToString("\n\n")) }
     }
     fun stackActionUnavailable(detail: String) = reportStackFeedback(StackOperationFeedback(
         "Stack action unavailable", detail, StackFeedbackKind.WARNING,
@@ -211,13 +212,13 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 if (!demo && needsStackCli && repo != null) check(stackGateway(repo).available()) {
                     "Stack authoring needs the gh-stack extension. Run gh extension install github/gh-stack, then retry this action."
                 }
-                runner.withStderr({ terminal?.append(it) }) { work(token) }
+                runner.withStackLog({ terminal?.append(it) }) { work(token) }
             } finally {
                 paused = !demo && repo != null && stack != null && runCatching { stackRebaseInProgress(git(repo), stack) }.getOrDefault(false)
             }
         }, notifyOutcome = false, failed = { error ->
             val feedback = stackFailureFeedback(label, error, paused).copy(repository = repo?.slug.orEmpty(), stack = stack)
-            terminal?.finish("${feedback.title}\n${feedback.detail}\n${feedback.output}")
+            terminal?.finish(feedback)
             stackTerminal = null
             reportStackFeedback(feedback)
             if (state.repository == repo) state.stack?.let(::refreshStackDetails)
@@ -225,7 +226,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             val feedback = if (value is StackSubmissionResult) stackSubmissionFeedback(value, paused)
                 else if (value is StackRemovalResult) stackRemovalFeedback(value)
                 else stackSuccessFeedback(label, (value as? String).orEmpty(), paused)
-            terminal?.finish("${feedback.title}\n${feedback.detail}\n${feedback.output}")
+            terminal?.finish(feedback)
             stackTerminal = null
             reportStackFeedback(feedback.copy(repository = repo?.slug.orEmpty(), stack = stack))
             done(value)
@@ -604,6 +605,15 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         (windows.getToolWindow("Commit") ?: windows.getToolWindow("Version Control"))?.activate(null)
     }
 
+    private fun showCheckoutBlocked(error: Throwable, retry: () -> Unit) {
+        if (error is java.util.concurrent.CancellationException || error is ProcessCanceledException) return
+        when (com.intellij.openapi.ui.Messages.showDialog(project, error.message.orEmpty(), "Checkout blocked",
+            arrayOf("Open local changes", "Retry checkout", "Cancel"), 2, null)) {
+            0 -> openLocalChanges()
+            1 -> SwingUtilities.invokeLater(retry)
+        }
+    }
+
     fun refreshWorktrees() {
         val repo = state.repository ?: return
         if (demo) return
@@ -638,13 +648,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     git(repo).requirePublishedCheckout(pr)
                 }
             }, notifyOutcome = false, failed = { error ->
-                if (current() && error !is java.util.concurrent.CancellationException) {
-                    when (com.intellij.openapi.ui.Messages.showDialog(project, error.message.orEmpty(), "Checkout blocked",
-                        arrayOf("Open local changes", "Retry checkout", "Cancel"), 2, null)) {
-                        0 -> openLocalChanges()
-                        1 -> SwingUtilities.invokeLater { withReviewCheckout(action, needsAi, provider, proceed) }
-                    }
-                }
+                if (current()) showCheckoutBlocked(error) { withReviewCheckout(action, needsAi, provider, proceed) }
             }) {
                 if (current()) { change { it.copy(branch = pr.head) }; proceed() }
             }
@@ -690,18 +694,42 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
 
     fun checkoutLayer(layer: StackLayer) {
         val repo = state.repository ?: return
-        if (!demo) saveWorkspaceDocuments()
-        stackTask("Checking out ${layer.branch}", { token ->
-            if (demo) layer.branch else {
-                if (layer.branch in git(repo).branches()) git(repo).checkoutBranch(layer.branch)
-                else if (layer.pr != null) git(repo).checkout(github(repo).pull(repo, layer.pr), repo, token)
-                else stackGateway(repo).checkout(layer, token)
-                git(repo).branch()
+        val stack = state.stack ?: return
+        val account = state.account
+        fun current() = !disposed && state.repository == repo && state.account == account &&
+            state.stack == stack && !state.busy && !state.offline && checkoutAvailable() && !hasPausedStackRebase(state)
+
+        fun checkout() {
+            if (!current()) return
+            if (!demo) saveWorkspaceDocuments()
+            runTask("Checking out ${layer.branch}", false, { token ->
+                if (demo) layer.branch else {
+                    check(!StackModification(repo, runner).interrupted()) {
+                        "Restore the interrupted modification from More stack actions before checking out a branch."
+                    }
+                    val workspace = git(repo)
+                    if (runCatching { workspace.branch() }.getOrNull() != layer.branch) {
+                        check(!stackRebaseInProgress(workspace, stack)) { "Continue or abort the paused stack rebase before checking out a branch." }
+                        when {
+                            layer.branch in workspace.branches() -> workspace.checkoutBranch(layer.branch)
+                            layer.pr != null -> workspace.checkout(github(repo).pull(repo, layer.pr), repo, token)
+                            else -> stackGateway(repo).checkout(layer, token)
+                        }
+                    }
+                    workspace.branch()
+                }
+            }, notifyOutcome = false, failed = { error ->
+                if (current()) showCheckoutBlocked(error, ::checkout)
+            }) { branch ->
+                if (current()) {
+                    change { it.copy(branch = branch, message = "Checked out $branch.") }
+                    refreshStackDetails(stack)
+                }
             }
-        }, needsStackCli = false) { branch ->
-            change { it.copy(branch = branch, message = "Checked out $branch.") }
-            state.stack?.let(::refreshStackDetails)
         }
+
+        if (!current()) return
+        if (confirm(project, "Checkout branch", "Check out ${layer.branch} in the current working tree?", "Checkout here")) checkout()
     }
     fun backToPullRequests() {
         if (state.openingPr != null && state.busy) cancel()
@@ -801,11 +829,32 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (file == null) { message("${current.path} is no longer in this PR's changed files."); return }
         openDiff(file, focus = true, target = reviewCommentTarget(snapshot, current))
     }
+    fun switchComparison(preview: CreationDiffPreview?) {
+        change { it.switchComparison(preview) }
+        openTab(ReviewTabKind.DIFF, false)
+    }
+
+    fun selectDiffPath(path: String) {
+        val history = state.inspection
+        if (history == null) {
+            progress.update(session()) { it.copy(file = path) }
+            change { it.copy(selectedDiffPath = path, reviewCommentTarget = null) }
+        } else if (history.preview.files.any { it.path == path }) {
+            change { it.copy(inspection = history.copy(path = path)) }
+        }
+    }
+
+    fun openDisplayedDiff(file: ChangedFile, focus: Boolean) {
+        if (state.inspection == null) return openDiff(file, focus)
+        selectDiffPath(file.path)
+        openTab(ReviewTabKind.DIFF, focus)
+    }
+
     fun openDiff(file: ChangedFile, focus: Boolean = false, target: ReviewCommentTarget? = null) {
         val snapshot = state.snapshot ?: return
         if (snapshot.files.none { it.path == file.path }) return
         progress.update(session()) { it.copy(file = file.path) }
-        change { it.copy(selectedDiffPath = file.path, reviewDetails = true, reviewCommentTarget = target) }
+        change { it.copy(inspection = null, selectedDiffPath = file.path, reviewDetails = true, reviewCommentTarget = target) }
         openTab(ReviewTabKind.DIFF, focus)
     }
     private fun openTab(kind: ReviewTabKind, focus: Boolean = true) = edt {
@@ -828,17 +877,17 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             if (isActive) edt { done(result) }
         }
     }
-    fun diffContents(repo: Repository, snapshot: ReviewSnapshot, file: ChangedFile): Pair<String, String> {
-        val name = key(Path.of("${repo.slug}/${snapshot.pr.baseSha}/${snapshot.pr.headSha}/${file.path}"))
+    fun diffContents(repo: Repository, snapshot: ReviewSnapshot, file: ChangedFile,
+                     preview: CreationDiffPreview? = null): Pair<String, String> {
+        val comparison = preview ?: CreationDiffPreview(snapshot.pr.baseSha, snapshot.pr.headSha, snapshot.files)
+        val name = key(Path.of("${repo.slug}/${comparison.beforeSha}/${comparison.afterSha}/${file.path}"))
         val path = dataDir.resolve("contents/$name.json")
         if (Files.exists(path)) {
             val content = com.google.gson.JsonParser.parseString(Files.readString(path)).obj()
             return content.str("before") to content.str("after")
         }
         check(!state.offline) { "This file was not cached. Reconnect to load its published diff." }
-        val api = github(repo)
-        val before = if (file.status == "added") "" else api.content(repo, file.previousPath ?: file.path, snapshot.pr.baseSha)
-        val after = if (file.status == "removed") "" else api.content(repo, file.path, snapshot.pr.headSha)
+        val (before, after) = PullRequestCommits(github(repo), repo).content(comparison, file)
         Files.createDirectories(path.parent)
         Files.writeString(path, json.toJson(objectOf("before" to before, "after" to after)))
         return before to after

@@ -29,7 +29,8 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             }, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         val layers = JPanel(VerticalLayout(0)).apply { isOpaque = false }
-        details.layers.asReversed().forEachIndexed { index, detail ->
+        stackDisplayRows(details.stack, details, details.branch).dropLast(1).forEachIndexed { index, row ->
+            val detail = requireNotNull(row.details)
             val layer = detail.layer
             val checkbox = if (canSetStackReadiness(layer)) JCheckBox("Ready for review", layer.pr != null && detail.draft == false).apply {
                 isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -39,7 +40,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             }.also { readyControls[layer.branch] = it } else null
             layers.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                 isOpaque = false; preferredSize = JBUI.size(500, 80)
-                add(node(first = index == 0, last = false, badge = detail.badgeState()), BorderLayout.WEST)
+                add(node(first = index == 0, last = false, badge = row.badge), BorderLayout.WEST)
                 add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                     isOpaque = false; border = JBUI.Borders.empty(5, 0, 6, 0)
                     add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -51,8 +52,12 @@ internal class StackPushPanel(private val repo: Repository, private val details:
                                 isOpaque = false
                                 layer.pr?.let { add(JBLabel("#$it").apply { foreground = UIUtil.getContextHelpForeground() }) }
                                 add(PullRequestStateBadge().apply {
-                                    setState(when { !canSetStackReadiness(layer) -> layer.state; layer.pr == null -> "new PR"; detail.draft == true -> "draft"; detail.draft == null -> "unknown"; else -> detail.badgeState() }, UIManager.getFont("Label.font"))
-                                    if (detail.badgeState() == "not ready") toolTipText = detail.mergeBlocker()
+                                    setState(when { !canSetStackReadiness(layer) -> layer.state; layer.pr == null -> "new PR"; detail.draft == true -> "draft"; detail.draft == null -> "unknown"; else -> row.badge }, UIManager.getFont("Label.font"))
+                                    toolTipText = row.downstackBlocker ?: when (row.badge) {
+                                        "not ready" -> detail.mergeBlocker()
+                                        "unstable" -> UNSTABLE_HINT
+                                        else -> null
+                                    }
                                 })
                             }, BorderLayout.EAST)
                         })

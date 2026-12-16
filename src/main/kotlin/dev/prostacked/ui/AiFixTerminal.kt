@@ -80,5 +80,5 @@ internal fun fixSessionCommand(command: AiTerminalCommand, shell: List<String>):
         .map { com.intellij.util.PathUtil.getJarPathForClass(it) }.distinct().joinToString(File.pathSeparator)
     val launcher = listOf(java.toString(), "-cp", classpath, FixSession::class.java.name, receipt.toString())
     if (windows) return launcher + shell.size.toString() + shell + command.arguments
-    return unixTerminalCommand(launcher + "0" + command.arguments, shell)
+    return unixInteractiveAiCommand(launcher + "0" + command.arguments, shell)
 }

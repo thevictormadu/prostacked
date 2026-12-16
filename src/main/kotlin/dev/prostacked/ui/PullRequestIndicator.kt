@@ -4,6 +4,7 @@ import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PullRequest
 import dev.prostacked.core.mergeBlockedReason
+import dev.prostacked.core.optionalCheckMessage
 import java.awt.*
 import java.awt.geom.Path2D
 import javax.swing.Icon
@@ -12,6 +13,9 @@ internal data class PullIndicator(val kind: MergeIndicator, val explanation: Str
 
 internal fun PullRequest.indicator(): PullIndicator? {
     if (state != "open") return null
+    if (displayState() == "unstable") return PullIndicator(MergeIndicator.READY, UNSTABLE_HINT)
+    if (onlyOptionalCheckIssues && mergeBlockedReason() == null)
+        return PullIndicator(MergeIndicator.READY, "Ready to merge · ${checksStatus.optionalCheckMessage()}")
     val problems = buildList {
         if (mergeable in setOf("dirty", "conflicting")) add("Merge conflicts with $base")
         if (checksStatus in setOf("FAILURE", "ERROR")) add("Checks are failing")

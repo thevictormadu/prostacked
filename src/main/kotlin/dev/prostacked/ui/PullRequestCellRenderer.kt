@@ -59,7 +59,7 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
         readiness.isVisible = indicator != null
         readiness.icon = indicator?.kind
         readiness.toolTipText = indicator?.explanation
-        badge.setState(if (pr.state == "open" && pr.draft) "draft" else pr.state, list.font)
+        badge.setPullRequest(pr, list.font)
         val count = pr.commentCount?.let { "$it total PR comments (discussion and inline review comments)" } ?: "comment count unavailable"
         // In a JPanel subclass, Kotlin's property resolves to the nullable protected field.
         // Call the getter explicitly so Swing creates the accessibility context on first paint.

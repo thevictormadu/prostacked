@@ -19,7 +19,7 @@ internal fun stackSuccessFeedback(label: String, output: String, paused: Boolean
     val title = operationCompletionTitle(label) ?: "$label finished"
     val detail = when (label) {
         "Merging stack" -> "The merge request was submitted. GitHub may merge immediately or queue it; refresh to check each layer."
-        "Push stack" -> "The push command finished. Review the CLI output below for updates or skipped layers."
+        "Push stack" -> "The push command finished. Review the CLI output for updates or skipped layers."
         "Sync stack" -> "The sync command finished. Review the CLI output and refreshed layers for the result."
         "Unstack locally and on GitHub" -> "The unstack command finished. Branches and pull requests are kept; GitHub may retain merged or queued PRs in their stack."
         "Remove local stack tracking" -> "Local stack tracking was removed. Branches, commits, and the GitHub stack are kept."
@@ -49,7 +49,7 @@ internal fun stackFailureFeedback(label: String, error: Throwable, paused: Boole
         paused || error is StackCommandDeclined -> StackFeedbackKind.WARNING
         cancelled -> StackFeedbackKind.INFORMATION
         else -> StackFeedbackKind.ERROR
-    }, error.message.orEmpty(), paused)
+    }, rebasePaused = paused)
 }
 
 internal fun hasPausedStackRebase(state: WorkspaceState): Boolean {

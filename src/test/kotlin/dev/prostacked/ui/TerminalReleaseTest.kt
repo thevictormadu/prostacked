@@ -37,14 +37,4 @@ class TerminalReleaseTest {
         } finally { process.destroy() }
     }
 
-    @Test fun `stack output drains before shell receives input`() {
-        assumeTrue(Files.isExecutable(Path.of("/bin/sh")))
-        val log = Files.writeString(root.resolve("operation output"), "Stack cancelled\n")
-        val done = Files.createFile(root.resolve("done"))
-        val follower = listOf("/bin/sh", "-c", StackOperationTerminal.UNIX_FOLLOW, "follow", log.toString(), done.toString())
-        val process = ProcessBuilder(unixTerminalCommand(follower, listOf("/bin/sh", "-s"))).start()
-        process.outputStream.writer().use { it.write("echo shell-ready\nexit\n") }
-        assertTrue(process.waitFor(5, TimeUnit.SECONDS))
-        assertEquals("Stack cancelled\nshell-ready\n", process.inputStream.bufferedReader().readText())
-    }
 }

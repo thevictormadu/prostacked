@@ -18,11 +18,14 @@ data class CommandResult(val code: Int, val stdout: String, val stderr: String) 
     }
 }
 open class ProcessRunner(private val executableOverrides: () -> Map<String, String> = { emptyMap() }) {
-    private val stderrListener = ThreadLocal<((String) -> Unit)?>()
-    fun <T> withStderr(listener: (String) -> Unit, work: () -> T): T {
-        val previous = stderrListener.get()
-        stderrListener.set(listener)
-        return try { work() } finally { stderrListener.set(previous) }
+    private companion object {
+        val noProgress: (String) -> Unit = {}
+    }
+    private val stackLog = ThreadLocal<((String) -> Unit)?>()
+    fun <T> withStackLog(listener: (String) -> Unit, work: () -> T): T {
+        val previous = stackLog.get()
+        stackLog.set(listener)
+        return try { work() } finally { stackLog.set(previous) }
     }
     private val extraPaths = listOf("/opt/homebrew/bin", "/usr/local/bin", "${System.getProperty("user.home")}/.local/bin", "/usr/bin", "/bin")
     fun executable(name: String): String {
@@ -47,14 +50,23 @@ open class ProcessRunner(private val executableOverrides: () -> Map<String, Stri
     }
     open fun run(root: Path, arguments: List<String>, input: String? = null,
                  cancellation: Cancellation = Cancellation(), timeout: Duration = Duration.ofMinutes(3),
-                 onLine: (String) -> Unit = {}): CommandResult {
+                 onLine: (String) -> Unit = noProgress): CommandResult {
         cancellation.check()
         require(arguments.isNotEmpty())
+        // Stack operations with a progress callback already echo their own commands.
+        // Only mirror otherwise silent mutations, never plumbing output, API bodies or stdin.
+        val log = stackLog.get()
+        val mirror = log != null && onLine === noProgress && when (arguments.first()) {
+            "git" -> arguments.getOrNull(1) in setOf("switch", "checkout", "push", "fetch", "update-ref", "cherry-pick", "rebase", "reset") ||
+                (arguments.getOrNull(1) == "worktree" && arguments.getOrNull(2) in setOf("add", "remove"))
+            "gh" -> arguments.getOrNull(1) in setOf("stack", "pr") && arguments.getOrNull(2) == "checkout"
+            else -> false
+        }
+        if (mirror) log(displayStackCommand(arguments))
         val builder = cliBuilder(root, arguments)
         builder.environment().putAll(mapOf("GH_PROMPT_DISABLED" to "1", "GH_PAGER" to "cat", "GIT_TERMINAL_PROMPT" to "0", "NO_COLOR" to "1"))
         val process = builder.start()
         val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "ProStacked process IO").apply { isDaemon = true } }
-        val stderrProgress = stderrListener.get()
         fun capture(stream: java.io.InputStream, listener: ((String) -> Unit)?) = pool.submit<String> {
             val output = StringBuilder()
             stream.reader().use { reader ->
@@ -73,8 +85,8 @@ open class ProcessRunner(private val executableOverrides: () -> Map<String, Stri
             }
             output.toString()
         }
-        val stdout = capture(process.inputStream, onLine)
-        val stderr = capture(process.errorStream, stderrProgress)
+        val stdout = capture(process.inputStream, if (mirror) log else onLine)
+        val stderr = capture(process.errorStream, log)
         val stdin = pool.submit { process.outputStream.bufferedWriter().use { if (input != null) it.write(input) } }
         try {
             val deadline = System.nanoTime() + timeout.toNanos()

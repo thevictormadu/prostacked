@@ -376,6 +376,8 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                         chain.flatMap { listOf("-F", "pull_requests[]=${it.number}") }, service = service), "Create stack").showAndGet()) return@task
             if (service.state.repository != repo || service.state.busy) return@task
             service.stackTask("Creating stack from pull requests", { _ ->
+                service.message(displayStackCommand(listOf("gh", "api", "repos/${repo.slug}/stacks", "-X", "POST") +
+                    chain.flatMap { listOf("-F", "pull_requests[]=${it.number}") }))
                 service.stackGateway(repo).link(chain.map { it.number })
             }, stack = preview, needsStackCli = false) { stack ->
                 service.rememberStack(stack, service.state.branch); service.openStack(stack)

@@ -14,6 +14,7 @@ data class PullRequest(
     val reviewDecision: String = "", val checksStatus: String = "", val requestedReviewers: List<String> = emptyList(),
     val createdAt: String? = null, val updatedAt: String? = null, val commentCount: Int? = null,
     val labels: List<String>? = emptyList(), val assignees: List<String>? = emptyList(), val avatarUrl: String? = null,
+    val onlyOptionalCheckIssues: Boolean = false,
 ) {
     override fun toString() = "#$number  $title  ·  $head${if (draft) " · Draft" else ""}"
 }

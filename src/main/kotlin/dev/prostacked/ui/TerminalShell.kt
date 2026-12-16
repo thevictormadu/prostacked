@@ -13,7 +13,7 @@ internal fun terminalShell(project: Project): List<String> {
 }
 
 /** Pass the shell and command as separate argv entries. Only argument counts enter the script. */
-internal fun unixTerminalCommand(command: List<String>, shell: List<String>): List<String> {
+internal fun unixInteractiveAiCommand(command: List<String>, shell: List<String>): List<String> {
     require(shell.isNotEmpty() && command.isNotEmpty())
     val script = """
         run_command() {

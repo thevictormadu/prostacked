@@ -1,89 +1,86 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.ui.DocumentAdapter
-import com.intellij.ui.SearchTextField
-import com.intellij.ui.components.*
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.*
+import com.intellij.openapi.ui.popup.util.BaseListPopupStep
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.popup.AbstractPopup
+import com.intellij.ui.popup.list.SelectablePanel
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.CreationCommit
 import java.awt.*
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
 import javax.swing.*
-import javax.swing.event.DocumentEvent
 
-internal class CreationCommitPicker(commits: List<CreationCommit>, private val selectedSha: String?,
-                                    private val choose: (CreationCommit?) -> Unit) : JPanel(BorderLayout()) {
-    private val commits = commits.sortedByDescending {
-        runCatching { java.time.OffsetDateTime.parse(it.authoredAt).toInstant() }.getOrDefault(java.time.Instant.MIN)
-    }
-    internal data class Choice(val commit: CreationCommit?)
-    val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search commits"; textEditor.accessibleContext.accessibleName = "Search commits" }
-    private val model = DefaultListModel<Choice>()
-    val list = JBList(model).apply {
-        fixedCellWidth = 0
-        selectionMode = ListSelectionModel.SINGLE_SELECTION
-        cellRenderer = ListCellRenderer<Choice> { parent, choice, _, active, _ ->
-            val commit = choice.commit
-            JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                background = if (active) parent.selectionBackground else parent.background
-                border = JBUI.Borders.empty(8, 10)
-                add(JBLabel(if (commit?.sha == selectedSha) AllIcons.Actions.Checked else null).apply { preferredSize = JBUI.size(16, 20) }, BorderLayout.WEST)
-                add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
-                    isOpaque = false
-                    add(JBLabel(commit?.subject ?: "All commits (${commits.size})").apply {
-                        putClientProperty("html.disable", true)
-                        foreground = if (active) parent.selectionForeground else parent.foreground
-                        toolTipText = commit?.subject
-                    }, BorderLayout.NORTH)
-                    if (commit != null) add(JBLabel("${commit.author} · ${ReviewCommentCard.timestamp(commit.authoredAt)} · ${commit.shortSha}").apply {
-                        putClientProperty("html.disable", true)
-                        foreground = if (active) parent.selectionForeground else UIUtil.getContextHelpForeground()
-                        font = font.deriveFont(Font.PLAIN, font.size2D - 1)
-                    })
+internal fun commitsNewestFirst(commits: List<CreationCommit>) = commits.sortedByDescending {
+    runCatching { java.time.OffsetDateTime.parse(it.authoredAt).toInstant() }.getOrDefault(java.time.Instant.MIN)
+}
+
+internal data class CommitChoice(val commit: CreationCommit?)
+
+internal fun CreationCommit.byline() =
+    listOf(author, ReviewCommentCard.timestamp(authoredAt)).filter { it.isNotBlank() }.joinToString(", ")
+
+internal class CommitPopupStep(commits: List<CreationCommit>, selectedSha: String?,
+                               private val choose: (CreationCommit?) -> Unit) :
+    BaseListPopupStep<CommitChoice>(null, listOf(CommitChoice(null)) + commitsNewestFirst(commits).map(::CommitChoice)) {
+    init { defaultOptionIndex = values.indexOfFirst { it.commit?.sha == selectedSha }.coerceAtLeast(0) }
+
+    override fun isSpeedSearchEnabled() = true
+    override fun getTextFor(value: CommitChoice) = value.commit?.subject ?: "All commits (${values.size - 1})"
+    override fun getIndexedString(value: CommitChoice) =
+        value.commit?.run { "$subject $author $sha" } ?: getTextFor(value)
+
+    override fun onChosen(selectedValue: CommitChoice, finalChoice: Boolean): PopupStep<*>? =
+        doFinalStep { choose(selectedValue.commit) }
+
+    fun show(project: Project, anchor: JComponent): JBPopup =
+        JBPopupFactory.getInstance().createListPopup(project, this) { renderer() }.apply {
+            (this as AbstractPopup).apply {
+                setSpeedSearchAlwaysShown()
+                setSpeedSearchEmptyText("Search commits")
+            }
+            setRequestFocus(true)
+            Disposer.register(project, this)
+            showUnderneathOf(anchor)
+        }
+
+    // The platform handles search, hover and keyboard navigation. Only the two-line row is custom.
+    fun renderer() = ListCellRenderer<CommitChoice> { list, choice, index, active, _ ->
+        val commit = choice.commit
+        val color = if (active) list.selectionForeground else list.foreground
+        val row = JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
+            isOpaque = false
+            border = JBUI.Borders.empty(4, 14)
+            add(JBLabel(if (choice == values[defaultOptionIndex]) AllIcons.Actions.Checked else null).apply {
+                preferredSize = JBUI.size(16, 16)
+            }, BorderLayout.WEST)
+            add(JPanel(BorderLayout(0, JBUI.scale(3))).apply {
+                isOpaque = false
+                add(JBLabel(getTextFor(choice)).apply {
+                    putClientProperty("html.disable", true)
+                    foreground = color
+                }, BorderLayout.NORTH)
+                if (commit != null) add(JBLabel(commit.byline()).apply {
+                    putClientProperty("html.disable", true)
+                    foreground = if (active) color else UIUtil.getContextHelpForeground()
                 })
-                // Renderer panels are not displayable components; lay out their nested labels explicitly.
-                setSize(parent.width, preferredSize.height)
-                doLayout()
-                components.filterIsInstance<JPanel>().forEach { it.doLayout() }
-            }
-        }
-    }
-    init {
-        preferredSize = JBUI.size(480, 330)
-        add(JPanel(BorderLayout()).apply { border = JBUI.Borders.empty(8); add(search) }, BorderLayout.NORTH)
-        add(JBScrollPane(list).apply { border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER })
-        search.addDocumentListener(object : DocumentAdapter() { override fun textChanged(e: DocumentEvent) = filter() })
-        list.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                val index = list.locationToIndex(e.point)
-                if (SwingUtilities.isLeftMouseButton(e) && index >= 0 && list.getCellBounds(index, index).contains(e.point)) choose(model[index].commit)
-            }
-        })
-        for (component in listOf(list, search.textEditor)) {
-            component.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "chooseCommit")
-            component.actionMap.put("chooseCommit", object : AbstractAction() {
-                override fun actionPerformed(e: java.awt.event.ActionEvent) { list.selectedValue?.let { choose(it.commit) } }
             })
         }
-        for ((key, delta) in listOf("DOWN" to 1, "UP" to -1)) {
-            search.textEditor.inputMap.put(KeyStroke.getKeyStroke(key), key)
-            search.textEditor.actionMap.put(key, object : AbstractAction() {
-                override fun actionPerformed(e: java.awt.event.ActionEvent) {
-                    list.selectedIndex = (list.selectedIndex + delta).coerceIn(0, model.size - 1)
-                    list.ensureIndexIsVisible(list.selectedIndex)
-                }
-            })
+        val item = SelectablePanel.wrap(row).apply {
+            background = list.background
+            selectionColor = if (active) list.selectionBackground else null
+            selectionInsets = JBUI.insets(0, 8)
+            selectionArc = JBUI.scale(8)
+            preferredWidth = JBUI.scale(490)
         }
-        filter()
-    }
-    private fun filter() {
-        val query = search.text.trim()
-        val matching = commits.filter { query.isBlank() || it.subject.contains(query, true) || it.sha.contains(query, true) || it.author.contains(query, true) }
-        model.clear(); model.addElement(Choice(null)); matching.forEach { model.addElement(Choice(it)) }
-        list.selectedIndex = if (query.isNotEmpty() && matching.isNotEmpty()) 1
-            else matching.indexOfFirst { it.sha == selectedSha }.takeIf { it >= 0 }?.plus(1) ?: 0
+        if (index == 1 && list.model.getElementAt(0).commit == null) JPanel(BorderLayout()).apply {
+            background = list.background
+            add(JSeparator(), BorderLayout.NORTH)
+            add(item)
+        } else item
     }
 }
 

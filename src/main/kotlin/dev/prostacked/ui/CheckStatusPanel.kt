@@ -48,7 +48,8 @@ internal class CheckStatusPanel(private val openChecks: () -> Unit) : JPanel(Flo
     }
     init { isOpaque = false; add(summary); add(details) }
 
-    fun update(results: List<CheckResult>) {
+    fun update(results: List<CheckResult>, optionalIssues: Boolean = false) {
+        summary.toolTipText = if (optionalIssues) "Only optional checks are failing or pending" else null
         summary.text = checkStatusText(results)
         summary.icon = checkIcon(results.minByOrNull { it.displayState().ordinal }?.displayState() ?: CheckState.NEUTRAL)
         details.isVisible = results.isNotEmpty()

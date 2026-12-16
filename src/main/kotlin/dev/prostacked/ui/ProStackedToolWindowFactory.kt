@@ -521,7 +521,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
 }
 
 /** Blend with the current theme instead of painting translucent renderer backgrounds. */
-private open class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
+internal open class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
     override fun getSelectionBackground(): Color {
         val selection = super.getSelectionBackground() ?: return background
         val base = background ?: return selection

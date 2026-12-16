@@ -30,6 +30,42 @@ class StackModificationTest {
                 objectOf("branch" to "two", "base" to one, "pullRequest" to objectOf("number" to 2))))))))
         return stack
     }
+    @Test fun `fold above keeps the destination PR original commits source branches and recovery refs`() {
+        val stack = setup()
+        val backend = StackModification(repo, runner)
+        val snapshot = backend.snapshot(stack)
+        val plan = requireNotNull(StackFold.ABOVE.plan(stack, "one"))
+        assertEquals(plan, StackFold.DOWN.plan(stack, "two"))
+        val preview = backend.preview(snapshot, plan.edits, Cancellation())
+        assertEquals(StackLayerCounts(2, 2), preview.counts["one"])
+        assertEquals(snapshot.heads["one"], git.git("rev-parse", "one"))
+        val updated = backend.apply(snapshot, plan.edits, Cancellation()) {}
+        assertTrue(updated.locallyModified)
+        assertEquals(stack.layers.first(), updated.layers.single())
+        assertEquals("one", git.branch())
+        assertEquals(snapshot.heads["two"], git.head())
+        assertEquals(snapshot.heads["two"], git.git("rev-parse", "two"))
+        assertEquals(snapshot.heads["main"], git.git("rev-parse", "main"))
+        assertEquals(snapshot.heads["one"], git.git("for-each-ref", "--format=%(objectname)", "refs/prostacked/modify/*/one").trim())
+        assertEquals(snapshot.heads["main"], backend.snapshot(updated).bases["one"])
+        assertFalse(backend.interrupted())
+    }
+
+    @Test fun `fold plans respect stack bounds and preserve bottom to top commit order`() {
+        val stack = PrStack(9, "main", listOf("a", "b", "c", "d").map { StackLayer(it, null) })
+        assertNull(StackFold.DOWN.plan(stack, "a"))
+        assertNull(StackFold.ABOVE.plan(stack, "d"))
+        assertNull(StackFold.DOWN.plan(stack, "main"))
+        assertNull(StackFold.ABOVE.plan(stack, null))
+        val down = requireNotNull(StackFold.DOWN.plan(stack, "c"))
+        assertEquals(listOf("a", "b", "d"), down.edits.map { it.branch })
+        assertEquals(listOf("b", "c"), down.edits[1].sources)
+        val above = requireNotNull(StackFold.ABOVE.plan(stack, "b"))
+        assertEquals(listOf("a", "b"), above.edits.map { it.branch })
+        assertEquals(listOf("b", "c", "d"), above.edits[1].sources)
+        assertNull(StackFold.ABOVE.plan(stack.copy(layers = stack.layers + StackLayer("e", 5, "merged")), "b"))
+    }
+
     @Test fun `native reorder previews per-layer changes and updates refs and catalog together`() {
         val stack = setup(); val backend = StackModification(repo, runner); val before = backend.snapshot(stack)
         val plan = listOf(StackEditLayer("two", listOf("two")), StackEditLayer("one", listOf("one")))

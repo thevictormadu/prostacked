@@ -7,7 +7,8 @@ import java.time.Duration
 /** Layers are stored bottom-to-top; the UI displays the reverse with the base at the bottom. */
 data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, val additions: Int? = null,
     val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null,
-    val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null)
+    val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null,
+    val onlyOptionalCheckIssues: Boolean = false)
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
     val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null) {
     val needsRepair get() = layers.any { it.repairReason != null }
@@ -73,14 +74,18 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val local = git.branches().toSet()
         val current = runCatching { git.branch() }.getOrDefault("Detached HEAD")
         val numbers = stack.layers.mapNotNull { it.pr }.distinct()
+        val api = GitHubGateway(repo.root, runner)
         val response = runCatching {
             if (numbers.isEmpty()) objectOf() else {
-                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
-                GitHubGateway(repo.root, runner).graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
+                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft headRefOid mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
+                api.graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
                     objectOf("owner" to repo.owner, "name" to repo.name)).child("repository")
             }
         }
         token.check()
+        val optional = response.getOrNull()?.let { result ->
+            api.optionalCheckIssues(repo, numbers.associateWith { result.child("pr$it") })
+        }.orEmpty()
         val layers = stack.layers.mapIndexed { index, layer ->
             val pr = layer.pr?.let { response.getOrNull()?.child("pr$it") }?.takeIf { it.has("state") }
             val parent = if (index == 0) stack.base else stack.layers[index - 1].branch
@@ -104,8 +109,8 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
                 StackLayerCounts(pr.int("changedFiles"), pr.child("commits").int("totalCount")) else null
             StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = pr?.str("state")?.lowercase() ?: layer.state),
                 pr?.bool("isDraft"), stats?.first, stats?.second,
-                pr?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(), needsRebase, counts,
-                pr?.str("mergeStateStatus").orEmpty(), pr?.str("reviewDecision").orEmpty())
+                pr?.rollup()?.str("state").orEmpty(), needsRebase, counts,
+                pr?.str("mergeStateStatus").orEmpty(), pr?.str("reviewDecision").orEmpty(), onlyOptionalCheckIssues = layer.pr in optional)
         }
         token.check()
         val recovery = stackRebaseBranch(git, stack)

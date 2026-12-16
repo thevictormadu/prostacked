@@ -116,8 +116,15 @@ class StackModification(private val repo: Repository, private val runner: Proces
             layers.forEach { layer ->
                 token.check(); progress("Preparing ${layer.branch}")
                 run("checkout", "--detach", parent)
-                if (layer.sources.size == 1 && snapshot.bases.getValue(layer.sources.single()) == parent) {
-                    run("checkout", "--detach", snapshot.heads.getValue(layer.sources.single()))
+                // A contiguous fold can advance the target directly, preserving commit IDs and signatures.
+                val contiguous = layer.sources.isNotEmpty() && snapshot.bases.getValue(layer.sources.first()) == parent &&
+                    layer.sources.zipWithNext().all { (lower, upper) -> snapshot.heads.getValue(lower) == snapshot.bases.getValue(upper) }
+                if (contiguous) {
+                    val tip = snapshot.heads.getValue(layer.sources.last())
+                    if (layer.sources.size > 1) require(run("rev-list", "--merges", "$parent..$tip").isBlank()) {
+                        "Rebase the layers to a linear history before folding."
+                    }
+                    run("checkout", "--detach", tip)
                 } else layer.sources.forEach { source ->
                     val range = "${snapshot.bases.getValue(source)}..${snapshot.heads.getValue(source)}"
                     require(run("rev-list", "--merges", range).isBlank()) { "Layer $source contains merge commits. Rebase it to a linear history before restructuring." }
@@ -166,9 +173,12 @@ class StackModification(private val repo: Repository, private val runner: Proces
         }
         val target = layers.firstOrNull { snapshot.checkout in it.sources }?.branch ?: layers.last().branch
         val backupPrefix = "refs/prostacked/modify/${UUID.randomUUID()}"
-        oldRefs.filterValues { it != null }.entries.forEachIndexed { i, (_, sha) -> git.git("update-ref", "$backupPrefix/$i", sha!!) }
-        val saved = StackEditJournal(snapshot.catalog, json.toJson(catalog), oldRefs, newRefs, snapshot.checkout, target, backupPrefix)
+        val folding = layers.any { it.sources.size > 1 }
+        oldRefs.filterValues { it != null }.forEach { (name, sha) -> git.git("update-ref", "$backupPrefix/$name", sha!!) }
+        val saved = StackEditJournal(snapshot.catalog, json.toJson(catalog), oldRefs, newRefs, snapshot.checkout, target,
+            backupPrefix, keepBackup = folding)
         commit(saved, progress)
+        if (folding) progress("Original branch tips saved under $backupPrefix/")
         progress("Stack modified. Push the stack to update GitHub. Dropped branches and their PRs were kept.")
         snapshot.stack.copy(locallyModified = true, layers = layers.map { edited ->
             snapshot.stack.layers.firstOrNull { it.branch == edited.branch } ?: StackLayer(edited.branch, null)

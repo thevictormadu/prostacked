@@ -354,13 +354,8 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         val comparison = preview ?: return
         if (service.state.busy) return
         popup?.cancel()
-        val panel = CreationCommitPicker(comparison.commits, displayed?.commit?.sha) { selected ->
-            popup?.cancel(); selectCommit(selected)
-        }
-        popup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.search.textEditor)
-            .setRequestFocus(true).setFocusable(true).setCancelOnClickOutside(true).createPopup().also {
-                Disposer.register(service.project, it); it.showUnderneathOf(commits)
-            }
+        popup = CommitPopupStep(comparison.commits, displayed?.commit?.sha, ::selectCommit)
+            .show(service.project, commits)
     }
     private fun selectCommit(commit: CreationCommit?) {
         val repo = repository ?: return; val comparison = preview ?: return

@@ -59,11 +59,13 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         // A query failure or intervening push must not leave a previously enabled Merge button.
         if (summary == null || summary.str("headRefOid") != pull.headSha) return pull.copy(mergeable = "unknown")
         return pull.copy(mergeable = summary.str("mergeStateStatus").lowercase(), reviewDecision = summary.str("reviewDecision"),
-            checksStatus = summary.child("commits").items("nodes").firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty())
+            checksStatus = summary.rollup().str("state"),
+            onlyOptionalCheckIssues = number in optionalCheckIssues(repo, mapOf(number to summary)))
     }
     fun pulls(repo: Repository, state: String = "open"): List<PullRequest> {
         val rows = pages("repos/${repo.slug}/pulls?state=$state&sort=updated&direction=desc")
         val summaries = runCatching { summaries(repo, state) }.getOrDefault(emptyMap())
+        val optional = optionalCheckIssues(repo, summaries)
         return rows.map { row ->
             val pull = pr(row)
             val data = summaries[pull.number]
@@ -71,7 +73,8 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
             val merge = if (summary?.str("mergeable") == "CONFLICTING") "dirty"
                 else summary?.str("mergeStateStatus")?.lowercase() ?: "unknown"
             pull.copy(mergeable = merge, reviewDecision = summary?.str("reviewDecision").orEmpty(),
-                checksStatus = summary?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(),
+                checksStatus = summary?.rollup()?.str("state").orEmpty(),
+                onlyOptionalCheckIssues = summary != null && pull.number in optional,
                 requestedReviewers = row.items("requested_reviewers").map { it.str("login") },
                 commentCount = data?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
         }

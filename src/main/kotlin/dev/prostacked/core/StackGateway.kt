@@ -15,7 +15,9 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
     fun create(base: String, branches: List<String>, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
         git.ensureClean(); validateStackPlan(git, base, branches); cancel.check()
         if (git.branch() != base) git.git("switch", "--", base)
-        runner.run(repo.root, listOf("gh", "stack", "init", "--base", base) + branches, cancellation = cancel, onLine = progress).checkedStackOutput("Create local stack")
+        val command = listOf("gh", "stack", "init", "--base", base) + branches
+        progress(displayStackCommand(command))
+        runner.run(repo.root, command, cancellation = cancel, onLine = progress).checkedStackOutput("Create local stack")
     }
     fun checkout(layer: StackLayer, cancel: Cancellation): String = git.exclusive {
         git.ensureClean()
@@ -28,7 +30,9 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         validateStackPlan(git, top, listOf(branch), allowStaleTrunk = false); cancel.check()
         git.git("switch", "--", top)
         requireCurrent(stack)
-        runner.run(repo.root, listOf("gh", "stack", "add", branch), cancellation = cancel, onLine = progress).checkedStackOutput("Add stack layer")
+        val command = listOf("gh", "stack", "add", branch)
+        progress(displayStackCommand(command))
+        runner.run(repo.root, command, cancellation = cancel, onLine = progress).checkedStackOutput("Add stack layer")
     }
     fun validateModify(stack: PrStack) { git.ensureClean(); requireCurrent(stack) }
     private fun requireCurrent(stack: PrStack) {
@@ -66,6 +70,7 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         })
     }
     fun mergeThrough(stack: PrStack, through: Int, cancel: Cancellation, method: String = "squash", progress: (String) -> Unit = {}): String = git.exclusive {
+        require(!stack.locallyModified) { "Push the modified stack before merging it." }
         require(stack.layers.any { it.pr == through })
         stack.layers.takeWhile { it.pr != through }.plus(stack.layers.first { it.pr == through })
             .filter { it.state != "merged" }.forEach { layer ->
@@ -74,7 +79,9 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
                 if (current.state != "merged") current.mergeBlockedReason()?.let { error("Cannot merge PR #$number: $it") }
             }
         // Use GitHub's stack-aware merge, never iterate individual force merges.
-        runner.run(repo.root, listOf("gh", "stack", "merge", through.toString(), "--merge-method", method, "--yes"), cancellation = cancel,
+        val command = listOf("gh", "stack", "merge", through.toString(), "--merge-method", method, "--yes")
+        progress(displayStackCommand(command))
+        runner.run(repo.root, command, cancellation = cancel,
             timeout = Duration.ofMinutes(5), onLine = progress).checkedStackOutput("Merge stack through PR #$through")
     }
 }

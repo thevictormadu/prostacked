@@ -61,6 +61,48 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         if (service.demo) show((service.state.stacks.flatMap { listOf(it.base) + it.layers.map { layer -> layer.branch } } + "main").distinct())
         else service.task("Loading local branches", { _ -> service.git(repo).branches() }, ::show)
     }
+    fun fold(stack: PrStack, mode: StackFold, selected: String) {
+        val repo = service.state.repository ?: return
+        val plan = mode.plan(stack, selected) ?: return
+        val backend = StackModification(repo, service.runner)
+        fun current() = service.state.let { it.repository == repo && it.stack == stack && !it.busy && !it.offline }
+        if (service.demo || !current()) return
+        saveWorkspaceDocuments()
+        service.task("Previewing stack fold", { token ->
+            val snapshot = backend.snapshot(stack)
+            val preview = backend.preview(snapshot, plan.edits, token)
+            val git = service.git(repo)
+            val counts = plan.combined.associate { layer ->
+                layer.branch to git.layerCounts(snapshot.bases.getValue(layer.branch), snapshot.heads.getValue(layer.branch), token)
+            }
+            Triple(snapshot, preview, counts)
+        }) { (snapshot, preview, counts) ->
+            if (!current()) return@task
+            fun describe(layer: StackLayer) = layer.branch + (layer.pr?.let { "  ·  PR #$it" } ?: "  ·  Local")
+            val target = plan.target.branch
+            val rewritten = preview.heads.filter { (name, head) -> name != target && snapshot.heads[name] != head }
+            val facts = buildList {
+                add("Keep" to describe(plan.target))
+                add("Fold in" to plan.combined.drop(1).joinToString("\n") { "${describe(it)}  ·  ${counts.getValue(it.branch).text(true)}" })
+                add("Result" to "$target  ·  ${preview.counts.getValue(target).text()}")
+                if (rewritten.isNotEmpty()) add("Replayed layers" to stack.layers.filter { it.branch in rewritten }.joinToString("\n", transform = ::describe))
+                add("GitHub" to "Folded branches and PRs are kept. Pushing updates the remaining stack. Review the separate PRs before closing them.")
+            }
+            val panel = OperationDialogPanel("Combine these layers locally in commit order. ProStacked saves the original branch tips for recovery.", facts)
+            if (!FormDialog(service.project, mode.label.removeSuffix("…"), panel, "Fold locally").showAndGet() || !current()) return@task
+            saveWorkspaceDocuments()
+            service.stackTask("Folding stack layers", { token ->
+                val updated = backend.apply(snapshot, plan.edits, token, service::message)
+                updated to service.git(repo).branch()
+            }, stack, needsStackCli = false) { (updated, checkout) ->
+                if (service.state.repository == repo) {
+                    service.rememberStack(updated, checkout)
+                    service.openStack(updated, target)
+                }
+            }
+        }
+    }
+
     fun push(stack: PrStack) {
         val repo = service.state.repository ?: return
         if (service.state.busy || service.state.offline) return
