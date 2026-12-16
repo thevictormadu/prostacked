@@ -1,3 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-  <path fill="#7952B8" d="M6.5 2.5 8.25 6.75 12.5 8.5 8.25 10.25 6.5 14.5 4.75 10.25.5 8.5 4.75 6.75ZM12 1l.9 2.1L15 4l-2.1.9L12 7l-.9-2.1L9 4l2.1-.9Z"/>
+  <defs>
+    <linearGradient id="stack" gradientUnits="userSpaceOnUse" x1="5" y1="2.5" x2="11" y2="13.5">
+      <stop offset="0%" stop-color="#00BFC3"/>
+      <stop offset="34%" stop-color="#2253FF"/>
+      <stop offset="65%" stop-color="#9328FF"/>
+      <stop offset="100%" stop-color="#FF276D"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#stack)" d="M6.5 2.5 8.25 6.75 12.5 8.5 8.25 10.25 6.5 14.5 4.75 10.25.5 8.5 4.75 6.75ZM12 1l.9 2.1L15 4l-2.1.9L12 7l-.9-2.1L9 4l2.1-.9Z"/>
 </svg>

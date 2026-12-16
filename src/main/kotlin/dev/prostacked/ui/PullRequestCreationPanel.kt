@@ -88,7 +88,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
         emptyText.text = "Description"; accessibleContext.accessibleName = "Pull request description"
     }
-    private val generate = JButton(ProStackedIcons.ReviewAi).apply {
+    private val generate = JButton(ProStackedIcons.GenerateAi).apply {
         toolTipText = "Generate a description with your selected AI provider"; accessibleContext.accessibleName = "Generate PR description"
         isOpaque = false; isContentAreaFilled = false; isBorderPainted = false
         margin = JBUI.emptyInsets(); border = JBUI.Borders.empty(4)
@@ -272,7 +272,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         title.isEditable = !busy; description.isEditable = !busy
         progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
-        generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.ReviewAi
+        generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.GenerateAi
         val request = request()
         val problem = request?.let { runCatching { it.validate() }.exceptionOrNull()?.message }
         existingPullLink.text = existingPull?.let { "#${it.number}" }.orEmpty()
