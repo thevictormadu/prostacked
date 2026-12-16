@@ -2,12 +2,9 @@ package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.ui.DocumentAdapter
-import com.intellij.ui.dsl.listCellRenderer.LcrInitParams
-import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
-import com.intellij.util.ui.UIUtil
 import java.awt.BorderLayout
 import java.awt.event.*
 import java.nio.file.*
@@ -57,6 +54,18 @@ internal fun contextEntries(root: Path, query: String, cancelled: () -> Boolean 
     return entries.sortedWith(compareBy<ContextEntry>({ !it.folder }, { it.path.fileName.toString().lowercase() }))
 }
 
+internal fun contextRenderer(root: Path) = ListCellRenderer<ContextChoice> { list, item, _, active, _ ->
+    val image = when (item) {
+        ContextSource.PROJECT -> AllIcons.Nodes.Project
+        ContextSource.LOCAL -> AllIcons.Nodes.Folder
+        is ContextEntry -> if (item.folder) AllIcons.Nodes.Folder else reviewFileIcon(item.label)
+    }
+    val location = if (item is ContextEntry)
+        root.relativize(if (item.folder) item.path else item.path.parent).toString() else null
+    popupRow(list, active, item.label, leading = image, detail = location,
+        trailing = if (item.drillDown) AllIcons.General.ArrowRight else null)
+}
+
 internal class ProjectContextPicker(
     private val root: Path,
     private val upload: () -> Unit,
@@ -75,26 +84,7 @@ internal class ProjectContextPicker(
         fixedCellWidth = 0
         fixedCellHeight = JBUI.scale(26)
         selectionMode = ListSelectionModel.SINGLE_SELECTION
-        cellRenderer = listCellRenderer<ContextChoice> {
-            selectionColor = UIManager.getColor("List.selectionBackground")
-            val item = value
-            val image = when (item) {
-                ContextSource.PROJECT -> AllIcons.Nodes.Project
-                ContextSource.LOCAL -> AllIcons.Nodes.Folder
-                is ContextEntry -> if (item.folder) AllIcons.Nodes.Folder
-                    else reviewFileIcon(item.label)
-            }
-            icon(image)
-            text(item.label)
-            if (item is ContextEntry) {
-                val location = root.relativize(if (item.folder) item.path else item.path.parent).toString()
-                if (location.isNotEmpty()) text(location) {
-                    align = LcrInitParams.Align.RIGHT
-                    if (!this@listCellRenderer.selected) foreground = UIUtil.getContextHelpForeground()
-                }
-            }
-            if (item.drillDown) icon(AllIcons.General.ArrowRight) { align = LcrInitParams.Align.RIGHT }
-        }
+        cellRenderer = contextRenderer(root)
     }
     private val folder = ActionLink("Attach this folder").apply {
         isVisible = false

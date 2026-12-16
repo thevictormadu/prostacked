@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Make room for the Rider SDK
@@ -31,6 +31,8 @@ jobs:
           # restoring/saving the previous multi-gigabyte Gradle cache.
           cache-disabled: true
       - run: ./gradlew test buildPlugin verifyPluginProjectConfiguration --console=plain --stacktrace
+      - name: Verify plugin compatibility with Rider and IntelliJ IDEA
+        run: ./gradlew verifyPlugin -PverifyBaseline=true --console=plain --stacktrace
       - name: Report disk usage
         if: always()
         run: df -h /
@@ -40,5 +42,6 @@ jobs:
           name: plugin-and-test-results
           path: |
             build/distributions/*.zip
+            build/reports/pluginVerifier/
             build/reports/tests/
             build/test-results/

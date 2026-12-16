@@ -4,8 +4,7 @@ import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.ex.CustomComponentAction
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.icons.AllIcons
-import com.intellij.ui.dsl.listCellRenderer.LcrInitParams
-import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
+import javax.swing.ListCellRenderer
 import com.intellij.openapi.ui.popup.PopupStep
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.openapi.project.DumbAware
@@ -50,10 +49,9 @@ internal class RefreshIntervalStep(private val schedule: RefreshSchedule) :
     fun checkmark(value: RefreshInterval) =
         if (schedule.interval == value) AllIcons.Actions.Checked else null
 
-    fun renderer() = listCellRenderer<RefreshInterval> {
-        if (value == RefreshInterval.OFF) separator {}
-        text(getTextFor(value))
-        checkmark(value)?.let { mark -> icon(mark) { align = LcrInitParams.Align.RIGHT } }
+    fun renderer() = ListCellRenderer<RefreshInterval> { list, value, _, active, _ ->
+        popupRow(list, active, getTextFor(value), trailing = checkmark(value),
+            divider = value == RefreshInterval.OFF)
     }
 
     override fun onChosen(selectedValue: RefreshInterval, finalChoice: Boolean): PopupStep<*>? {

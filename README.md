@@ -61,6 +61,8 @@ For a real repository, omit `-Pdemo=true` and open the repository in the sandbox
 ./gradlew prepareSandbox_runIde -PlocalPlatform="/path/to/IDE"
 ```
 
+GitHub Actions runs `./gradlew verifyPlugin -PverifyBaseline=true` against Rider and IntelliJ IDEA at the version pinned in `build.gradle.kts`. The `plugin-and-test-results` artifact includes the compatibility reports when available.
+
 The installable archive is under `build/distributions/`. `buildPlugin` creates that archive; `prepareSandbox_runIde` updates the development sandbox's plugin copy. Restart the sandbox if dynamic reload cannot unload the old plugin. Test reports are under `build/reports/tests/test/`; compatibility reports are under `build/reports/pluginVerifier/`.
 
 Automated tests use temporary repositories and simulated GitHub/AI responses. Live integration checks are separate, explicitly invoked tasks using real credentials. See [the live demo](docs/live-demo.md) and [acceptance checklist](docs/acceptance.md).

@@ -1,6 +1,6 @@
 package dev.prostacked.ui
 
-import com.intellij.collaboration.ui.codereview.diff.EditorComponentInlaysManager
+import com.intellij.collaboration.ui.codereview.editor.insertComponentAfter
 import com.intellij.diff.*
 import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
@@ -12,7 +12,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.editor.*
 import com.intellij.openapi.editor.event.*
-import com.intellij.openapi.editor.impl.EditorImpl
+import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.markup.*
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Disposer
@@ -54,7 +54,6 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         else -> null
     }
     private val editors = listOfNotNull(editor(DiffSide.LEFT), editor(DiffSide.RIGHT)).distinct()
-    private val managers = editors.filterIsInstance<EditorImpl>().associateWith { EditorComponentInlaysManager(it) }
     private val unsubscribe: () -> Unit
     init {
         editors.forEach(::installMouseActions)
@@ -66,7 +65,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         else -> line - 1
     }
     private fun attach(anchor: LineAnchor, panel: JComponent): Inlay<*>? {
-        val e = editor(anchor.side) as? EditorImpl ?: return null
+        val e = editor(anchor.side) as? EditorEx ?: return null
         val line = displayLine(anchor.side, anchor.endLine)
         if (e.isDisposed || line !in 0 until e.document.lineCount) return null
         // Native diffs fold unchanged context. An inlay inside a collapsed region is invisible.
@@ -80,7 +79,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             border = com.intellij.util.ui.JBUI.Borders.emptyBottom(4)
             add(panel)
         }
-        return managers[e]?.insertAfter(line, spaced, 1, null)
+        return e.insertComponentAfter(line, spaced, 1)
     }
     fun reinstall() {
         if (disposed) return
@@ -312,7 +311,6 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         gutters.keys.toList().forEach(::clearGutter)
         cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose) }; cards.clear()
         threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear()
-        // Removing an inlay removes it from the manager. Empty its live map before disposing the manager.
-        managers.values.forEach(Disposer::dispose)
+        threadPanels.clear()
     }
 }

@@ -1,6 +1,7 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
@@ -34,7 +35,7 @@ internal fun checkDetailsOrder(checks: List<CheckResult>) = checks.sortedBy { it
 
 internal fun checkIcon(state: CheckState) = when (state) {
     CheckState.FAILED -> AllIcons.General.BalloonError
-    CheckState.PENDING -> AllIcons.Process.Step_1
+    CheckState.PENDING -> AnimatedIcon.Default.INSTANCE
     CheckState.PASSED -> AllIcons.General.InspectionsOK
     CheckState.NEUTRAL -> AllIcons.General.BalloonInformation
 }

@@ -19,7 +19,7 @@ internal open class ReviewCommentCard(
     private var nestedReply = false
     private var accentColor: Color = JBColor.border()
     init {
-        background = JBColor {
+        background = JBColor.lazy {
             val base = editorBackground()
             val dark = (base.red * 299 + base.green * 587 + base.blue * 114) < 128000
             val target = if (dark) 255 else 0
@@ -54,7 +54,7 @@ internal open class ReviewCommentCard(
 
     private fun setAccent(color: Color) {
         accentColor = color
-        val accent = if (nestedReply) JBColor {
+        val accent = if (nestedReply) JBColor.lazy {
             val surface = background
             fun mix(a: Int, b: Int) = (a * 0.55 + b * 0.45).toInt()
             Color(mix(color.red, surface.red), mix(color.green, surface.green), mix(color.blue, surface.blue))

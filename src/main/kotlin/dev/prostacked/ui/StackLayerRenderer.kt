@@ -131,12 +131,16 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     }, BorderLayout.EAST)
                 })
                 if (!value.base) {
-                    add(JBLabel(detail?.layer?.title.orEmpty().ifBlank {
-                        if (detail?.layer?.pr == null) "Local branch · no pull request" else "Pull request #${detail.layer.pr}"
-                    }).apply {
-                        this.foreground = JBColor.GRAY
-                        font = smallFont
-                        putClientProperty("html.disable", true)
+                    add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                        isOpaque = false
+                        add(JBLabel(detail?.layer?.title.orEmpty().ifBlank {
+                            if (detail?.layer?.pr == null) "Local branch · no pull request" else "Pull request #${detail.layer.pr}"
+                        }).apply {
+                            this.foreground = JBColor.GRAY
+                            font = smallFont
+                            putClientProperty("html.disable", true)
+                        })
+                        if (detail?.layer?.pr != null) add(StackChecksBadge(detail.checks, list.font), BorderLayout.EAST)
                     })
                     add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
                         isOpaque = false
@@ -157,7 +161,6 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                             if (detail?.additions != null && detail.deletions != null) add(Box.createHorizontalStrut(JBUI.scale(4)))
                             detail?.deletions?.let { add(stat("−$it", JBColor(0xA6474E, 0xDA979C))) }
                         })
-                        if (detail?.layer?.pr != null) add(StackChecksBadge(detail.checks, list.font), BorderLayout.EAST)
                     })
                 }
             }

@@ -6,6 +6,7 @@ import com.intellij.diff.util.DiffUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.diff.util.DiffUserDataKeys
+import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.Disposable
 import com.intellij.icons.AllIcons
@@ -22,7 +23,7 @@ import javax.swing.*
 
 private fun revisionLabel(revision: String) = JBLabel(revision).apply {
     setCopyable(true)
-    foreground = DiffUtil.getDiffContentForeground()
+    foreground = EditorColorsManager.getInstance().globalScheme.defaultForeground
 }
 
 /** One full-width diff tab per PR; the tree and native diff toolbar share file selection. */

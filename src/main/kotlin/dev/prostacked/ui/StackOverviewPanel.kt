@@ -195,7 +195,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         })
         list.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "openSelection")
         list.actionMap.put("openSelection", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) = openSelection() })
-        list.addListSelectionListener { toolbar.updateActionsImmediately() }
+        list.addListSelectionListener { toolbar.updateActionsAsync() }
         unsubscribe = service.listen(::render)
     }
     private fun checkout() {
@@ -333,7 +333,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         note.text = details?.warning ?: firstBehind?.let { "${it.layer.branch} is behind $parent." }
         note.toolTipText = details?.warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
         rebaseLink.isVisible = !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
-        toolbar.updateActionsImmediately()
+        toolbar.updateActionsAsync()
     }
     override fun dispose() { unsubscribe() }
 }

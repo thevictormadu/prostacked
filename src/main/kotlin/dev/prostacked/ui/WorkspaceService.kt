@@ -3,9 +3,9 @@ package dev.prostacked.ui
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.notification.NotificationGroupManager
@@ -863,7 +863,12 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val key = ReviewTabKey(repo.root.toString(), repo.slug, pr?.number, kind, state.account)
         lastEditor = kind
         val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr, this) }
-        WriteIntentReadAction.run { FileEditorManager.getInstance(project).openFile(file, focus) }
+        FileEditorManager.getInstance(project).requestOpenFile(file, FileEditorOpenRequest.withFocus(focus))
+            .whenComplete { _, error ->
+                if (error != null && error !is java.util.concurrent.CancellationException) edt {
+                    notify("Could not open review tab", error.message ?: file.name, NotificationType.ERROR)
+                }
+            }
     }
     fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, done: (Result<Pair<String, String>>) -> Unit): Job {
         val repo = requireNotNull(state.repository)

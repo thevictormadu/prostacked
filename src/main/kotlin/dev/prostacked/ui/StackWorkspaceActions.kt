@@ -17,7 +17,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             val base = stack?.layers?.lastOrNull()?.branch ?: branches.firstOrNull { it == "main" } ?: branches.firstOrNull().orEmpty()
             val excluded = service.state.stacks.flatMap { it.layers }.map { it.branch }.toSet()
             val panel = StackComposerPanel(branches, base, excluded, stack != null, stack, service)
-            com.intellij.ui.ComboboxSpeedSearch(panel.base)
+            com.intellij.ui.ComboboxSpeedSearch.installOn(panel.base)
             val dialog = object : DialogWrapper(service.project) {
                 init { title = if (stack == null) "New Stack" else "Add Layer"; setOKButtonText(if (stack == null) "Create stack" else "Add layer"); init() }
                 override fun createCenterPanel(): JComponent = standardDialogPanel(panel)

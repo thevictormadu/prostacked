@@ -33,6 +33,8 @@ import java.nio.file.Path
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 
+// Inherit the platform defaults without generating bridges to deprecated factory methods.
+@JvmDefaultWithoutCompatibility
 class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val service = WorkspaceService.get(project)

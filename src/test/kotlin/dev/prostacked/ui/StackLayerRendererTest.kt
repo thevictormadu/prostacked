@@ -45,12 +45,14 @@ class StackLayerRendererTest {
                     val badge = labels.filterIsInstance<PullRequestStateBadge>().single()
                     assertTrue(bounds(number).maxX < bounds(title).x)
                     assertTrue(bounds(title).width > 0 && bounds(title).maxX < bounds(badge).x)
-                    assertTrue(bounds(description).width > bounds(title).width)
+                    assertTrue(bounds(description).width > 0 && bounds(description).maxX < bounds(checks).x)
                     assertTrue(bounds(counts).maxX < bounds(added).x)
                     assertTrue(bounds(added).maxX < bounds(deleted).x)
-                    assertTrue(bounds(deleted).maxX < bounds(checks).x)
                     assertTrue(bounds(checks).maxX <= panel.width)
-                    for (stat in listOf(added, deleted, checks)) assertTrue(bounds(stat).intersects(
+                    assertTrue(bounds(checks).intersects(
+                        java.awt.Rectangle(0, bounds(description).y, panel.width, bounds(description).height)))
+                    assertTrue(bounds(checks).maxY < bounds(counts).y)
+                    for (stat in listOf(added, deleted)) assertTrue(bounds(stat).intersects(
                         java.awt.Rectangle(0, bounds(counts).y, panel.width, bounds(counts).height)))
                     assertTrue(bounds(title).maxY < bounds(description).y)
                     assertTrue(bounds(description).maxY < bounds(counts).y)

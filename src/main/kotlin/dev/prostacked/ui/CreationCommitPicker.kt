@@ -7,7 +7,6 @@ import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.popup.AbstractPopup
-import com.intellij.ui.popup.list.SelectablePanel
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.CreationCommit
@@ -69,18 +68,8 @@ internal class CommitPopupStep(commits: List<CreationCommit>, selectedSha: Strin
                 })
             })
         }
-        val item = SelectablePanel.wrap(row).apply {
-            background = list.background
-            selectionColor = if (active) list.selectionBackground else null
-            selectionInsets = JBUI.insets(0, 8)
-            selectionArc = JBUI.scale(8)
-            preferredWidth = JBUI.scale(490)
-        }
-        if (index == 1 && list.model.getElementAt(0).commit == null) JPanel(BorderLayout()).apply {
-            background = list.background
-            add(JSeparator(), BorderLayout.NORTH)
-            add(item)
-        } else item
+        selectablePopupRow(list, active, row,
+            divider = index == 1 && list.model.getElementAt(0).commit == null, rowWidth = 490)
     }
 }
 

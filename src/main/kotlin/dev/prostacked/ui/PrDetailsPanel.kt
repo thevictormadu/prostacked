@@ -10,6 +10,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.FileColorManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
@@ -160,7 +161,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         group.add(actions.moreActions { toolbar?.component })
         val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply {
             targetComponent = this@PrDetailsPanel
-            setLayoutPolicy(ActionToolbar.AUTO_LAYOUT_POLICY)
+            layoutStrategy = ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
         }
         toolbar = reviewToolbar
         val toolbarRow = JPanel(java.awt.GridBagLayout()).apply {

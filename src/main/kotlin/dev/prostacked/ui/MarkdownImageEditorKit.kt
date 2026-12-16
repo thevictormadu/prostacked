@@ -1,9 +1,14 @@
 package dev.prostacked.ui
 
-import com.intellij.util.SVGLoader
+import com.github.weisj.jsvg.parser.LoaderContext
+import com.github.weisj.jsvg.parser.SVGLoader
+import com.github.weisj.jsvg.parser.resources.ResourcePolicy
 import java.awt.Graphics
 import java.awt.Image
+import java.awt.RenderingHints
 import java.awt.Shape
+import java.awt.image.BufferedImage
+import kotlin.math.ceil
 import java.net.URI
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -39,7 +44,27 @@ internal fun loadMarkdownImage(source: String): Image? {
     val bytes = connection.getInputStream().use { it.readNBytes(5 * 1024 * 1024 + 1) }
     require(bytes.size <= 5 * 1024 * 1024) { "Image is too large" }
     val svg = connection.contentType?.contains("svg", true) == true || uri.path.endsWith(".svg", true)
-    return if (svg) SVGLoader.load(bytes.inputStream(), 1f) else ImageIO.read(bytes.inputStream())
+    return if (svg) renderMarkdownSvg(bytes) else ImageIO.read(bytes.inputStream())
+}
+
+internal fun renderMarkdownSvg(bytes: ByteArray): BufferedImage? {
+    // Markdown is remote content. Do not let an SVG load referenced files or URLs.
+    val context = LoaderContext.builder().externalResourcePolicy(ResourcePolicy.DENY_ALL).build()
+    val document = SVGLoader().load(bytes.inputStream(), null, context) ?: return null
+    val size = document.size()
+    val width = ceil(size.width).toInt()
+    val height = ceil(size.height).toInt()
+    // The download limit alone doesn't bound the memory used by a rasterized SVG.
+    if (width <= 0 || height <= 0 || width.toLong() * height > 8_000_000) return null
+    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+    val graphics = image.createGraphics()
+    try {
+        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        document.render(null, graphics)
+    } finally {
+        graphics.dispose()
+    }
+    return image
 }
 
 private class RemoteMarkdownImage(element: Element) : View(element) {
