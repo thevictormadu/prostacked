@@ -80,17 +80,25 @@ class FeedbackAnalysisTest {
         val staged = git.git("diff", "--cached")
         val attachmentFile = root.resolve("reference image.png"); Files.write(attachmentFile, byteArrayOf(1, 2, 3))
         val provider: AiFeedbackProvider = CopilotRunner(root, runner(), root.resolve(".git/sessions/receipt.json"),
+            options = CopilotOptions(model = "chosen-fix-model"), additionalContext = "Keep the public interface intact.",
             attachment = ReviewAttachment(attachmentFile, "Reference", null))
         val command = provider.prepareTerminalFix(snapshot, snapshot.threads.single(), Cancellation())
         assertEquals(root, command.directory)
         assertContains(command.arguments, "--interactive")
+        assertEquals("chosen-fix-model", command.arguments[command.arguments.indexOf("--model") + 1])
         assertFalse(command.arguments.contains("--attachment"))
         assertContains(command.arguments, "shell(git push)"); assertContains(command.arguments, "shell(git commit)")
         assertContains(command.arguments, "write"); assertFalse(command.arguments.contains("--no-ask-user"))
         val prompt = command.arguments[command.arguments.indexOf("--interactive") + 1]
+        assertNotNull(command.completionFile)
+        assertFalse(Files.exists(command.completionFile))
+        assertContains(prompt, command.completionFile.toString())
+        assertContains(prompt, "final tool action")
         assertContains(prompt, "directly in this repository"); assertContains(prompt, "Preserve existing staged")
         val context = Files.walk(root.resolve(".git/sessions/terminal-context")).use { paths -> paths.filter { it.fileName.toString() == "review-context.json" }.findFirst().get() }
         val text = Files.readString(context)
+        assertEquals("Keep the public interface intact.", com.google.gson.JsonParser.parseString(text).obj().str("fixInstructions"))
+        assertFalse(command.arguments.any { "Keep the public interface intact." in it })
         assertContains(text, "b.kt"); assertContains(text, "Please check the tests as well."); assertEquals(1, com.google.gson.JsonParser.parseString(text).asJsonObject["publishedThread"].asJsonObject["line"].asInt)
         val reference = Path.of(com.google.gson.JsonParser.parseString(text).asJsonObject["attachedReference"].asJsonObject["path"].asString)
         assertContentEquals(Files.readAllBytes(attachmentFile), Files.readAllBytes(reference))

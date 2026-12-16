@@ -1,7 +1,6 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
@@ -25,7 +24,7 @@ internal fun summaryThreadItem(thread: ReviewThread, open: (ReviewThread) -> Uni
             isOpaque = false
             fun header(comment: ReviewComment): JPanel = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                add(JBLabel(comment.author).apply { font = font.deriveFont(Font.BOLD) })
+                add(JBLabel(comment.author).apply { icon = githubAvatar(comment.author, comment.avatarUrl); font = font.deriveFont(Font.BOLD) })
                 add(summaryMuted(ReviewCommentCard.timestamp(comment.createdAt)))
             }
             first?.let { comment ->
@@ -41,7 +40,7 @@ internal fun summaryThreadItem(thread: ReviewThread, open: (ReviewThread) -> Uni
                 border = BorderFactory.createCompoundBorder(JBUI.Borders.customLine(JBColor.border()), JBUI.Borders.empty(9, 12))
                 val filename = thread.path.substringAfterLast('/')
                 add(ActionLink(filename).apply {
-                    icon = runCatching { FileTypeManager.getInstance().getFileTypeByFileName(filename).icon }.getOrDefault(AllIcons.FileTypes.Any_type)
+                    icon = reviewFileIcon(filename)
                     toolTipText = "Open ${thread.path} in the PR diff"
                     addActionListener { open(thread) }
                 }, BorderLayout.WEST)

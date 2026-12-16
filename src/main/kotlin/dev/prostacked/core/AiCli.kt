@@ -11,7 +11,7 @@ enum class AiProvider(val label: String, val executable: String, val installUrl:
 }
 
 internal class AiCli(private val provider: AiProvider, private val runner: ProcessRunner, private val root: Path,
-                     private val options: CopilotOptions, private val attachment: ReviewAttachment?,
+                     private val options: CopilotOptions, private val attachments: List<ReviewAttachment>?,
                      private val referencePaths: List<Path> = emptyList()) {
     var usedContextRecovery = false; private set
     fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject =
@@ -34,17 +34,17 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
                 listOf("status", "diff", "show", "log", "rev-parse", "ls-files", "merge-base").flatMap {
                     listOf("--allow-tool", "shell(git $it)")
                 } + listOf("--deny-tool", "write") +
-                (referencePaths + listOfNotNull(attachment?.path)).mapNotNull { it.toAbsolutePath().parent }.distinct()
+                (referencePaths + attachments.orEmpty().map { it.path }).mapNotNull { it.toAbsolutePath().parent }.distinct()
                     .flatMap { listOf("--add-dir", it.toString()) } +
-                (attachment?.takeIf { it.text == null }?.let { listOf("--attachment", it.path.toString()) } ?: emptyList())
+                attachments.orEmpty().filter { it.text == null }.flatMap { listOf("--attachment", it.path.toString()) }
             AiProvider.CODEX -> listOf("codex", "-a", "never", "exec", "--sandbox", "read-only", "--json", "--ephemeral",
-                "-c", "project_doc_max_bytes=0") + codexImageArguments(attachment)
+                "-c", "project_doc_max_bytes=0") + attachments.orEmpty().flatMap(::codexImageArguments)
         }
         val args = baseArgs + (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim()))
         fun execute(arguments: List<String>, input: String) = runner.run(root, arguments, input = input, cancellation = cancel,
             timeout = Duration.ofMinutes(options.timeoutMinutes.toLong()), onLine = { line ->
                 val event = runCatching { JsonParser.parseString(line).obj() }.getOrNull()
-                event?.str("type")?.takeIf(String::isNotBlank)?.let { progress("${provider.label}: $it") }
+                event?.let(::aiProgressDescription)?.let { progress("${provider.label} · $it") }
             })
         var result = execute(args, prompt)
         if (provider == AiProvider.COPILOT && (result.code != 0 || aiStreamError(result.stdout) != null) && isAiContextLimit(result.stdout + "\n" + result.stderr)) {
@@ -67,6 +67,21 @@ internal class AiCli(private val provider: AiProvider, private val runner: Proce
                 "\nCLI stderr: ${result.stderr.take(2000).ifBlank { "(empty)" }}", failure)
         }
     }
+}
+
+/** Provider event names are transport details, not user-facing progress messages. */
+internal fun aiProgressDescription(event: JsonObject): String? = when (event.str("type")) {
+    "thread.started", "session.start" -> "Starting session…"
+    "turn.started", "assistant.turn_start" -> "Thinking…"
+    "item.started", "item.updated" -> when (event.getAsJsonObject("item")?.str("type")) {
+        "command_execution", "mcp_tool_call", "web_search" -> "Inspecting context…"
+        "agent_message" -> "Preparing findings…"
+        else -> "Working…"
+    }
+    "item.completed", "tool.execution_complete" -> "Processing results…"
+    "tool.execution_start" -> "Inspecting context…"
+    "turn.completed", "assistant.turn_end" -> "Finalizing results…"
+    else -> null
 }
 
 // Conservative byte ceiling, not a tokenizer estimate. Leaves room for provider

@@ -13,7 +13,7 @@
 
 ## Your first review
 
-1. Search for a PR in **Pull Requests**, then double-click it. Enter opens its published Summary & Activity, or the last file you reviewed. You can keep working on another branch, including with uncommitted edits.
+1. Search for a PR in **ProStacked**, then click it. Enter opens its published Summary & Activity, or the last file you reviewed. You can keep working on another branch, including with uncommitted edits.
 2. Select a changed file in the sidebar to open its published diff.
 3. Hover a commentable line and click **+**. Select multiple lines first for a range comment. **Suggest a change** inserts the selected code in an editable suggestion block.
 4. Choose **Save draft** to keep a private comment. You can edit or delete it before publication.
@@ -24,17 +24,19 @@ An individual comment can also be published from its card. A local draft is not 
 ## Navigation and review controls
 
 
-- **Tool-window header:** The ProStacked tool window has two tabs, Pull Requests and Stacks. The single Refresh icon reloads pull requests, stacks, and the active review. The project repository is selected automatically.
-- **PR browser:** search, then State / Author / Label / Assignee / Review / Sort dropdown filters, then New Pull Request. Every filter popup opens with a visible search field; start typing to narrow its options, use arrow keys to navigate, and Enter to select. Filters combine. Selected values use compact labels with individual clear icons. The funnel opens native Quick Filters (Open, Your pull requests, Assigned to you, Review requests) and Clear Filters; clearing filters keeps your search text and sort order. Author, label, and assignee choices come from loaded PRs; selecting All, Closed, or Merged also loads closed PRs.
-- **PR rows:** title, state badge, and comment count on the first line; number, creation date, and author below. Missing comment counts display an em dash rather than an assumed zero. Long titles truncate while the badge and count remain visible.
+- **ProStacked** is the permanent inbox. Click a PR or stack title to open a closable tab. Clicking the same item again selects its existing tab. Returning to the inbox preserves your search and filters. Each review keeps its own file selection, drafts, and AI progress. Open tabs are remembered per account, repository and working copy. Restored tabs load when selected.
+- **All** groups PRs by stack by default. Click the count or arrow to collapse or expand a stack. Click its title to open the full stack. The grouping control remembers your choice. **Pull requests** shows a flat list. **Stacks** shows one entry per stack, including local stacks without PRs. In this view, use the status and scope filters to narrow the list.
+- **PR rows** show the PR state and comment count. Green means GitHub reports the PR ready to merge. A red exclamation mark flags issues such as conflicts, failing checks, and requested changes. An amber clock indicates pending checks or approvals. Hover for details. A soft green **Unstable** badge means the PR can merge despite failing optional checks. It appears in both the Ready and failing checks filters.
+- **+** offers **New pull request…** and **New stack…**. Refresh reloads the active view. Use Enter to open a selected item, Alt+Enter for its stack and Shift+F10 for the PR menu.
 - **New Pull Request:** opens a creation view in the tool window. Search and select base/head branches on one compact line. Use the commits link to preview a single commit (with its message, author, and date) or All commits, then double-click files for a read-only comparison. Commit selection filters the preview; creation still uses the full base/head branch comparison. The sparkle beside Description generates editable text using the selected AI provider. Searchable checkbox flyouts support multiple reviewers (users/teams), assignees, and labels. Create pushes the selected local head branch without switching your checkout, then creates a ready or draft PR in the current repository. Drafts cannot request reviewers. Metadata failures report the created PR and missing updates rather than asking you to create it again.
-- **Pull Requests** opens with a flat list. Select **Group by stack** to see matching PRs in dependency order. Each header shows how many published layers match the current filters. Select a member and choose **Open stack** to see all layers. Enter or double-click a PR to review it. Shift+F10 opens its context menu.
-- **Inside a PR**, choose **Pull Requests** or **Back to stack** to return to where you started. The inbox remembers your query, filters, grouping and selection. Choose **Drafts** to triage private comments and **Submit review** to preview exactly what will be sent. The More menu contains Checkout PR branch, Request review, Merge, Open on GitHub and Close.
+- **Inside a PR**, Choose **Drafts** to triage private comments and **Submit review** to preview exactly what will be sent. The More menu contains Checkout PR branch, Request review, Merge, Open on GitHub and Close.
 - **Summary & Activity** contains the description, published conversations and history. Checks has job details. Selecting a changed file opens one reusable diff editor per PR. Selecting another PR’s open editor resumes its review.
 - **Diff toolbar:** Previous/Next file arrows and the `1/N files` picker navigate the changed files in the same order as the sidebar tree. Type in the picker to find a path. Refresh reloads the active PR's files, comments, and checks while keeping the selected file when available. The header Refresh still reloads PRs and stacks together.
 - **Edit source…** opens the corresponding local line using the IDE’s diff mapping. When the checkout differs, ProStacked asks before switching to the published revision. Deleted files have no local destination. The diff itself always uses the published base and head.
+- **Resolve conflicts…** appears beside the conflict warning below the checks. Open the PR worktree or check out the published branch, then choose **Merge** to preserve commits or **Rebase** to replay them on the latest base. Resolve and stage the files in the IDE. Choose **Continue** for each remaining conflict or **Abort** to discard the in-progress resolution. After completion you can push and refresh the PR or keep the commits local. Rebases use an explicit force-with-lease. Forks require a matching push remote.
+- For a stacked PR, **Resolve conflicts…** opens the stack rebase workflow. Use **Continue rebase** or **Abort rebase** there, then **Push stack** when ready.
 - **Base branch** opens a menu to copy the name or review its matching PR. Opening the review keeps your working tree intact.
-- **Mark file viewed:** the checkbox loads your saved GitHub viewed state and retains it when navigating between files. Changes are reflected after GitHub confirms them. If viewed status cannot be loaded, the control reports that it is unavailable; refresh to retry. Demo mode remembers viewed files for the current demo session without contacting GitHub.
+- **Mark viewed** in the diff toolbar shows your GitHub viewed status for the current file. Changes appear immediately and revert if GitHub rejects the update. Refresh the PR if the checkbox stays disabled. Demo mode remembers viewed files for the current session.
 - **Stacks** includes local branches awaiting PRs. Enter on a published layer opens its PR. **Checkout branch…** switches the working tree. Enter on a local-only layer checks out that branch.
 - A branch switch preserves your published diff, file selection and private drafts.
 - **Inline comments:** hover a commentable line in the published diff and click the blue gutter **+**. Select several lines to place the **+** on the final line and anchor the comment to the whole range. The editor opens directly below the code. **Suggest a change** inserts a suggestion block containing the selected right-side code, including indentation. Right-click also offers these actions.
@@ -44,23 +46,25 @@ An individual comment can also be published from its card. A local draft is not 
 - **Operation feedback:** Workspace tasks show native IDE background progress and a spinner in ProStacked; use ProStacked's Cancel action to stop CLI work. Comment publication shows a disabled **Publishing…** action with a spinner, followed by an IDE notification once GitHub confirms success. PR/stack changes and AI work also report completion; failures and cancellations are distinguished. Routine reads finish in place without success balloons. Diff loading, base-branch lookup, and connection checks show local loading indicators.
 - Saving a comment keeps it private. **Submit review** lets you select drafts, add a summary, and choose Comment, Approve, or Request changes. GitHub does not allow approving or requesting changes on your own PR. General discussion comments are published separately from the review.
 - **Review with AI** beside the changed files generates private comments and opens Drafts. New AI items start unchecked. **Analyze feedback** in Summary & Activity evaluates eligible published conversations and saves private reply drafts. Each current thread also offers its own analysis. Both actions and Fix with AI check the local checkout before using it.
-- **Merge readiness:** Merge stays disabled until GitHub reports the PR ready, with no outstanding reviews, failing/pending checks, or blocked protections. Its tooltip explains the blocker. Unknown readiness and offline state keep Merge disabled; refresh to check again. Readiness is checked again before executing a merge, including each affected stack layer.
+- **Merge readiness:** Merge stays disabled until GitHub reports the PR ready, with no outstanding reviews, failing or pending required checks, or blocked protections. Its tooltip explains the blocker. Unknown readiness and offline state keep Merge disabled; refresh to check again. Readiness is checked again before executing a merge, including each affected stack layer.
 
 
 ## Selecting commits
 
-In an open PR, **Changes from N commits** opens a searchable commit picker, newest first by the displayed authored date. **All commits** remains at the top. Selecting one commit updates the file tree and opens historical files in a read-only diff against that commit's first parent. Return to **All commits** to use the full PR review and comment controls. A changed PR head resets the selection.
+In an open PR, **Changes from N commits** opens a searchable commit picker, newest first by the displayed authored date. **All commits** remains at the top. Selecting a commit updates the file tree and the existing PR diff tab. **Changes in** shows the selected commit. Use ↓ for an older commit and ↑ for a newer one. The diff compares the first parent with the selected commit and keeps the current file when available.
+
+Historical diffs are read-only. Choose **All commits** to comment, suggest changes or mark files viewed. A change to the PR head or base resets the comparison to **All commits**.
 
 The same picker is available while creating a PR. It changes the preview only; the created PR still contains the full head/base comparison.
 
 ## Using AI
 
-Choose **Copilot** or **Codex** in **Settings → Tools → ProStacked → Tools & connection**. Each provider retains its own executable, model, and limits. Blank model fields use the CLI default. Authenticate through the provider's CLI; ProStacked does not ask you to paste access tokens into its settings.
+Choose **Copilot** or **Codex** in **Settings → Tools → ProStacked → Tools & connection**. Each provider retains its own executable, model, and limits. Select a discovered model, enter a model ID, or leave **CLI default** selected. Authenticate through the provider's CLI; ProStacked does not ask you to paste access tokens into its settings.
 
 - **Review with AI** reviews the PR changes and creates private draft comments. Inspect them before submitting a review.
 - **Analyze feedback** evaluates published review conversations and drafts replies. It does not publish replies or modify code.
-- **Fix** opens an interactive session with the selected AI CLI in the IDE terminal. Follow progress and permission prompts there. Inspect local changes and run tests before committing; opening a session does not mean the fix succeeded.
-- The attachment icon adds one local context file, such as task notes or a design brief, to AI requests.
+- **Fix** opens an interactive session with the selected AI CLI in the IDE terminal. Follow progress and permission prompts there. When the AI reports completion, its session ends and the same tab returns to a shell. Inspect local changes and run tests before committing.
+- Expand **Context and options (optional)** to add instructions and files, enable strict mode, or change the provider and model for this review. Analyze and Fix share the same options for a single run, with strict mode available only for reviews.
 - **Review focus** and coding preferences guide architecture, correctness, tests, formatting, dependencies, and maintainability. They are prompt guidance, not enforced CI gates. Project/home instruction files are separate opt-in settings.
 
 Purple identifies AI actions and generated content. Draft indicators use amber, with a purple outline when a file contains AI-generated drafts. AI requests send relevant code and enabled context to the selected provider; its account and data policies apply.
@@ -69,13 +73,41 @@ See [review settings](review-settings.md), [AI review context](ai-review-context
 
 ## Working with stacks
 
-1. In **Stacks**, use search to find a stack or choose **Create stack**. Select a base branch, then add existing local branches or new names in bottom-to-top order.
-2. Open a stack and select a layer. Choose **Review PR #…** for the published diff, or **Checkout branch…** to work locally. Back to stack restores your place.
-3. **Add layer** adds a branch above the top layer. Existing layers must have compatible ancestry. The first layer of a new stack can fork from an older trunk; use rebase to bring it up to date.
+Stack operations open or reuse the project's **ProStacked · Stacks** tab in the Terminal tool window. Each operation clears the previous output. Its result stays visible until you start another stack operation or close the tab. To stop an active operation, use ProStacked's **Cancel** action.
+
+1. In the inbox, filter by **Stacks** to find a stack or choose **+ → New stack…**. Select a base branch, then add existing local branches or new names in bottom-to-top order.
+2. Open a stack and right-click a layer (or press Shift+F10 on the selected layer). Choose **Review PR #…** for the published diff, or **Checkout branch…** to work locally. Click the stack tab to return to the selected layer.
+   - From outside the stack, use **Check out a layer…** to choose a branch. For published stacks, the picker uses GitHub CLI to set up local tracking.
+   - If you already have a layer checked out and see **This stack isn't tracked locally**, choose **Check out stack…**. Commit or shelve local changes first. GitHub CLI may switch branches. ProStacked verifies the stack before enabling Push, Sync and Rebase. No operation is retried automatically.
+3. **Add layer** adds a branch above the top layer. Both **New Stack** and **Add layer** check existing branches for compatible ancestry. Review the proposed replay before choosing **Restack and create** or **Restack and add**. This saves backups and rewrites local branches before the CLI runs. If the CLI fails, the restacked branches remain available for a retry.
 4. **Push Stack** pushes active layers and creates missing PRs. Select **Ready for review** per layer, or use All ready / All drafts. The dialog previews commands. New PR titles/descriptions are generated by the stack CLI; edit the PR afterward if needed.
 5. **Sync stack…** previews the affected branches, checkout, remote and command. Confirm to fetch, rebase, push and update PR state. **Refresh workspace** and **Refresh PR** read GitHub data.
 6. The **Rebase** menu previews whole-stack, upstack, downstack and layers-only operations. Check the listed branches and confirm. Upstack and downstack start from the selected layer.
 7. **Unstack** always removes local tracking. You can also remove GitHub grouping, close open PRs with an optional comment, and delete remote/local branches. Closing and deletion are off by default. The dialog shows the planned commands and when checkout to the base is needed. Local deletion can remove unmerged branches.
+
+A **Ready** layer meets GitHub’s merge requirements. A mergeable layer with failing optional checks shows **Unstable** and a red Checks badge. You can merge through it. Pending optional checks alone leave the layer **Ready**. If a lower layer blocks merging, both **Ready** and **Unstable** layers show **Blocked downstack** until the blocker clears. Hover over the layer to see whether the affected checks are optional. **Not ready** can mean required reviews, checks or branch protection still block merging. Hover over the layer for the reason. **Open** means merge readiness is unconfirmed. The **Ready for review** checkbox in Push stack only controls draft status.
+
+### Fold layers
+
+Select a layer and open **More stack actions**, or right-click the layer. **Fold into layer below…** combines the selected layer with its immediate parent. **Fold all layers above into selected…** keeps the selected branch and includes every higher layer in order. Neither action folds into the stack base. You can fold layers with pending reviews or failing checks.
+
+Review the destination PR, affected branches and commit counts, then choose **Fold locally**. ProStacked keeps the source branches and their PRs, saves the original tips under `refs/prostacked/modify/`, and leaves GitHub unchanged. Choose **Push stack…** to review publication separately. Check any leftover PRs before closing them. Merge through is unavailable until the modified stack is published.
+
+### Repair a stack
+
+Opening or refreshing a stack checks local ancestry. An amber **Stack history is inconsistent** banner identifies missing recorded bases and layers that forked independently from the trunk. Choose **Review and repair** to preview the proposed changes. You can still review PRs and check out branches. The panel disables stack changes until a refresh confirms the history is consistent. If a parent simply gained new commits, use **Rebase whole stack** instead.
+
+Changing a PR’s target branch leaves the underlying Git history intact. If the PRs are ordered correctly on GitHub but each branch started on `main`, open **Stacks → More actions → Repair stack…**. Start on any clean local branch with the stack tracked by gh-stack and the active branches available locally and on the configured remote.
+
+The preview fetches the trunk and active layers. Check the layer order and proposed action before continuing.
+
+- **Repair metadata** corrects recorded parent commits when the branch histories already match.
+- **Restore from remote** uses a correctly stacked remote when local commits are accounted for. Inspect unmatched local work before retrying.
+- **Repair locally** replays the changes from each independent branch onto the preceding layer when the local and published tips match. The first active layer starts on the fetched trunk. Merged layers are left intact. ProStacked prepares the result in a temporary worktree. A conflict stops the operation before any original branch moves.
+
+ProStacked saves the original tips under the displayed backup prefix. Run `git for-each-ref refs/prostacked/restore/` to find them. If branches were rewritten, **Push repaired stack** offers a separate atomic push with explicit leases. Coordinate with collaborators before replacing published history. Declining keeps the repair local. The push updates branch tips only. It leaves PR targets unchanged.
+
+For ambiguous ranges, merge commits needing replay, or branches open in another worktree, inspect the affected layers before retrying.
 
 If a rebase pauses, open **Resolve conflicts…**, resolve and stage changes in the IDE, then choose **Continue rebase** or **Abort rebase** for the affected stack. Inspect the operation details and refreshed branches after a failure. A failed operation can have completed individual steps.
 
@@ -90,6 +122,10 @@ If a rebase pauses, open **Resolve conflicts…**, resolve and stage changes in 
 | Checkout/stack operation is blocked | Inspect uncommitted changes, branch ancestry, and any paused rebase. |
 | Preview still shows old UI | Rebuild the sandbox plugin and restart the sandbox IDE if dynamic reload cannot unload it. |
 
-Pull requests and stacks refresh every 60 seconds while their tool window is visible. Refresh pauses during foreground operations, demo mode, and offline use. Use Refresh to reload the active review's diff and conversations.
+Click **Refresh** in the tool window header to refresh immediately. Use the arrow beside it to select **30 seconds**, **1 minute** (default), **2 minutes**, **5 minutes**, **10 minutes**, or **Off**. ProStacked remembers the interval for this project and applies it to all tabs. With automatic refresh enabled, the visible tab also refreshes when reopened. **Off** leaves manual refresh available.
+
+An open PR updates its changed files, diff, checks, comments, and reviews. An open stack updates its layers and checks. After a push, ProStacked keeps your selected file if it still exists and marks drafts anchored to an older commit for rechecking. Automatic refresh pauses during foreground operations, demo mode, and offline use.
+
+PR authors, reviewers and published comment authors have small circular avatars. ProStacked loads them from GitHub’s avatar service and caches them for seven days under the IDE system directory in `prostacked/avatars/`. A cached picture or an initial appears if the image is unavailable.
 
 Private state is stored under the IDE system directory in `prostacked/`, outside the repository. Previously cached review content can be available offline; uncached content requires a connection.

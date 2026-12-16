@@ -48,6 +48,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         if (o.bool("merged") || o.str("merged_at").isNotBlank()) "merged" else o.str("state"), o.bool("draft"),
         o.str("html_url"), o.str("node_id"), o.child("head").child("repo").str("full_name"), o.str("mergeable_state"),
         createdAt = o.str("created_at"), updatedAt = o.str("updated_at"),
+        avatarUrl = o.child("user").str("avatar_url").takeIf(String::isNotBlank),
         labels = o.items("labels").map { it.str("name") }, assignees = o.items("assignees").map { it.str("login") })
     open fun pull(repo: Repository, number: Int): PullRequest {
         val pull = pr(api("repos/${repo.slug}/pulls/$number").obj())
@@ -58,17 +59,24 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         // A query failure or intervening push must not leave a previously enabled Merge button.
         if (summary == null || summary.str("headRefOid") != pull.headSha) return pull.copy(mergeable = "unknown")
         return pull.copy(mergeable = summary.str("mergeStateStatus").lowercase(), reviewDecision = summary.str("reviewDecision"),
-            checksStatus = summary.child("commits").items("nodes").firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty())
+            checksStatus = summary.rollup().str("state"),
+            onlyOptionalCheckIssues = number in optionalCheckIssues(repo, mapOf(number to summary)))
     }
     fun pulls(repo: Repository, state: String = "open"): List<PullRequest> {
         val rows = pages("repos/${repo.slug}/pulls?state=$state&sort=updated&direction=desc")
         val summaries = runCatching { summaries(repo, state) }.getOrDefault(emptyMap())
+        val optional = optionalCheckIssues(repo, summaries)
         return rows.map { row ->
-            val summary = summaries[row.int("number")]
-            pr(row).copy(mergeable = summary?.str("mergeStateStatus")?.takeIf { it.isNotBlank() }?.lowercase() ?: pr(row).mergeable, reviewDecision = summary?.str("reviewDecision").orEmpty(),
-                checksStatus = summary?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(),
+            val pull = pr(row)
+            val data = summaries[pull.number]
+            val summary = data?.takeIf { pull.headSha.isNotBlank() && it.str("headRefOid") == pull.headSha }
+            val merge = if (summary?.str("mergeable") == "CONFLICTING") "dirty"
+                else summary?.str("mergeStateStatus")?.lowercase() ?: "unknown"
+            pull.copy(mergeable = merge, reviewDecision = summary?.str("reviewDecision").orEmpty(),
+                checksStatus = summary?.rollup()?.str("state").orEmpty(),
+                onlyOptionalCheckIssues = summary != null && pull.number in optional,
                 requestedReviewers = row.items("requested_reviewers").map { it.str("login") },
-                commentCount = summary?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
+                commentCount = data?.get("totalCommentsCount")?.takeUnless { it.isJsonNull }?.asInt)
         }
     }
     fun pullForBranch(repo: Repository, branch: String, currentPr: Int): PullRequest? {
@@ -80,7 +88,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         val values = mutableMapOf<Int, JsonObject>(); var cursor: String? = null
         val states = if (state == "open") "[OPEN]" else "[OPEN,CLOSED,MERGED]"
         do {
-            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequests(first:100,after:\$cursor,states:$states,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number totalCommentsCount mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}pageInfo{hasNextPage endCursor}}}}"
+            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){pullRequests(first:100,after:\$cursor,states:$states,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number totalCommentsCount headRefOid mergeable mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}pageInfo{hasNextPage endCursor}}}}"
             val c = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "cursor" to cursor)).child("repository").child("pullRequests")
             c.items("nodes").forEach { values[it.int("number")] = it }
             cursor = c.child("pageInfo").str("endCursor").takeIf { c.child("pageInfo").bool("hasNextPage") }
@@ -129,7 +137,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     private fun comment(o: JsonObject): ReviewComment {
         val copilot = o.bool("is_copilot_code_review")
         return ReviewComment(o.long("id"), o.str("node_id"), o.child("user").str("login"), o.str("body"), o.str("html_url"), o.str("created_at"),
-            isCopilotReview = copilot,
+            avatarUrl = o.child("user").str("avatar_url").takeIf(String::isNotBlank), isCopilotReview = copilot,
             copilotSeverity = if (copilot) CopilotSeverity.fromGitHub(o.str("copilot_code_review_severity")) else null)
     }
     fun reviewComment(repo: Repository, id: Long): ReviewComment {
@@ -148,7 +156,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
     fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
     open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
-    private val commentFields = "nodes { databaseId id author { login } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
+    private val commentFields = "nodes { databaseId id author { login avatarUrl(size: 48) } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
     fun threads(repo: Repository, number: Int): List<ReviewThread> {
         val result = mutableListOf<ReviewThread>(); var cursor: String? = null
         do {
@@ -160,6 +168,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
                 val values = mutableListOf<ReviewComment>()
                 while (true) {
                     values.addAll(comments.items("nodes").filter { it.child("pullRequestReview").str("state") != "PENDING" }.map { c -> ReviewComment(c.long("databaseId"), c.str("id"), c.child("author").str("login"), c.str("body"), c.str("url"), c.str("createdAt"),
+                        avatarUrl = c.child("author").str("avatarUrl").takeIf(String::isNotBlank),
                         viewerCanUpdate = c.get("viewerCanUpdate")?.takeUnless { it.isJsonNull }?.asBoolean,
                         viewerCanDelete = c.get("viewerCanDelete")?.takeUnless { it.isJsonNull }?.asBoolean) })
                     if (!comments.child("pageInfo").bool("hasNextPage")) break
@@ -190,6 +199,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         return runs + statuses
     }
     fun content(repo: Repository, path: String, sha: String): String {
+        publishedLocalContent(root, runner, path, sha)?.let { return it }
         val encoded = path.split('/').joinToString("/") { URLEncoder.encode(it, Charsets.UTF_8).replace("+", "%20") }
         val o = api("repos/${repo.slug}/contents/$encoded?ref=$sha").obj()
         check(o.str("encoding") == "base64") { "This file is too large or unavailable as text. Open it on GitHub." }

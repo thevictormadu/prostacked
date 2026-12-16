@@ -5,12 +5,25 @@ import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import javax.swing.SwingUtilities
 import kotlin.test.*
-
 class AiReviewPresentationTest {
     private fun snapshot() = DemoData.snapshot(DemoData.state(Path.of("/tmp/demo")).pulls.first())
     private fun draft(path: String = "src/AuthService.cs") = ReviewDraft(account = "you", repo = "demo/acme", pr = 142,
         kind = DraftKind.INLINE, body = "Check null input", aiGenerated = true,
         anchor = LineAnchor("demo-head", path, DiffSide.RIGHT, 8, 8))
+
+    @Test fun `feedback preview formats code and hides publication markers without changing comments`() {
+        val thread = snapshot().threads.single()
+        val original = thread.comments.first().copy(body = "Expected `ValueError`.\n\n<!-- prostacked:abc-123 -->")
+        SwingUtilities.invokeAndWait {
+            val preview = aiFeedbackPreview(listOf(thread.copy(comments = listOf(original))))
+            val page = preview.viewport.view as ReviewPage
+            val body = page.components.filterIsInstance<javax.swing.JEditorPane>().single()
+            assertContains(body.text, "<code>ValueError</code>")
+            assertFalse(body.text.contains("prostacked:"))
+            assertEquals(0, body.caretPosition)
+            assertContains(original.body, "prostacked:abc-123")
+        }
+    }
 
     @Test fun `file indicators follow AI drafts while excluding manual stale and unrelated comments`() {
         val snap = snapshot()

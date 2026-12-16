@@ -11,10 +11,6 @@ import javax.swing.event.HyperlinkEvent
 
 internal class ReviewSummaryPanel(private val service: WorkspaceService, private val tab: ReviewVirtualFile) : JPanel(BorderLayout()), Disposable {
     private val generalComments = GeneralCommentsPanel(service, tab.key)
-    private val submit = JButton("Submit review").apply { addActionListener { service.reviewActions.publish(this) } }
-    private val analyze = button("Analyze feedback") {
-        service.state.snapshotFor(tab.key)?.let { service.analyze(it.threads, excludeOutdated = true) }
-    }
     private var shown: ReviewSnapshot? = null
     private var initialized = false
     private val unsubscribe: () -> Unit
@@ -31,10 +27,6 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
             }
         }
         val snapshot = state.snapshotFor(tab.key)
-        submit.isEnabled = snapshot != null && !state.busy && !state.offline
-        analyze.isVisible = snapshot?.threads?.any { it.eligibleForBulkAnalysis } == true
-        analyze.isEnabled = !state.busy && !state.offline && snapshot?.threads?.any { it.eligibleForBulkAnalysis } == true
-        analyze.toolTipText = "Analyze current published conversations"
         if (initialized && snapshot == shown) {
             if (snapshot != null) (components.firstOrNull() as? JTabbedPane)?.selectedIndex = if (state.showChecks) 1 else 0
             return
@@ -57,15 +49,12 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
                     service.change { it.copy(showChecks = tabs.selectedIndex == 1) }
             }
             add(tabs)
-            add(row(submit), BorderLayout.SOUTH)
         }
         revalidate(); repaint()
     }
     private fun current() = service.state.snapshotFor(tab.key) != null
-    private fun activity(s: ReviewSnapshot): JComponent = JPanel(BorderLayout()).apply {
-        add(row(analyze), BorderLayout.NORTH)
-        add(reviewActivityPage(s, generalComments) { thread -> if (current()) service.openReviewThread(thread) })
-    }
+    private fun activity(s: ReviewSnapshot): JComponent =
+        reviewActivityPage(s, generalComments) { thread -> if (current()) service.openReviewThread(thread) }
     private fun checks(s: ReviewSnapshot): JComponent = checksPage(s.pr.number, s.checks,
         openBrowser = { BrowserUtil.browse(it.url) },
         viewLog = { check ->
@@ -79,6 +68,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
 internal fun markdownView(markdown: String) = JEditorPane("text/html", "").apply {
     isEditable = false; isOpaque = false; border = JBUI.Borders.empty(8, 0)
     putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true)
+    editorKit = MarkdownImageEditorKit()
     val html = githubMarkdownHtml(markdown)
     val color = UIManager.getColor("Label.foreground") ?: Color.GRAY
     text = "<html><head><style>body { color: #${"%06x".format(color.rgb and 0xFFFFFF)}; margin: 0; } pre { white-space: pre-wrap; } a { color: #6c9cfa; }</style></head><body>$html</body></html>"

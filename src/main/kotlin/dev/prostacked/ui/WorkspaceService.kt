@@ -3,9 +3,9 @@ package dev.prostacked.ui
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.notification.NotificationGroupManager
@@ -24,47 +24,66 @@ import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.SwingUtilities
 
+internal data class SuggestionKey(val commentId: Long, val index: Int)
+
 internal data class WorkspaceState(
     val repository: Repository? = null, val account: String = "", val pulls: List<PullRequest> = emptyList(),
     val stacks: List<PrStack> = emptyList(), val snapshot: ReviewSnapshot? = null, val stack: PrStack? = null,
+    val worktrees: List<PrWorktree> = emptyList(),
     val branch: String = "", val busy: Boolean = false, val message: String = "Choose a repository, then refresh.",
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
     val showChecks: Boolean = false, val reviewDetails: Boolean = false, val selectedDiffPath: String? = null, val creatingPr: Boolean = false,
     val discussionDraft: String? = null, val showDrafts: Boolean = false, val stackOrigin: PrStack? = null, val stackSelection: String? = null,
+    val inspection: CommitInspection? = null,
     val reviewCommentTarget: ReviewCommentTarget? = null,
-    val aiReviewRunning: Boolean = false,
+    val aiReviewRunning: Boolean = false, val activeAiProvider: AiProvider? = null,
     val openingPr: PullRequest? = null,
     val generatingReplyThread: String? = null, val analyzingThread: String? = null, val fixingThread: String? = null,
+    val committingSuggestion: SuggestionKey? = null,
+    val activeFixThreads: Set<String> = emptySet(),
+    val activeFixProviders: Map<String, AiProvider> = emptyMap(),
     val attachingContext: Boolean = false,
     val feedbackFixStatus: Map<String, String> = emptyMap(),
+    val pausedConflict: ResolutionPlan? = null,
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
     val operationLabel: String? = null, val stackFeedback: StackOperationFeedback? = null,
 )
 
 @Service(Service.Level.PROJECT)
-internal class WorkspaceService(val project: Project) : Disposable {
+internal class WorkspaceHost(project: Project) : Disposable {
+    val home = WorkspaceService(project)
+    override fun dispose() = home.dispose()
+}
+
+internal class WorkspaceService(val project: Project, private val home: WorkspaceService? = null) : Disposable {
+    var tabs: WorkspaceTabs? = home?.tabs
+    private var disposed = false
     val demo = java.lang.Boolean.getBoolean("prostacked.demo")
     val runner = ProcessRunner { dev.prostacked.settings.ProStackedToolSettings.get().state.overrides() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArrayList<(WorkspaceState) -> Unit>()
     private var cancellation = Cancellation()
-    @Volatile var state = WorkspaceState(); private set
+    @Volatile var state: WorkspaceState = home?.state?.tabInitialState() ?: WorkspaceState(); private set
     val dataDir: Path = Path.of(PathManager.getSystemPath(), "prostacked", if (demo) "demo" else "live")
-    private val cache = WorkspaceCache(dataDir.resolve("workspaces"))
+    private val cache: WorkspaceCache = home?.cache ?: WorkspaceCache(dataDir.resolve("workspaces"))
     val reviewActions by lazy { WorkspaceActions(this) }
-    val progress = ReviewProgressStore(dataDir.resolve("review-progress"))
+    val progress: ReviewProgressStore = home?.progress ?: ReviewProgressStore(dataDir.resolve("review-progress"))
     fun session(pr: PullRequest = requireNotNull(state.snapshot).pr): ReviewSession {
         val repo = requireNotNull(state.repository)
         return ReviewSession(repo.root.toString(), repo.slug, state.account, pr.number)
     }
     fun showDrafts() {
-        selectWorkspaceTab("Pull Requests")
+        tabs?.select(this)
         com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("ProStacked")?.show()
         change { it.copy(showDrafts = true, reviewDetails = true) }
+        val snapshot = state.snapshot ?: return
+        currentDrafts(snapshot, drafts()).firstOrNull {
+            !needsReviewRecheck(it, snapshot) && draftTarget(snapshot, it)?.path in snapshot.files.map { file -> file.path }
+        }?.let(::navigateDraft)
     }
-    val store = ReviewStore(dataDir.resolve("drafts"))
+    val store: ReviewStore = home?.store ?: ReviewStore(dataDir.resolve("drafts"))
     private val editorFiles = mutableMapOf<ReviewTabKey, ReviewVirtualFile>()
-    private val demoViewedFiles = mutableMapOf<Int, MutableSet<String>>()
+    private val demoViewedFiles: MutableMap<Int, MutableSet<String>> = home?.demoViewedFiles ?: mutableMapOf()
     private var demoRecoveryPaused = true
     fun finishDemoRebase(stack: PrStack) {
         if (demo && stack == DemoData.pausedStack) { demoRecoveryPaused = false; refreshStackDetails(stack) }
@@ -93,18 +112,35 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
     fun stackGateway(repo: Repository = requireNotNull(state.repository)) = StackGateway(repo, runner, github(repo))
     private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
-    fun copilot(repo: Repository = requireNotNull(state.repository)) = CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
-        dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
-        dev.prostacked.settings.ProStackedToolSettings.get().state.options().copy(),
-        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).path(repo.slug, it.number) }
-            ?.let { ReviewAttachment.read(Path.of(it)) }, dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
-        state.snapshot?.pr?.let { dev.prostacked.settings.ReviewContextSettings.get(project).instructions(repo.slug, it.number) }.orEmpty())
-    fun feedbackAi(repo: Repository = requireNotNull(state.repository)): AiFeedbackProvider = copilot(repo)
+    private fun aiRunner(repo: Repository, selection: AiActionOptions? = null): CopilotRunner {
+        val tools = dev.prostacked.settings.ProStackedToolSettings.get().state
+        val provider = selection?.provider ?: tools.provider
+        val options = if (provider == AiProvider.CODEX) tools.codex else tools.copilot
+        return CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
+            dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
+            options.copy(model = selection?.model ?: options.model), provider = provider,
+            additionalContext = selection?.instructions.orEmpty(), strictScope = selection?.strictScope == true,
+            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) })
+    }
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
     fun listen(listener: (WorkspaceState) -> Unit): () -> Unit { listeners.add(listener); listener(state); return { listeners.remove(listener) } }
-    private fun edt(block: () -> Unit) { if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!project.isDisposed) block() } }
-    fun change(transform: (WorkspaceState) -> WorkspaceState) = edt { state = transform(state); listeners.forEach { it(state) } }
+    private fun edt(block: () -> Unit) { if (disposed) return; if (SwingUtilities.isEventDispatchThread()) block() else ApplicationManager.getApplication().invokeLater { if (!disposed && !project.isDisposed) block() } }
+    fun change(transform: (WorkspaceState) -> WorkspaceState): Unit = edt {
+        val previous = state
+        state = transform(previous).validateInspection(previous)
+        if (home != null && state.repository == home.state.repository && state.account == home.state.account) {
+            val next = home.state.withRepositoryChanges(previous, state)
+            if (next != home.state) home.change { next }
+        }
+        listeners.forEach { it(state) }
+    }
+    fun updateRepository(before: WorkspaceState, after: WorkspaceState) {
+        val updated = state.withRepositoryChanges(before, after)
+        if (updated == state) return
+        state = updated
+        listeners.forEach { it(state) }
+    }
     @Volatile private var stackTerminal: StackOperationTerminal? = null
     fun message(text: String) {
         stackTerminal?.append(text)
@@ -145,6 +181,9 @@ internal class WorkspaceService(val project: Project) : Disposable {
         notification.notify(project)
     }
     fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
+    fun <T> task(label: String, work: (Cancellation) -> T, failed: (Throwable) -> Unit, done: (T) -> Unit) =
+        runTask(label, false, work, failed = failed, done = done)
+
     fun reportStackFeedback(feedback: StackOperationFeedback) {
         change { it.copy(stackFeedback = feedback) }
         notify(if (demo) "Demo: ${feedback.title}" else feedback.title,
@@ -153,13 +192,13 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 StackFeedbackKind.INFORMATION -> NotificationType.INFORMATION
                 StackFeedbackKind.WARNING -> NotificationType.WARNING
                 StackFeedbackKind.ERROR -> NotificationType.ERROR
-            }, "View details") { showText(project, feedback.title, feedback.detail + "\n\n" + feedback.output) }
+            }, "View details") { showText(project, feedback.title, listOf(feedback.detail, feedback.output).filter(String::isNotBlank).joinToString("\n\n")) }
     }
     fun stackActionUnavailable(detail: String) = reportStackFeedback(StackOperationFeedback(
         "Stack action unavailable", detail, StackFeedbackKind.WARNING,
         repository = state.repository?.slug.orEmpty(), stack = state.stack))
     fun <T> stackTask(label: String, work: (Cancellation) -> T, stack: PrStack? = state.stack, needsStackCli: Boolean = true, done: (T) -> Unit = {}) {
-        if (state.busy) return
+        if (state.busy || !checkoutAvailable()) return
         val repo = state.repository
         var paused = false
         val terminal = repo?.let { StackOperationTerminal.open(project, it.root, label) }
@@ -173,13 +212,13 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 if (!demo && needsStackCli && repo != null) check(stackGateway(repo).available()) {
                     "Stack authoring needs the gh-stack extension. Run gh extension install github/gh-stack, then retry this action."
                 }
-                runner.withStderr({ terminal?.append(it) }) { work(token) }
+                runner.withStackLog({ terminal?.append(it) }) { work(token) }
             } finally {
                 paused = !demo && repo != null && stack != null && runCatching { stackRebaseInProgress(git(repo), stack) }.getOrDefault(false)
             }
         }, notifyOutcome = false, failed = { error ->
             val feedback = stackFailureFeedback(label, error, paused).copy(repository = repo?.slug.orEmpty(), stack = stack)
-            terminal?.finish("${feedback.title}\n${feedback.detail}\n${feedback.output}")
+            terminal?.finish(feedback)
             stackTerminal = null
             reportStackFeedback(feedback)
             if (state.repository == repo) state.stack?.let(::refreshStackDetails)
@@ -187,21 +226,23 @@ internal class WorkspaceService(val project: Project) : Disposable {
             val feedback = if (value is StackSubmissionResult) stackSubmissionFeedback(value, paused)
                 else if (value is StackRemovalResult) stackRemovalFeedback(value)
                 else stackSuccessFeedback(label, (value as? String).orEmpty(), paused)
-            terminal?.finish("${feedback.title}\n${feedback.detail}\n${feedback.output}")
+            terminal?.finish(feedback)
             stackTerminal = null
             reportStackFeedback(feedback.copy(repository = repo?.slug.orEmpty(), stack = stack))
             done(value)
         }
     }
-    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true, done: (T) -> Unit = {}) {
+    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
+                            aiProvider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
+                            committingSuggestion: SuggestionKey? = null,
+                            done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
         cancelBackgroundRefresh()
         cancellation = Cancellation(); val token = cancellation
         val repository = state.repository?.slug.orEmpty()
         val pullNumber = state.snapshot?.pr?.number
-        val aiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
-        val aiOperation = aiReview || label.startsWith("Analyzing") || label == "Opening AI fix terminal" || label == "Generating PR description"
-        change { it.copy(busy = true, operationLabel = label, aiReviewRunning = aiReview, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
+        val aiOperation = aiReview || label.startsWith("Analyzing") || label == "Opening AI fix terminal" || label == "Generating PR description" || label == "Generating AI reply"
+        change { it.copy(busy = true, committingSuggestion = committingSuggestion, activeAiProvider = aiProvider.takeIf { aiOperation }, operationLabel = label, aiReviewRunning = aiReview, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
         scope.launch {
             // Keep the existing ProStacked Cancel action: blocking CLI work checks its token.
             // Disabling cancellation in the IDE indicator avoids a second cancellation mechanism.
@@ -210,7 +251,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
             edt {
-                change { it.copy(busy = false, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                change { it.copy(busy = false, committingSuggestion = null, activeAiProvider = null, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, assessments = emptyMap()) }
                 result.fold(onSuccess = { value ->
                     operationCompletionTitle(label)?.takeIf { notifyOutcome }?.let { title ->
@@ -238,6 +279,15 @@ internal class WorkspaceService(val project: Project) : Disposable {
             }
         }
     }
+    val checkoutInUse get() = state.pausedConflict != null || stackTerminal != null || state.activeFixThreads.isNotEmpty() ||
+        state.activeAiProvider != null || state.operationLabel?.startsWith("Checking out ") == true
+
+    fun checkoutAvailable(): Boolean {
+        if (tabs?.checkoutInUseByOther(this) != true) return true
+        notify("Working tree in use", "Finish the AI or Git operation in the other ProStacked tab before changing this checkout.", NotificationType.WARNING)
+        return false
+    }
+
     fun cancel() { cancellation.cancel(); message("Cancelling… any partial code changes remain available for inspection.") }
     fun connect(root: Path) {
         if (demo) { change { DemoData.state(root) }; return }
@@ -256,7 +306,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     message = "Offline cache · ${e.message}. Private drafts remain available; reconnect before publishing.")
             }
         }) { loaded ->
-            change { loaded }; startWatcher()
+            change { loaded.copy(activeFixThreads = it.activeFixThreads, activeFixProviders = it.activeFixProviders, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher(); refreshWorktrees()
             if (!loaded.offline) loadStackMembership(loaded)
         }
     }
@@ -276,7 +326,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return
         val stacks = state.stacks.filterNot { sameStack(it, stack) } + stack
         cache.write(repo, state.account, state.pulls, stacks)
-        change { it.copy(stacks = stacks, stack = stack, branch = branch) }
+        change { it.copy(stacks = stacks, stack = stack.takeIf { state.stack != null }, branch = branch) }
     }
     private fun startWatcher() {
         if (initialized) return; initialized = true
@@ -294,8 +344,12 @@ internal class WorkspaceService(val project: Project) : Disposable {
     }
     fun cancelBackgroundRefresh() { backgroundRefresh?.cancel(); backgroundRefresh = null }
 
-    /** Refresh only browser data: keep the open review, editors, drafts, and foreground status intact. */
-    fun refreshInBackground(all: Boolean, stillVisible: () -> Boolean) {
+    private data class BackgroundUpdate(
+        val pulls: List<PullRequest>, val stacks: List<PrStack>, val review: ReviewSnapshot?, val details: StackDetails?,
+    )
+
+    /** Read visible details independently so a failed request leaves the last good data in place. */
+    fun refreshInBackground(all: Boolean, reviewVisible: Boolean, stackVisible: Boolean, stillVisible: () -> Boolean) {
         val before = state; val repo = before.repository ?: return
         if (demo || before.busy || before.offline || backgroundRefresh != null || !stillVisible()) return
         val token = Cancellation(); backgroundRefresh = token
@@ -307,20 +361,34 @@ internal class WorkspaceService(val project: Project) : Disposable {
                         runner.run(root, arguments, input, token, timeout, onLine)
                 }
                 val api = GitHubGateway(repo.root, readRunner)
-                val pulls = api.pulls(repo, if (all) "all" else "open")
+                val pulls = runCatching { api.pulls(repo, if (all) "all" else "open") }.getOrDefault(before.pulls)
                 token.check()
-                // Some GitHub hosts do not expose stacks; retain the last known stack list on failure.
+                val review = before.snapshot?.takeIf { reviewVisible }?.let { old ->
+                    runCatching { ReviewLoader(repo, runner, token).load(old.pr.number) }.getOrNull()
+                }
+                token.check()
                 val stacks = runCatching { cache.mergeStacks(StackGateway(repo, readRunner, api).remote(), before.stacks) }
                     .getOrDefault(before.stacks)
                 token.check()
-                pulls to stacks
+                val details = before.stack?.takeIf { stackVisible }?.let { old ->
+                    val stack = stacks.firstOrNull { sameStack(it, old) } ?: old
+                    runCatching { StackDetailsLoader(repo, readRunner, token).load(stack) }
+                        .getOrNull()
+                }
+                token.check()
+                BackgroundUpdate(pulls, stacks, review, details)
             }
             edt {
                 if (backgroundRefresh === token) {
                     backgroundRefresh = null
-                    if (stillVisible()) result.onSuccess { (pulls, stacks) ->
-                        val next = refreshedWorkspaceLists(before, state, pulls, stacks)
-                        if (next != state) change { next }
+                    if (stillVisible()) result.onSuccess { update ->
+                        val next = refreshedWorkspaceLists(before, state, update.pulls, update.stacks, update.review, update.details)
+                        if (next != state) {
+                            val pr = next.snapshot?.pr
+                            if (pr != null && pr.headSha != before.snapshot?.pr?.headSha)
+                                store.invalidate(before.account, repo.slug, pr.number, pr.headSha)
+                            change { next }
+                        }
                     }
                 }
                 // A transient read failure keeps the current lists; the next visible tick retries.
@@ -331,7 +399,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
     fun refresh(all: Boolean = false, includeStacks: Boolean = true) {
         val repo = state.repository ?: return
         if (demo) { message("Demo data · no GitHub requests or branch changes"); return }
-        if (state.offline) { connect(repo.root); return }
+        if (state.offline) { (home ?: this).connect(repo.root); return }
         var stackReadError: String? = null
         task(if (includeStacks) "Refreshing pull requests and stacks" else "Refreshing pull requests", { _ ->
             val api = github(repo)
@@ -343,6 +411,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             val snapshot = if (old != null) load(repo, old.pr.number) else null
             Triple(pulls, stacks, snapshot)
         }) { (prs, stacks, snapshot) ->
+            refreshWorktrees()
             val selected = state.stack?.let { previous -> stacks.firstOrNull { sameStack(it, previous) } }
             change { current ->
                 val path = current.snapshot?.let {
@@ -375,12 +444,17 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val session = ReviewSession(repo.root.toString(), repo.slug, account, number)
         return dataDir.resolve("cache/${session.storageKey}.json")
     }
+    private fun cacheSnapshot(repo: Repository, account: String, snapshot: ReviewSnapshot) {
+        cacheReview(cachedSnapshot(repo, account, snapshot.pr.number), snapshot) { error ->
+            com.intellij.openapi.diagnostic.Logger.getInstance(WorkspaceService::class.java)
+                .warn("Could not update the offline review cache", error)
+        }
+    }
     private fun load(repo: Repository, number: Int, checkoutPr: PullRequest? = null,
                      token: Cancellation = Cancellation(), progress: (String) -> Unit = {}): ReviewSnapshot {
         val snapshot = ReviewLoader(repo, runner, token).load(number, checkoutPr, progress)
         store.invalidate(state.account, repo.slug, number, snapshot.pr.headSha)
-        Files.createDirectories(dataDir.resolve("cache"))
-        Files.writeString(cachedSnapshot(repo, state.account, number), json.toJson(snapshot))
+        cacheSnapshot(repo, state.account, snapshot)
         return snapshot
     }
     fun findBaseBranchPullRequest(pr: PullRequest, done: (Result<PullRequest?>) -> Unit): Job {
@@ -419,27 +493,26 @@ internal class WorkspaceService(val project: Project) : Disposable {
         }
     }
     private val origins = mutableMapOf<ReviewSession, PrStack?>()
-    fun openReview(pr: PullRequest) = openPublished(pr, null, null)
-    fun retryOpenReview() { state.openingPr?.let { openPublished(it, state.stackOrigin, null) } }
+    fun openReview(pr: PullRequest) {
+        tabs?.let { it.openReview(pr); return }
+        loadReview(pr, null)
+    }
+    fun loadReview(pr: PullRequest, origin: PrStack?) = openPublished(pr, origin, null)
     fun openEditorReview(pr: PullRequest, kind: ReviewTabKind) = openPublished(pr, origins[session(pr)], kind)
     fun reviewLayer(stack: PrStack, layer: StackLayer) {
         val number = layer.pr ?: return
         val pr = state.pulls.firstOrNull { it.number == number }
-        if (pr != null) openPublished(pr, stack, null)
+        if (pr != null) tabs?.openReview(pr, stack) ?: openPublished(pr, stack, null)
         else if (state.offline) message("Reconnect to load PR #$number.")
-        else task("Finding PR #$number", { github().pull(requireNotNull(state.repository), number) }) { openPublished(it, stack, null) }
-    }
-    fun selectWorkspaceTab(title: String) {
-        val window = com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow("ProStacked") ?: return
-        window.contentManager.contents.firstOrNull { it.displayName == title }?.let { window.contentManager.setSelectedContent(it) }
+        else task("Finding PR #$number", { github().pull(requireNotNull(state.repository), number) }) { tabs?.openReview(it, stack) ?: openPublished(it, stack, null) }
     }
     private fun openPublished(pr: PullRequest, origin: PrStack?, editor: ReviewTabKind?, draftsFirst: Boolean = false) {
         val repo = state.repository ?: return
         val key = session(pr)
         if (state.busy) return
+        refreshWorktrees()
         origins[key] = origin
         change { it.copy(stackOrigin = origin) }
-        selectWorkspaceTab("Pull Requests")
         runTask("Opening PR #${pr.number}…", false, { token ->
             if (demo) {
                 repeat(4) { token.check(); Thread.sleep(100) }
@@ -473,14 +546,20 @@ internal class WorkspaceService(val project: Project) : Disposable {
             change { it.copy(snapshot = snapshot, openingPr = null, stackOrigin = origin, showDrafts = draftsFirst,
                 assessments = emptyMap(), feedbackFixStatus = emptyMap(), reviewCommentTarget = null, discussionDraft = null,
                 reviewDetails = true, selectedDiffPath = file?.path) }
-            if (file != null && editor != ReviewTabKind.SUMMARY) openDiff(file, focus = true) else openSummary()
+            if (draftsFirst) showDrafts()
+            else if (tabs == null || tabs?.active() == this) {
+                if (file != null && editor != ReviewTabKind.SUMMARY) openDiff(file, focus = true) else openSummary()
+            }
         }
     }
     fun openStack(stack: PrStack, selectedBranch: String? = null) {
+        tabs?.let { it.openStack(stack, selectedBranch, this); return }
+        loadStack(stack, selectedBranch)
+    }
+    fun loadStack(stack: PrStack, selectedBranch: String?) {
         change { it.copy(stack = stack, stackSelection = selectedBranch, stackDetails = null, stackDetailsError = null) }
         refreshStackDetails(stack)
     }
-    fun backToStacks() { change { it.copy(stack = null, stackDetails = null, stackDetailsError = null) } }
     fun refreshStackDetails(stack: PrStack) {
         val repo = state.repository ?: return
         if (state.busy || state.stack?.let { sameStack(it, stack) } != true) return
@@ -488,7 +567,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             val details = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
                 val pr = state.pulls.firstOrNull { it.number == layer.pr }
                 StackLayerDetails(layer, pr?.draft, 12 + index * 9, index, pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1))
-            }, state.branch, rebaseInProgress = stack == DemoData.pausedStack && demoRecoveryPaused,
+            }, state.branch, tracking = StackTracking.TRACKED, rebaseInProgress = stack == DemoData.pausedStack && demoRecoveryPaused,
                 pausedBranch = "demo/rebase-recovery".takeIf { stack == DemoData.pausedStack && demoRecoveryPaused })
             change { it.copy(stackDetails = details, stackDetailsError = null) }; return
         }
@@ -496,7 +575,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
         runTask("Loading stack details", false, { token -> StackDetailsLoader(repo, runner, token).load(stack) },
             failed = { error -> if (state.stack?.let { sameStack(it, stack) } == true) change { it.copy(stackDetailsError = error.message) } }) { details ->
             if (state.repository == repo && state.stack?.let { sameStack(it, stack) } == true)
-                change { it.copy(stack = stack, stackDetails = details, stackDetailsError = null) }
+                change { it.copy(stack = stack, branch = details.branch, stackDetails = details, stackDetailsError = null) }
         }
     }
     fun forgetStack(stack: PrStack) {
@@ -504,12 +583,21 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val remaining = state.stacks.filterNot { sameStack(it, stack) }
         cache.write(repo, state.account, state.pulls, remaining)
         change { it.copy(stacks = remaining, stack = null, stackDetails = null, stackDetailsError = null) }
+        tabs?.close(this)
     }
     fun openConflictTools(component: javax.swing.JComponent) {
         val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
         val action = manager.getAction("Git.ResolveConflicts")
-        if (action == null || demo) openLocalChanges()
-        else manager.tryToExecute(action, null, component, "ProStacked", true)
+        if (action == null || demo) return openLocalChanges()
+        // Git.ResolveConflicts reads the IDE change list, which can lag behind a CLI merge.
+        com.intellij.openapi.vfs.VirtualFileManager.getInstance().asyncRefresh {
+            if (disposed || project.isDisposed) return@asyncRefresh
+            com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+            com.intellij.openapi.vcs.changes.ChangeListManager.getInstance(project).invokeAfterUpdate(true) {
+                if (!disposed && !project.isDisposed && component.isShowing)
+                    manager.tryToExecute(action, null, component, "ProStacked", true)
+            }
+        }
     }
 
     fun openLocalChanges() {
@@ -517,16 +605,41 @@ internal class WorkspaceService(val project: Project) : Disposable {
         (windows.getToolWindow("Commit") ?: windows.getToolWindow("Version Control"))?.activate(null)
     }
 
-    fun withReviewCheckout(action: String, needsAi: Boolean = false, proceed: () -> Unit) {
+    private fun showCheckoutBlocked(error: Throwable, retry: () -> Unit) {
+        if (error is java.util.concurrent.CancellationException || error is ProcessCanceledException) return
+        when (com.intellij.openapi.ui.Messages.showDialog(project, error.message.orEmpty(), "Checkout blocked",
+            arrayOf("Open local changes", "Retry checkout", "Cancel"), 2, null)) {
+            0 -> openLocalChanges()
+            1 -> SwingUtilities.invokeLater(retry)
+        }
+    }
+
+    fun refreshWorktrees() {
+        val repo = state.repository ?: return
+        if (demo) return
+        scope.launch {
+            val found = runCatching { git(repo).worktrees() }.getOrNull() ?: return@launch
+            change { if (it.repository == repo) it.copy(worktrees = found) else it }
+        }
+    }
+
+    fun openPrWorktree(path: Path) {
+        if (!java.nio.file.Files.isDirectory(path)) { message("Worktree is unavailable: $path. Refresh the PR list."); return }
+        val existing = com.intellij.ide.impl.ProjectUtil.findAndFocusExistingProjectForPath(path)
+        if (existing == null) com.intellij.ide.impl.ProjectUtil.openOrImport(path, null, true)
+    }
+
+    fun withReviewCheckout(action: String, needsAi: Boolean = false,
+                           provider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider, proceed: () -> Unit) {
         val snapshot = state.snapshot ?: return
         val repo = state.repository ?: return
-        if (state.offline || state.busy) return
+        if (state.offline || state.busy || !checkoutAvailable()) return
         val account = state.account
         val pr = snapshot.pr
         fun current() = state.repository == repo && state.account == account &&
             state.snapshot?.pr == pr && !state.busy && !state.offline
         fun checkout() {
-            if (!current()) return
+            if (!current() || !checkoutAvailable()) return
             if (!demo) saveWorkspaceDocuments()
             runTask("Checking out ${pr.head}", false, { token ->
                 if (!demo) {
@@ -535,60 +648,91 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     git(repo).requirePublishedCheckout(pr)
                 }
             }, notifyOutcome = false, failed = { error ->
-                if (current() && error !is java.util.concurrent.CancellationException) {
-                    when (com.intellij.openapi.ui.Messages.showDialog(project, error.message.orEmpty(), "Checkout blocked",
-                        arrayOf("Open local changes", "Retry checkout", "Cancel"), 2, null)) {
-                        0 -> openLocalChanges()
-                        1 -> SwingUtilities.invokeLater { withReviewCheckout(action, needsAi, proceed) }
-                    }
-                }
+                if (current()) showCheckoutBlocked(error) { withReviewCheckout(action, needsAi, provider, proceed) }
             }) {
                 if (current()) { change { it.copy(branch = pr.head) }; proceed() }
             }
         }
         task("Checking checkout for PR #${pr.number}", { _ ->
-            if (demo) state.branch to (state.branch == pr.head) else {
+            if (demo) Triple(state.branch, state.branch == pr.head, emptyList<PrWorktree>()) else {
                 val git = git(repo)
                 val branch = runCatching { git.branch() }.getOrDefault("Detached HEAD")
-                branch to (branch == pr.head && git.head() == pr.headSha)
+                Triple(branch, branch == pr.head && git.head() == pr.headSha, git.worktrees())
             }
-        }) { (branch, matches) ->
-            if (!current()) return@task
+        }) { (branch, matches, worktrees) ->
+            change { it.copy(worktrees = worktrees) }
+            if (!current() || !checkoutAvailable()) return@task
             if (needsAi && !demo) {
-                val provider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
                 if (runCatching { runner.executable(provider.executable) }.isFailure) {
                     notifyAiError(provider, "Install ${provider.label} CLI or configure its executable in ProStacked Settings, then retry $action.")
                     return@task
                 }
             }
             if (matches) proceed()
-            else if (confirm(project, action, "Current checkout: $branch\nRequired checkout: ${pr.head} at ${pr.headSha.take(10)}\n\nCheck out PR #${pr.number} to continue?", "Checkout ${pr.head}")) checkout()
+            else {
+                val other = prWorktree(worktrees, pr, repo.slug)?.takeIf { !sameWorktreePath(it.path, repo.root) }
+                if (other != null) {
+                    if (confirm(project, action, "${pr.head} is checked out in:\n${other.path}\n\nOpen that worktree, then run $action there?", "Open PR worktree")) openPrWorktree(other.path)
+                } else {
+                    if (demo) {
+                        if (confirm(project, action, "Check out ${pr.head} to continue?", "Checkout ${pr.head}")) checkout()
+                        return@task
+                    }
+                    val target = repo.root.resolveSibling("${repo.root.fileName}-pr-${pr.number}")
+                    when (com.intellij.openapi.ui.Messages.showDialog(project,
+                        "Current checkout: $branch\nRequired: ${pr.head} at ${pr.headSha.take(10)}\n\nYou can check out here or create a separate worktree at:\n$target",
+                        action, arrayOf("Checkout here", "Create PR worktree", "Cancel"), 2, null)) {
+                        0 -> checkout()
+                        1 -> task("Creating PR worktree", { token -> git(repo).createPrWorktree(pr, repo, target, token) }) {
+                            refreshWorktrees(); openPrWorktree(it)
+                        }
+                    }
+                }
+            }
         }
     }
 
-    fun checkoutLayer(layer: StackLayer) {
+    fun checkoutLayer(layer: StackLayer, trackStack: Boolean = false) {
         val repo = state.repository ?: return
-        if (!demo) saveWorkspaceDocuments()
-        stackTask("Checking out ${layer.branch}", { token ->
-            if (demo) layer.branch else {
-                if (layer.branch in git(repo).branches()) git(repo).checkoutBranch(layer.branch)
-                else if (layer.pr != null) git(repo).checkout(github(repo).pull(repo, layer.pr), repo, token)
-                else stackGateway(repo).checkout(layer, token)
-                git(repo).branch()
+        val stack = state.stack ?: return
+        val account = state.account
+        fun current() = !disposed && state.repository == repo && state.account == account &&
+            state.stack == stack && !state.busy && !state.offline && checkoutAvailable() && !hasPausedStackRebase(state)
+
+        fun checkout() {
+            if (!current()) return
+            if (!demo) saveWorkspaceDocuments()
+            runTask("Checking out ${layer.branch}", false, { token ->
+                if (demo) layer.branch else {
+                    check(!StackModification(repo, runner).interrupted()) {
+                        "Restore the interrupted modification from More stack actions before checking out a branch."
+                    }
+                    val workspace = git(repo)
+                    if (runCatching { workspace.branch() }.getOrNull() != layer.branch) {
+                        check(!stackRebaseInProgress(workspace, stack)) { "Continue or abort the paused stack rebase before checking out a branch." }
+                        when {
+                            trackStack -> stackGateway(repo).checkout(layer, token)
+                            layer.branch in workspace.branches() -> workspace.checkoutBranch(layer.branch)
+                            layer.pr != null -> workspace.checkout(github(repo).pull(repo, layer.pr), repo, token)
+                            else -> stackGateway(repo).checkout(layer, token)
+                        }
+                    }
+                    workspace.branch()
+                }
+            }, notifyOutcome = false, failed = { error ->
+                if (current()) showCheckoutBlocked(error, ::checkout)
+            }) { branch ->
+                if (current()) {
+                    change { it.copy(branch = branch, message = "Checked out $branch.") }
+                    refreshStackDetails(stack)
+                }
             }
-        }, needsStackCli = false) { branch ->
-            change { it.copy(branch = branch, message = "Checked out $branch.") }
-            state.stack?.let(::refreshStackDetails)
         }
-    }
-    fun backFromReview() {
-        val origin = state.stackOrigin
-        val number = state.openingPr?.number ?: state.snapshot?.pr?.number
-        backToPullRequests()
-        if (origin != null) {
-            selectWorkspaceTab("Stacks")
-            state.stacks.firstOrNull { sameStack(it, origin) }?.let { stack -> openStack(stack, stack.layers.firstOrNull { it.pr == number }?.branch) }
-        }
+
+        if (!current()) return
+        val prompt = if (trackStack) "Check out ${layer.branch} and set up local tracking for stack #${stack.number}?"
+            else "Check out ${layer.branch} in the current working tree?"
+        if (confirm(project, "Checkout branch", prompt, "Checkout here")) checkout()
     }
     fun backToPullRequests() {
         if (state.openingPr != null && state.busy) cancel()
@@ -630,27 +774,27 @@ internal class WorkspaceService(val project: Project) : Disposable {
         val repo = state.repository ?: return
         val file = snapshot.files.firstOrNull { it.path == path } ?: return
         if (state.busy || state.offline || file.viewed == null) return
-        fun apply() = change { current ->
+        fun apply(value: Boolean) = change { current ->
             val active = current.snapshotFor(tab)
             if (active?.pr?.headSha != snapshot.pr.headSha) current else current.copy(
-                snapshot = active.copy(files = active.files.map { if (it.path == path) it.copy(viewed = viewed) else it }),
+                snapshot = active.copy(files = active.files.map { if (it.path == path) it.copy(viewed = value) else it }),
                 revision = current.revision + 1)
         }
         if (demo) {
             val marked = demoViewedFiles.getOrPut(snapshot.pr.number) { mutableSetOf() }
             if (viewed) marked.add(path) else marked.remove(path)
-            apply(); return
+            apply(viewed); return
         }
-        task(if (viewed) "Marking file viewed" else "Marking file unviewed", { _ ->
+        apply(viewed)
+        runTask(if (viewed) "Marking file viewed" else "Marking file unviewed", false, { _ ->
             git(repo).exclusive {
                 val api = github(repo)
                 requireReviewIdentity(repo, snapshot, tab.account)
                 api.viewed(snapshot.pr, path, viewed)
                 val updated = snapshot.copy(files = snapshot.files.map { if (it.path == path) it.copy(viewed = viewed) else it })
-                Files.createDirectories(dataDir.resolve("cache"))
-                Files.writeString(cachedSnapshot(repo, tab.account, snapshot.pr.number), json.toJson(updated))
+                cacheSnapshot(repo, tab.account, updated)
             }
-        }) { apply() }
+        }, failed = { apply(file.viewed) })
     }
     fun openSummary() { change { it.copy(reviewDetails = true, showChecks = false) }; openTab(ReviewTabKind.SUMMARY) }
     fun openChecks() { change { it.copy(reviewDetails = true, showChecks = true) }; openTab(ReviewTabKind.SUMMARY) }
@@ -688,19 +832,46 @@ internal class WorkspaceService(val project: Project) : Disposable {
         if (file == null) { message("${current.path} is no longer in this PR's changed files."); return }
         openDiff(file, focus = true, target = reviewCommentTarget(snapshot, current))
     }
+    fun switchComparison(preview: CreationDiffPreview?) {
+        change { it.switchComparison(preview) }
+        openTab(ReviewTabKind.DIFF, false)
+    }
+
+    fun selectDiffPath(path: String) {
+        val history = state.inspection
+        if (history == null) {
+            progress.update(session()) { it.copy(file = path) }
+            change { it.copy(selectedDiffPath = path, reviewCommentTarget = null) }
+        } else if (history.preview.files.any { it.path == path }) {
+            change { it.copy(inspection = history.copy(path = path)) }
+        }
+    }
+
+    fun openDisplayedDiff(file: ChangedFile, focus: Boolean) {
+        if (state.inspection == null) return openDiff(file, focus)
+        selectDiffPath(file.path)
+        openTab(ReviewTabKind.DIFF, focus)
+    }
+
     fun openDiff(file: ChangedFile, focus: Boolean = false, target: ReviewCommentTarget? = null) {
         val snapshot = state.snapshot ?: return
         if (snapshot.files.none { it.path == file.path }) return
         progress.update(session()) { it.copy(file = file.path) }
-        change { it.copy(selectedDiffPath = file.path, reviewDetails = true, reviewCommentTarget = target) }
+        change { it.copy(inspection = null, selectedDiffPath = file.path, reviewDetails = true, reviewCommentTarget = target) }
         openTab(ReviewTabKind.DIFF, focus)
     }
     private fun openTab(kind: ReviewTabKind, focus: Boolean = true) = edt {
         val repo = state.repository ?: return@edt
         val pr = if (kind == ReviewTabKind.STACK) null else state.snapshot?.pr ?: return@edt
         val key = ReviewTabKey(repo.root.toString(), repo.slug, pr?.number, kind, state.account)
-        val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr) }
-        WriteIntentReadAction.run { FileEditorManager.getInstance(project).openFile(file, focus) }
+        lastEditor = kind
+        val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr, this) }
+        FileEditorManager.getInstance(project).requestOpenFile(file, FileEditorOpenRequest.withFocus(focus))
+            .whenComplete { _, error ->
+                if (error != null && error !is java.util.concurrent.CancellationException) edt {
+                    notify("Could not open review tab", error.message ?: file.name, NotificationType.ERROR)
+                }
+            }
     }
     fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, done: (Result<Pair<String, String>>) -> Unit): Job {
         val repo = requireNotNull(state.repository)
@@ -714,17 +885,17 @@ internal class WorkspaceService(val project: Project) : Disposable {
             if (isActive) edt { done(result) }
         }
     }
-    fun diffContents(repo: Repository, snapshot: ReviewSnapshot, file: ChangedFile): Pair<String, String> {
-        val name = key(Path.of("${repo.slug}/${snapshot.pr.baseSha}/${snapshot.pr.headSha}/${file.path}"))
+    fun diffContents(repo: Repository, snapshot: ReviewSnapshot, file: ChangedFile,
+                     preview: CreationDiffPreview? = null): Pair<String, String> {
+        val comparison = preview ?: CreationDiffPreview(snapshot.pr.baseSha, snapshot.pr.headSha, snapshot.files)
+        val name = key(Path.of("${repo.slug}/${comparison.beforeSha}/${comparison.afterSha}/${file.path}"))
         val path = dataDir.resolve("contents/$name.json")
         if (Files.exists(path)) {
             val content = com.google.gson.JsonParser.parseString(Files.readString(path)).obj()
             return content.str("before") to content.str("after")
         }
         check(!state.offline) { "This file was not cached. Reconnect to load its published diff." }
-        val api = github(repo)
-        val before = if (file.status == "added") "" else api.content(repo, file.previousPath ?: file.path, snapshot.pr.baseSha)
-        val after = if (file.status == "removed") "" else api.content(repo, file.path, snapshot.pr.headSha)
+        val (before, after) = PullRequestCommits(github(repo), repo).content(comparison, file)
         Files.createDirectories(path.parent)
         Files.writeString(path, json.toJson(objectOf("before" to before, "after" to after)))
         return before to after
@@ -752,15 +923,15 @@ internal class WorkspaceService(val project: Project) : Disposable {
             "PR #${pr.number} changed. Refresh its published review."
         }
     }
-    fun guarded(label: String, action: (Repository, ReviewSnapshot, Cancellation) -> Unit) {
+    fun guarded(label: String, suggestion: SuggestionKey? = null, action: (Repository, ReviewSnapshot, Cancellation) -> Unit) {
         if (demo) { message("Demo mode: this action would write to GitHub or your checkout. Use a real repository to run it."); return }
         if (state.offline) { message("Reconnect to GitHub before publishing or changing PR state."); return }
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
-        task(label, { token -> git(repo).exclusive {
+        runTask(label, false, { token -> git(repo).exclusive {
             requireReviewIdentity(repo, snapshot, account)
             action(repo, snapshot, token)
-        } }) {
+        } }, committingSuggestion = suggestion) {
             if (label == "Requesting review") reviewerLists.clear()
             if (label == "Publishing comment" || label == "Publishing review") refreshPublishedComments() else refresh()
         }
@@ -806,8 +977,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 requireReviewIdentity(repo, snapshot, account)
                 val after = PublishedCommentEditing(github(repo), store).change(repo, snapshot.pr.number, account, current, body)
                 // Cache refresh is best effort; a confirmed GitHub write must still update the visible card.
-                runCatching { Files.writeString(cachedSnapshot(repo, account, snapshot.pr.number),
-                    json.toJson(snapshot.withPublishedComment(current, after))) }
+                cacheSnapshot(repo, account, snapshot.withPublishedComment(current, after))
                 after
             }
         }, failed = { done(Result.failure(it)) }) { result ->
@@ -824,17 +994,19 @@ internal class WorkspaceService(val project: Project) : Disposable {
             done(result)
         }
     }
-    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}, excludeOutdated: Boolean = false) =
-        withReviewCheckout("Analyze feedback", needsAi = true) { analyzeOnCheckout(threads, done, excludeOutdated) }
-
-    private fun analyzeOnCheckout(threads: List<ReviewThread>, done: () -> Unit, excludeOutdated: Boolean) {
-        val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
-        if (state.busy || state.offline) return
-        val account = state.account
+    fun analyze(threads: List<ReviewThread>, done: () -> Unit = {}, excludeOutdated: Boolean = false) {
+        val snapshot = state.snapshot ?: return
         val published = snapshot.threads.filter { candidate -> candidate.comments.isNotEmpty() && (!excludeOutdated || candidate.eligibleForBulkAnalysis) && threads.any { it.id == candidate.id } }
         if (published.isEmpty()) { message(if (excludeOutdated) "There are no current published review conversations to analyze. Outdated comments are skipped." else "There are no published review conversations to analyze."); return }
-        task("Analyzing ${published.size} review conversations with AI", { cancel ->
-            val provider = if (demo) null else feedbackAi(repo)
+        withAiOptions(AiAction.ANALYZE, published) { analyzeOnCheckout(published, done, it) }
+    }
+
+    private fun analyzeOnCheckout(published: List<ReviewThread>, done: () -> Unit, selection: AiActionOptions) {
+        val repo = state.repository ?: return
+        val snapshot = state.snapshot ?: return
+        val account = state.account
+        runTask("Analyzing ${published.size} review conversations with AI", false, { cancel ->
+            val provider = if (demo) null else aiRunner(repo, selection)
             val errors = mutableListOf<String>()
             published.forEachIndexed { index, thread ->
                 cancel.check()
@@ -858,10 +1030,10 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 }
             }
             errors
-        }) { errors ->
+        }, aiProvider = selection.provider) { errors ->
             message(if (errors.isEmpty()) "Analyzed ${published.size} published conversations. Assessments are ready to review."
                 else "Feedback analysis completed with issues:\n${errors.joinToString("\n")}")
-            if (errors.isNotEmpty()) notifyAiError(dev.prostacked.settings.ProStackedToolSettings.get().state.provider, errors.joinToString("\n\n"))
+            if (errors.isNotEmpty()) notifyAiError(selection.provider, errors.joinToString("\n\n"))
             else notify("Feedback analysis complete", "${published.size} review conversations analyzed. Assessments are ready to review.", NotificationType.INFORMATION)
             done()
         }
@@ -882,7 +1054,7 @@ internal class WorkspaceService(val project: Project) : Disposable {
             if (demo) {
                 repeat(4) { cancel.check(); Thread.sleep(100) }
                 "Thanks for the feedback. I'll review the suggested fix and regression coverage."
-            } else feedbackAi(repo).generateReply(snapshot, current, assessment, cancel, ::message)
+            } else aiRunner(repo).generateReply(snapshot, current, assessment, cancel, ::message)
         }) { reply ->
             if (state.repository == repo && state.account == account && state.snapshot?.pr == snapshot.pr &&
                 state.snapshot?.threads?.any { it == current } == true && state.assessments[current.id] == assessment) {
@@ -918,23 +1090,33 @@ internal class WorkspaceService(val project: Project) : Disposable {
                 state.copy(snapshot = state.snapshot.copy(threads = state.snapshot.threads.map { if (it.id == current.id) it.copy(resolved = !current.resolved) else it })) else state }
         }
     }
-    fun reviewWithAi() {
+    private fun withAiOptions(action: AiAction, threads: List<ReviewThread> = emptyList(), proceed: (AiActionOptions) -> Unit) {
         if (state.busy || state.offline) return
         val repo = state.repository ?: return
         val pr = state.snapshot?.pr ?: return
-        val settings = dev.prostacked.settings.ReviewContextSettings.get(project)
-        val dialog = AiReviewContextDialog(project, pr.number, settings.instructions(repo.slug, pr.number), settings.path(repo.slug, pr.number))
+        val account = state.account
+        val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
+        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads,
+            saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
+            saved?.strictScope(repo.slug, pr.number) == true)
         if (!dialog.showAndGet()) return
-        if (state.repository != repo || state.snapshot?.pr != pr) {
-            message("The active PR changed. Open Review with AI again.")
+        val current = state.snapshot
+        if (state.repository != repo || state.account != account || current == null || current.pr.number != pr.number ||
+            current.pr.headSha != pr.headSha || current.pr.base != pr.base || !current.threads.containsAll(threads)) {
+            message("The active PR or feedback changed. Open ${action.label} again.")
             return
         }
-        settings.setInstructions(repo.slug, pr.number, dialog.instructions)
-        settings.set(repo.slug, pr.number, dialog.attachmentPath)
-        withReviewCheckout("Review with AI", true, ::reviewOnCheckout)
+        val selection = dialog.selection()
+        saved?.setInstructions(repo.slug, pr.number, selection.instructions)
+        saved?.setPaths(repo.slug, pr.number, selection.attachments)
+        saved?.setStrictScope(repo.slug, pr.number, selection.strictScope)
+        withReviewCheckout(action.label, true, selection.provider) { proceed(selection) }
     }
 
-    private fun reviewOnCheckout() {
+    fun reviewWithAi() = withAiOptions(AiAction.REVIEW, proceed = ::reviewOnCheckout)
+
+    private fun reviewOnCheckout(selection: AiActionOptions) {
+        val reviewProvider = selection.provider
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
         runTask("Reviewing PR with AI", true, { token ->
@@ -947,51 +1129,100 @@ internal class WorkspaceService(val project: Project) : Disposable {
                     ReviewDraft(account = account, repo = repo.slug, pr = snapshot.pr.number, kind = DraftKind.INLINE,
                         body = "Demo AI review of ${file.path}: verify this change against the PR requirements and regression tests.", aiGenerated = true,
                         anchor = LineAnchor(snapshot.pr.headSha, file.path, DiffSide.RIGHT, line, line))
-                } to "Demo review covered ${snapshot.files.size} sample files."
-            } else copilot(repo).let { ai -> ai.review(snapshot, account, repo, token, ::message) to ai.reviewCoverage }
-        }) { (drafts, coverage) ->
+                }.let { Triple(it, "Demo review covered ${snapshot.files.size} sample files.", "Demo overview: ${snapshot.pr.title}") }
+            } else aiRunner(repo, selection).let { ai -> Triple(ai.review(snapshot, account, repo, token, ::message), ai.reviewCoverage, ai.reviewSummary) }
+        }, aiProvider = reviewProvider) { (drafts, coverage, overview) ->
             drafts.forEach(::save)
             val incomplete = coverage.contains("Not inspected")
             val completion = aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size, incomplete)
             val detail = "$coverage\n${completion.detail}"
             message(detail)
             val title = if (incomplete) "AI review incomplete — ${drafts.size} findings" else completion.title
+            val openDrafts: () -> Unit = {
+                if (state.repository == repo && state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) {
+                    showDrafts()
+                } else if (state.repository == repo && state.account == account && !state.busy) {
+                    openPublished(snapshot.pr, origins[session(snapshot.pr)], null, draftsFirst = true)
+                } else message("Open ${repo.slug} as $account to view drafts for PR #${snapshot.pr.number}.")
+            }
+            val showSummary: () -> Unit = {
+                if (!project.isDisposed) AiReviewSummaryDialog(project, repo.slug, snapshot.pr.number, overview, coverage, drafts, openDrafts, reviewProvider).show()
+            }
             notify(if (demo) "Demo: $title" else title, detail, if (incomplete) NotificationType.WARNING else NotificationType.INFORMATION,
-                actionTitle = "Open Drafts".takeIf { drafts.isNotEmpty() }, action = {
-                    if (state.repository == repo && state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) {
-                        selectWorkspaceTab("Pull Requests")
-                        showDrafts()
-                    } else if (state.repository == repo && state.account == account && !state.busy) {
-                        openPublished(snapshot.pr, origins[session(snapshot.pr)], null, draftsFirst = true)
-                    } else message("Open ${repo.slug} as $account to view drafts for PR #${snapshot.pr.number}.")
-                })
-            if (drafts.isNotEmpty() && state.reviewDetails && state.repository == repo &&
-                state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) showDrafts()
+                actionTitle = "View review summary", action = showSummary)
+            SwingUtilities.invokeLater {
+                if (!project.isDisposed && state.reviewDetails && state.repository == repo &&
+                    state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) showSummary()
+            }
         }
     }
 
-    fun fix(thread: ReviewThread) = withReviewCheckout("Fix feedback", needsAi = true) { fixOnCheckout(thread) }
+    fun fix(thread: ReviewThread) {
+        val current = state.snapshot?.threads?.firstOrNull { it.id == thread.id && it.comments.isNotEmpty() } ?: return
+        if (current.id in state.activeFixThreads) return
+        withAiOptions(AiAction.FIX, listOf(current)) { fixOnCheckout(current, it) }
+    }
 
-    private fun fixOnCheckout(thread: ReviewThread) {
+    private fun fixOnCheckout(thread: ReviewThread, selection: AiActionOptions) {
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         if (state.busy || state.offline) return
         val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
+        if (current.id in state.activeFixThreads) return
         if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in Rider's Changes view."); return }
         saveWorkspaceDocuments()
-        val terminalProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider
-        task("Opening AI fix terminal", { token ->
+        val fixAccount = state.account
+        val terminalProvider = selection.provider
+        runTask("Opening AI fix terminal", false, { token ->
             change { it.copy(fixingThread = current.id) }
-            feedbackAi(repo).prepareTerminalFix(snapshot, current, token)
-        }) { command ->
+            aiRunner(repo, selection).prepareTerminalFix(snapshot, current, token)
+        }, aiProvider = terminalProvider) { command ->
             if (state.repository != repo || state.snapshot?.pr?.number != snapshot.pr.number || state.branch != snapshot.pr.head) {
-                message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@task
+                message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@runTask
             }
-            AiFixTerminal.open(project, command) { detail -> notifyAiError(terminalProvider, detail) }
-            val status = "AI terminal opened. Follow progress and continue there; inspect local edits in Rider's Changes view."
+            change { it.copy(activeFixThreads = it.activeFixThreads + current.id, activeFixProviders = it.activeFixProviders + (current.id to terminalProvider)) }
+            try {
+                AiFixTerminal.open(project, command, onError = { detail -> notifyAiError(terminalProvider, detail) }, onFinished = { outcome ->
+                    val status = when (outcome) {
+                        "completed" -> "AI fix finished. Review and test the local changes before committing."
+                        "failed" -> "AI fix did not finish. Check the terminal for details."
+                        else -> "AI session ended without a completion signal. Inspect any local changes."
+                    }
+                    change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id,
+                        feedbackFixStatus = it.feedbackFixStatus + (current.id to status)) }
+                    if (outcome == "completed") {
+                        LocalFileSystem.getInstance().refresh(true)
+                        com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+                        val summary = terminalFixSummary(command.completionFile) ?: TerminalFixSummary("completed")
+                        val showSummary: () -> Unit = {
+                            if (!project.isDisposed) FixSummaryDialog(project, repo.slug, snapshot.pr.number, summary, ::openLocalChanges, terminalProvider).show()
+                        }
+                        notify("AI fix finished", "${repo.slug} · PR #${snapshot.pr.number}. The fix summary is ready.", NotificationType.INFORMATION,
+                            actionTitle = "View fix summary", action = showSummary)
+                        // Recheck after dispatch: the user may navigate while the completion event is handled.
+                        SwingUtilities.invokeLater {
+                            if (!project.isDisposed && state.repository == repo && state.account == fixAccount &&
+                                state.reviewDetails && state.snapshot?.pr?.number == snapshot.pr.number) showSummary()
+                        }
+                    }
+                })
+            } catch (error: Throwable) {
+                change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id) }
+                throw error
+            }
+            val status = "AI fix is active in the terminal. A fix summary will appear when the AI reports completion."
             change { it.copy(feedbackFixStatus = it.feedbackFixStatus + (current.id to status), message = status) }
         }
     }
     fun dismissAssessment(threadId: String) { change { it.copy(assessments = it.assessments - threadId) } }
-    override fun dispose() { stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
-    companion object { fun get(project: Project) = project.getService(WorkspaceService::class.java) }
+    fun activateEditor() {
+        if (state.snapshot == null) return
+        val kind = lastEditor ?: if (state.selectedDiffPath == null) ReviewTabKind.SUMMARY else ReviewTabKind.DIFF
+        openTab(kind, false)
+    }
+    var lastEditor: ReviewTabKind? = null
+    fun closeEditors() {
+        if (!project.isDisposed) editorFiles.values.toList().forEach { FileEditorManager.getInstance(project).closeFile(it) }
+    }
+    override fun dispose() { disposed = true; tabs = null; stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
+    companion object { fun get(project: Project) = project.getService(WorkspaceHost::class.java).home }
 }

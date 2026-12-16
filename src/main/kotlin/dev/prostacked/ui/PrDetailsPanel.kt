@@ -10,6 +10,7 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.FileColorManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
@@ -30,13 +31,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val aiAnimation = AiReviewAnimation { repaint() }
     private val aiReview = button("Review with AI", service::reviewWithAi).apply {
         icon = aiAnimation.icon
+        isRequestFocusEnabled = false
         toolTipText = "Generate private draft comments for this PR"
     }
-    private val back = backButton("Back to PR list", service::backToPullRequests)
     private var toolbar: ActionToolbar? = null
     private val heading = PrDetailsHeader(
         { service.state.snapshot?.pr?.url?.takeIf(String::isNotBlank)?.let(BrowserUtil::browse) },
-        ::showBaseMenu, service::openSummary)
+        ::showBaseMenu)
     private var baseLookup: Job? = null
     private var baseLookupKey: List<Any?>? = null
     private var baseLookupPulls: List<PullRequest>? = null
@@ -48,27 +49,44 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private var commitLookup: Job? = null
     private var commitKey: List<Any?>? = null
     private var commitChoices: List<CreationCommit> = emptyList()
-    private var commitChanges: CreationDiffPreview? = null
+    private val previews = linkedMapOf<String, CreationDiffPreview>()
+    private val commitPrefix = JBLabel("Changes from ").apply { font = font.deriveFont(java.awt.Font.BOLD) }
+    private val older = commitArrow(AllIcons.Actions.MoveDown, "Older commit", 1)
+    private val newer = commitArrow(AllIcons.Actions.MoveUp, "Newer commit", -1)
     private var commitPopup: JBPopup? = null
     private val commitSelector = ActionLink("Loading commits…").apply {
-        foreground = com.intellij.util.ui.UIUtil.getLabelForeground()
         font = font.deriveFont(java.awt.Font.PLAIN)
         autoHideOnDisable = false
         toolTipText = "Show all PR changes or inspect one commit against its first parent"
         addActionListener { showCommitPicker() }
     }
-    private val commitCaption = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
+    private val commitCaption = CommitCaption()
+    private val fileCount = JBLabel().apply {
+        foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
+        font = JBUI.Fonts.smallFont()
+    }
     private val commitRow = JPanel(BorderLayout()).apply {
         border = JBUI.Borders.empty(0, 12, 8, 12)
         add(JPanel(BorderLayout()).apply {
             add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                add(JBLabel("Changes from ").apply { font = font.deriveFont(java.awt.Font.BOLD) }); add(commitSelector)
+                add(commitPrefix); add(commitSelector); add(older); add(newer)
             })
-            add(heading.count, BorderLayout.EAST)
+            add(fileCount, BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(commitCaption)
     }
+    private val worktreeLink = ActionLink("Open PR worktree").apply {
+        isVisible = false
+        border = JBUI.Borders.empty(0, 12, 8, 12)
+        addActionListener {
+            val state = service.state
+            val repo = state.repository ?: return@addActionListener
+            val pr = state.snapshot?.pr ?: return@addActionListener
+            otherPrWorktree(state.worktrees, pr, repo.slug, repo.root)?.let { service.openPrWorktree(it.path) }
+        }
+    }
     private val checks = CheckStatusPanel(service::openChecks)
+    private val reviewerStatus = ReviewerStatusPanel(service::openSummary, PrConflictActions(service, this))
     private val drafts = DraftQueuePanel(service::navigateDraft) { draft, included ->
         val snapshot = service.state.snapshot ?: return@DraftQueuePanel
         val rows = currentDrafts(snapshot, service.drafts())
@@ -106,6 +124,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             file?.let(colors::getFileColor)
         }
     }
+    val preferredFocus: JComponent get() = if (pages.selectedIndex == 0) tree else pages
+
     private val createSuggestedStack = ActionLink("Create stack…").apply {
         addActionListener { service.state.snapshot?.pr?.let { pr -> basePull?.let { actions.createStackFromPull(pr, it) } } }
     }
@@ -113,9 +133,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val stackSuggestion = JPanel(BorderLayout()).apply {
         isVisible = false
         border = JBUI.Borders.empty(6, 12, 10, 12)
-        add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-            background = com.intellij.ui.JBColor(0xE9F0FD, 0x253756)
-            border = JBUI.Borders.empty(10)
+        add(ActionBanner().apply {
             add(stackSuggestionText, BorderLayout.NORTH)
             add(createSuggestedStack)
         })
@@ -135,10 +153,15 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val unsubscribe: () -> Unit
     init {
         val group = DefaultActionGroup()
+        group.add(object : DumbAwareAction("View activities and checks", null, AllIcons.Vcs.History) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { e.presentation.isEnabled = service.state.snapshot != null }
+            override fun actionPerformed(e: AnActionEvent) = service.openSummary()
+        })
         group.add(actions.moreActions { toolbar?.component })
         val reviewToolbar = ActionManager.getInstance().createActionToolbar("ProStacked.PrDetails", group, true).apply {
             targetComponent = this@PrDetailsPanel
-            setLayoutPolicy(ActionToolbar.AUTO_LAYOUT_POLICY)
+            layoutStrategy = ToolbarLayoutStrategy.AUTOLAYOUT_STRATEGY
         }
         toolbar = reviewToolbar
         val toolbarRow = JPanel(java.awt.GridBagLayout()).apply {
@@ -160,10 +183,9 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         add(JPanel(BorderLayout()).apply {
             add(JPanel(BorderLayout()).apply {
-                add(backNavigationRow(back).apply { border = JBUI.Borders.empty(4, 6, 2, 6) }, BorderLayout.NORTH)
                 add(toolbarRow)
             }, BorderLayout.NORTH)
-            add(heading)
+            add(JPanel(BorderLayout()).apply { add(heading); add(worktreeLink, BorderLayout.SOUTH) })
             add(stackSuggestion, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         pages.addTab("Changed files", JPanel(BorderLayout()).apply {
@@ -178,20 +200,25 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             }
         }
         add(pages)
+        // Swing transfers focus when the loading card gives way to the review.
+        isFocusTraversalPolicyProvider = true
+        focusTraversalPolicy = object : LayoutFocusTraversalPolicy() {
+            override fun getDefaultComponent(container: java.awt.Container) = preferredFocus
+        }
         add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.empty(10, 12)
-            add(operationProgress); add(checks)
+            add(operationProgress); add(checks); add(reviewerStatus)
         }, BorderLayout.SOUTH)
-        tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { openSelectedDiff(it) } }
+        tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { service.openDisplayedDiff(it, false) } }
         tree.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (!SwingUtilities.isLeftMouseButton(e) || tree.getPathForLocation(e.x, e.y) == null) return
-                selectedFile()?.let { openSelectedDiff(it, e.clickCount == 2) }
+                selectedFile()?.let { service.openDisplayedDiff(it, e.clickCount == 2) }
             }
         })
         tree.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "openDiff")
         tree.actionMap.put("openDiff", object : AbstractAction() {
-            override fun actionPerformed(e: java.awt.event.ActionEvent) { selectedFile()?.let { openSelectedDiff(it, true) } }
+            override fun actionPerformed(e: java.awt.event.ActionEvent) { selectedFile()?.let { service.openDisplayedDiff(it, true) } }
         })
         unsubscribe = service.listen(::render)
     }
@@ -254,93 +281,119 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             DataManager.getInstance().getDataContext(heading.base), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true)
             .apply { showUnderneathOf(heading.base) }
     }
+    private fun commitArrow(symbol: Icon, label: String, delta: Int) = JButton(symbol).apply {
+        isVisible = false
+        preferredSize = JBUI.size(24, 22)
+        isContentAreaFilled = false
+        isBorderPainted = false
+        border = JBUI.Borders.empty()
+        toolTipText = label
+        accessibleContext.accessibleName = label
+        addActionListener {
+            val index = commitChoices.indexOfFirst { it.sha == service.state.inspection?.preview?.afterSha }
+            if (index >= 0) commitChoices.getOrNull(index + delta)?.let(::chooseCommit)
+        }
+    }
+
     private fun updateCommits(state: WorkspaceState) {
         val pr = state.snapshot?.pr ?: return
-        val key = listOf(state.repository, state.account, pr.number, pr.headSha)
+        val key = state.commitScope()
         if (commitKey != key) {
             commitLookup?.cancel(); commitPopup?.cancel()
-            commitKey = key; commitChoices = emptyList(); commitChanges = null
-            commitSelector.text = "Loading commits…"; commitSelector.isEnabled = false
+            commitKey = key; commitChoices = emptyList(); previews.clear()
             commitLookup = service.loadPullRequestCommits(pr) { result ->
                 if (disposed || commitKey != key) return@loadPullRequestCommits
                 commitLookup = null
-                commitChoices = result.getOrDefault(emptyList())
-                commitSelector.text = if (result.isFailure) "Commits unavailable ▾" else "${commitChoices.size} commits ▾"
+                commitChoices = commitsNewestFirst(result.getOrDefault(emptyList()))
                 commitSelector.toolTipText = result.exceptionOrNull()?.message ?: "Show all PR changes or one commit"
-                commitSelector.isEnabled = !service.state.busy
+                updateCommits(service.state)
             }
-        } else commitSelector.isEnabled = commitLookup == null && !state.busy
-        commitCaption.isVisible = commitChanges != null
-        commitCaption.text = commitChanges?.commit?.subject.orEmpty()
-        commitCaption.toolTipText = "Historical commit diff · read-only; choose All commits to review and comment"
+        }
+        val preview = state.inspection?.preview
+        val index = commitChoices.indexOfFirst { it.sha == preview?.afterSha }
+        commitPrefix.text = if (preview == null) "Changes from " else "Changes in "
+        commitSelector.text = when {
+            preview != null -> "${preview.afterSha.take(7)} ▾"
+            commitLookup != null -> "Loading commits…"
+            commitChoices.isEmpty() -> "Commits unavailable ▾"
+            commitChoices.size == 1 -> "1 commit ▾"
+            else -> "${commitChoices.size} commits ▾"
+        }
+        commitSelector.isEnabled = commitLookup == null && !state.busy
+        older.isVisible = preview != null
+        newer.isVisible = preview != null
+        older.isEnabled = !state.busy && index >= 0 && index < commitChoices.lastIndex
+        newer.isEnabled = !state.busy && index > 0
+        commitCaption.display(preview?.commit)
     }
+
+    private fun chooseCommit(commit: CreationCommit?) {
+        if (service.state.busy) return
+        if (commit == null) {
+            if (service.state.inspection != null) service.switchComparison(null)
+            return
+        }
+        previews[commit.sha]?.let { service.switchComparison(it); return }
+        val key = commitKey
+        val repo = service.state.repository ?: return
+        service.task("Loading commit ${commit.shortSha}", { token ->
+            token.check()
+            val changes = if (service.demo) CreationDiffPreview(null, commit.sha,
+                service.state.snapshot?.files.orEmpty().map { it.copy(viewed = null) }, commit)
+            else PullRequestCommits(service.github(repo), repo).changes(commit)
+            token.check()
+            changes
+        }) { changes ->
+            if (disposed || key != service.state.commitScope()) return@task
+            if (previews.size >= 8) previews.remove(previews.keys.first())
+            previews[commit.sha] = changes
+            service.switchComparison(changes)
+        }
+    }
+
     private fun showCommitPicker() {
         if (service.state.busy) return
         if (commitChoices.isEmpty()) { commitKey = null; updateCommits(service.state); return }
-        val panel = CreationCommitPicker(commitChoices, commitChanges?.afterSha) { commit ->
-            commitPopup?.cancel()
-            val key = commitKey
-            if (commit == null) {
-                commitChanges = null; commitSelector.text = "${commitChoices.size} commits ▾"
-                render(service.state); return@CreationCommitPicker
-            }
-            val repo = service.state.repository ?: return@CreationCommitPicker
-            service.task("Loading commit ${commit.shortSha}", { token ->
-                token.check()
-                if (service.demo) CreationDiffPreview(null, commit.sha, service.state.snapshot!!.files, commit)
-                else PullRequestCommits(service.github(repo), repo).changes(commit)
-            }) { changes ->
-                if (disposed || key != commitKey) return@task
-                commitChanges = changes; commitSelector.text = "${commit.shortSha} ▾"
-                render(service.state)
-            }
-        }
-        commitPopup = JBPopupFactory.getInstance().createComponentPopupBuilder(panel, panel.search.textEditor)
-            .setRequestFocus(true).setResizable(true).setMovable(false).createPopup().apply {
-                com.intellij.openapi.util.Disposer.register(service.project, this)
-                showUnderneathOf(commitSelector)
-            }
-    }
-    private fun openSelectedDiff(file: ChangedFile, focus: Boolean = false) {
-        val changes = commitChanges ?: run { service.openDiff(file, focus); return }
-        if (service.state.busy) return
-        val repo = service.state.repository ?: return
-        val pr = service.state.snapshot?.pr ?: return
-        val key = commitKey
-        service.task("Loading commit diff", { token ->
-            token.check()
-            if (service.demo) DemoData.contents(file) else PullRequestCommits(service.github(repo), repo).content(changes, file)
-        }) { (before, after) ->
-            if (disposed || commitKey != key || commitChanges !== changes) return@task
-            val factory = com.intellij.diff.DiffContentFactory.getInstance()
-            val type = com.intellij.openapi.fileTypes.FileTypeManager.getInstance().getFileTypeByFileName(file.path)
-            val request = com.intellij.diff.requests.SimpleDiffRequest("PR #${pr.number} · ${changes.afterSha.take(7)} · ${file.path}",
-                factory.create(before, type), factory.create(after, type), changes.beforeSha?.take(7) ?: "Empty tree", changes.afterSha.take(7))
-            request.putUserData(com.intellij.diff.util.DiffUserDataKeys.FORCE_READ_ONLY, true)
-            com.intellij.diff.DiffManager.getInstance().showDiff(service.project, request)
-        }
+        commitPopup = CommitPopupStep(commitChoices, service.state.inspection?.preview?.afterSha, ::chooseCommit)
+            .show(service.project, commitSelector)
     }
     private fun selectedFile() = ((tree.lastSelectedPathComponent as? DefaultMutableTreeNode)?.userObject as? FileTreeEntry)?.file
     private fun render(state: WorkspaceState) {
         updateStackSuggestion()
-        operationProgress.isVisible = state.busy
-        operationStatus.isVisible = state.busy
+        val terminalProvider = state.snapshot?.threads?.firstNotNullOfOrNull { state.activeFixProviders[it.id] }
+        operationProgress.isVisible = state.busy || terminalProvider != null
+        operationStatus.isVisible = operationProgress.isVisible
+        cancelOperation.isVisible = state.busy
         operationStatus.text = state.message
         operationStatus.toolTipText = state.message
-        operationStatus.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
+        operationStatus.icon = state.activeAiProvider?.let(AiProviderBranding::icon)
+            ?: if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
+        if (state.activeAiProvider != null && !state.message.contains(state.activeAiProvider.label)) {
+            operationStatus.text = "${state.message} · ${state.activeAiProvider.label}"
+        }
+        if (!state.busy && terminalProvider != null) {
+            operationStatus.text = "Fixing with ${terminalProvider.label} in terminal…"
+            operationStatus.icon = AiProviderBranding.icon(terminalProvider)
+            operationStatus.toolTipText = "Follow progress in the AI terminal. A summary will appear when it reports completion."
+        }
         aiAnimation.update(state.aiReviewRunning)
         aiReview.disabledIcon = aiAnimation.icon.takeIf { state.aiReviewRunning }
         aiReview.isEnabled = !state.busy && !state.offline
         aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
         val s = state.snapshot ?: return
+        val other = state.repository?.let { repo -> otherPrWorktree(state.worktrees, s.pr, repo.slug, repo.root) }
+        worktreeLink.isVisible = other != null
+        worktreeLink.toolTipText = other?.path?.toString()
         updateCommits(state)
         val allDrafts = service.drafts()
+        val commitChanges = state.inspection?.preview
         val indicators = if (commitChanges == null) fileCommentIndicators(s, allDrafts) else emptyMap()
         (tree.cellRenderer as ChangedFilesRenderer).let { renderer ->
             if (renderer.comments != indicators) { renderer.comments = indicators; tree.repaint() }
         }
         val displayedFiles = commitChanges?.files ?: s.files
-        heading.update(s.pr, displayedFiles.size)
+        heading.update(s.pr)
+        fileCount.text = fileReviewProgress(displayedFiles)
         resolveBasePull(state)
         // Repaint status without rebuilding the model and collapsing folders.
         (tree.cellRenderer as ChangedFilesRenderer).let { renderer ->
@@ -355,15 +408,16 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             renderedFiles = treeFiles; renderedPr = s.pr.number
             updatingTree = false
         }
-        if (commitChanges == null && selectedFile()?.path != state.selectedDiffPath) {
+        if (selectedFile()?.path != state.displayedPath) {
             updatingTree = true
             val root = tree.model.root as DefaultMutableTreeNode
             val node = root.depthFirstEnumeration().toList().filterIsInstance<DefaultMutableTreeNode>()
-                .firstOrNull { (it.userObject as? FileTreeEntry)?.file?.path == state.selectedDiffPath && state.selectedDiffPath != null }
+                .firstOrNull { (it.userObject as? FileTreeEntry)?.file?.path == state.displayedPath && state.displayedPath != null }
             tree.selectionPath = node?.let { TreePath(it.path) }
             updatingTree = false
         }
-        checks.update(s.checks)
+        checks.update(s.checks, s.pr.onlyOptionalCheckIssues)
+        reviewerStatus.update(s, state, service.demo)
         val pendingComments = pendingReviewComments(s, allDrafts)
         updatingTabs = true
         try {
@@ -371,7 +425,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             else if (pages.selectedIndex == 2) pages.selectedIndex = 0
         } finally { updatingTabs = false }
         val draftRows = currentDrafts(s, allDrafts)
-        drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy)
+        drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy,
+            state.reviewCommentTarget?.draftId)
         reviews.update(s)
         val publishing = state.busy && state.message == "Publishing review"
         publishReview.text = when {

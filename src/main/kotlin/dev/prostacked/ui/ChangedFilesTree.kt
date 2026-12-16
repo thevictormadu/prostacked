@@ -1,7 +1,6 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Iconable
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -170,7 +169,8 @@ private fun projectFileIcon(project: Project?, root: Path?, entry: FileTreeEntry
         if (path.startsWith(base)) {
             // Do not refresh the filesystem while painting rows; use the IDE's current VFS state.
             val file = LocalFileSystem.getInstance().findFileByNioFile(path)
-            if (file != null && file.isValid && file.isDirectory == (entry.file == null))
+            if (file != null && file.isValid && file.isDirectory == (entry.file == null) &&
+                (file.isDirectory || file.fileType !== com.intellij.openapi.fileTypes.UnknownFileType.INSTANCE))
                 return IconUtil.getIcon(file, Iconable.ICON_FLAG_READ_STATUS, project)
         }
     }
@@ -178,4 +178,4 @@ private fun projectFileIcon(project: Project?, root: Path?, entry: FileTreeEntry
 }
 
 private fun fallbackFileIcon(entry: FileTreeEntry): Icon = if (entry.file == null) AllIcons.Nodes.Folder
-else FileTypeManager.getInstance().getFileTypeByFileName(entry.name).icon ?: AllIcons.FileTypes.Unknown
+else reviewFileIcon(entry.name)

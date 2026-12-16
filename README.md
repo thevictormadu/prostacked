@@ -13,6 +13,7 @@ ProStacked brings PR browsing, published diffs, review conversations, private dr
 - Write inline and multiline comments and code suggestions. Save private drafts, publish individually, or submit a review with Comment, Approve, or Request changes.
 - Edit/delete your published review comments, reply to conversations, and resolve threads.
 - Review PR changes with Copilot or Codex, analyze published feedback, and open interactive AI fix sessions in the IDE terminal.
+- [Repair a stack](docs/user-guide.md#repair-a-stack) when PRs are stacked on GitHub but their branches started independently. Preview the replay, repair locally, then choose whether to publish.
 - Create stacks from selected local branches, add layers, push with per-PR draft/ready choices, sync, rebase, and unstack with optional cleanup.
 
 AI-generated comments remain private drafts until you publish them. AI is optional for ordinary PR and stack workflows.
@@ -59,6 +60,8 @@ For a real repository, omit `-Pdemo=true` and open the repository in the sandbox
 ./gradlew verifyPlugin -PlocalPlatform="/path/to/IDE"
 ./gradlew prepareSandbox_runIde -PlocalPlatform="/path/to/IDE"
 ```
+
+GitHub Actions runs `./gradlew verifyPlugin -PverifyBaseline=true` against Rider and IntelliJ IDEA at the version pinned in `build.gradle.kts`. The `plugin-and-test-results` artifact includes the compatibility reports when available.
 
 The installable archive is under `build/distributions/`. `buildPlugin` creates that archive; `prepareSandbox_runIde` updates the development sandbox's plugin copy. Restart the sandbox if dynamic reload cannot unload the old plugin. Test reports are under `build/reports/tests/test/`; compatibility reports are under `build/reports/pluginVerifier/`.
 

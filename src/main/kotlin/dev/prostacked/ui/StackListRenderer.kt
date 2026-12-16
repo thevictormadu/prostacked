@@ -10,7 +10,7 @@ import java.awt.*
 import javax.swing.*
 
 internal fun filterStacks(stacks: List<PrStack>, query: String): List<PrStack> {
-    val text = query.trim()
+    val text = query.trim().replace(Regex("""(?i)^stack\s*#(?=\d)"""), "#")
     return stacks.filter { stack -> text.isEmpty() || listOf(stack.number?.toString().orEmpty(), stack.base,
         *stack.layers.flatMap { listOf(it.branch, it.title, it.pr?.toString().orEmpty()) }.toTypedArray()).any { it.contains(text.removePrefix("#"), true) } }
 }
@@ -51,7 +51,7 @@ internal class StackListRenderer(
             add(JBLabel(value.layers.lastOrNull()?.title?.takeIf { it.isNotBlank() } ?: value.layers.lastOrNull()?.branch ?: "Empty stack").apply {
                 foreground = if (selected) list.selectionForeground else list.foreground; font = list.font.deriveFont(Font.BOLD); putClientProperty("html.disable", true)
             })
-            add(JBLabel("${value.number?.let { "#$it · " }.orEmpty()}${value.layers.size} layers on ${value.base}").apply {
+            add(JBLabel("${value.number?.let { "Stack #$it · " }.orEmpty()}${value.layers.size} layers on ${value.base}").apply {
                 foreground = JBColor.GRAY; font = list.font.deriveFont(list.font.size2D - 1); putClientProperty("html.disable", true)
             }, BorderLayout.SOUTH)
             val status = stackStatusBadge(value, pulls(), details())

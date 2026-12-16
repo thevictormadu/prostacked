@@ -6,6 +6,7 @@ import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.Color
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -17,6 +18,7 @@ internal class PublishedReviewThreadCard(
     private val fix: () -> Unit = {}, private val resolve: () -> Unit = {}, private val dismiss: () -> Unit = {},
     private val account: String = "",
     private val changeComment: PublishedCommentChange? = null,
+    private val commitSuggestion: CommitSuggestionAction? = null,
     private val generateReply: () -> Unit = {},
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
@@ -36,10 +38,12 @@ internal class PublishedReviewThreadCard(
     private var expanded = !thread.resolved
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     private data class Presentation(val assessment: Assessment? = null, val busy: Boolean = false, val offline: Boolean = false,
-        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false, val generatingReply: Boolean = false)
+        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false, val generatingReply: Boolean = false,
+        val committing: SuggestionKey? = null)
     private var presentation = Presentation()
-    fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false, generatingReply: Boolean = false) {
-        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo, generatingReply)
+    fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false, generatingReply: Boolean = false,
+               committing: SuggestionKey? = null) {
+        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo, generatingReply, committing)
         if (presentation != next) {
             presentation = next
             if (analyzing || fixing) expanded = true
@@ -47,11 +51,9 @@ internal class PublishedReviewThreadCard(
         }
     }
     private fun action(
-        text: String, ai: Boolean = false, running: Boolean = false,
+        text: String, sparkle: Icon? = null, running: Boolean = false,
         enabled: Boolean = true, description: String, run: () -> Unit,
-    ) = (if (ai) AiActionButton(text, running, run) else button(text, run)).apply {
-        isOpaque = false
-        putClientProperty("JButton.paintShadow", false)
+    ) = (if (sparkle != null) AiActionButton(text, sparkle, running, run) else button(text, run)).onCommentCard().apply {
         isEnabled = enabled && !presentation.busy && !presentation.offline
         toolTipText = description
     }
@@ -77,9 +79,9 @@ internal class PublishedReviewThreadCard(
             thread.comments.forEachIndexed { index, comment ->
                 val canResolve = presentation.demo || (if (thread.resolved) thread.viewerCanUnresolve else thread.viewerCanResolve) == true
                 val actions = if (index != 0) emptyList() else listOf(
-                    action(if (presentation.analyzing) "Analyzing…" else "Analyze", ai = true, running = presentation.analyzing,
+                    action(if (presentation.analyzing) "Analyzing…" else "Analyze", sparkle = ProStackedIcons.FeedbackAi, running = presentation.analyzing,
                         description = "Assess this published conversation with AI.", run = analyze),
-                    action(if (presentation.fixing) "Opening terminal…" else "Fix", ai = true, running = presentation.fixing,
+                    action(if (presentation.fixing) "Fix in terminal…" else "Fix", sparkle = ProStackedIcons.FeedbackAi, running = presentation.fixing, enabled = !presentation.fixing,
                         description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in Rider’s Changes view.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,
@@ -90,7 +92,8 @@ internal class PublishedReviewThreadCard(
                     PublishedReviewCommentCard(comment, anchor, original(), comment.id in knownAiComments, actions, editorBackground,
                         account, changeComment).also { it.resized = { resized() } }
                 }
-                card.updateActions(actions, !presentation.busy && !presentation.offline)
+                card.commitSuggestion = commitSuggestion?.takeUnless { thread.outdated || thread.resolved || presentation.demo }
+                card.updateActions(actions, !presentation.busy && !presentation.offline, presentation.committing)
                 card.setThreadCommentStyle(index > 0)
                 add(if (index == 0) card else nestedReplyRow(card))
             }
@@ -114,7 +117,7 @@ internal class PublishedReviewThreadCard(
                         add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0)).apply {
                             isOpaque = false
                             add(action(if (presentation.generatingReply) "Generating reply…" else "Generate reply",
-                                ai = true, running = presentation.generatingReply,
+                                sparkle = ProStackedIcons.GenerateAi, running = presentation.generatingReply,
                                 description = "Generate a private reply draft from this assessment.", run = generateReply))
                         }, BorderLayout.SOUTH)
 

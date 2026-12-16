@@ -40,3 +40,29 @@ internal fun reviewBatches(files: List<PublishedReviewFile>, maxFiles: Int, targ
     if (current.isNotEmpty()) batches.add(current)
     return batches
 }
+
+/** Flatten folders once so later additions are never silently included in saved PR context. */
+internal fun reviewContextFiles(selected: List<Path>, project: Path?, existing: List<String>): List<String> {
+    val root = project?.toRealPath()
+    val paths = existing.toMutableSet()
+    fun add(file: Path) {
+        val path = file.toRealPath()
+        require(root == null || path.startsWith(root)) { "Choose a file inside this project." }
+        if (!paths.add(path.toString())) return
+        require(paths.size <= 20) { "Select up to 20 context files. Choose a smaller folder." }
+        runCatching { ReviewAttachment.read(path) }.getOrElse { error("${path.fileName} — ${it.message}") }
+    }
+    for (item in selected) {
+        val path = item.toRealPath()
+        if (!Files.isDirectory(path)) { add(path); continue }
+        require(root != null && path.startsWith(root)) { "Choose a folder inside this project." }
+        var count = 0
+        Files.walk(path).use { stream ->
+            stream.filter { Files.isRegularFile(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+                path.relativize(it).none { part -> part.toString().startsWith(".") } }
+                .forEach { add(it); count++ }
+        }
+        require(count > 0) { "No visible files found in ${path.fileName}." }
+    }
+    return paths.toList()
+}

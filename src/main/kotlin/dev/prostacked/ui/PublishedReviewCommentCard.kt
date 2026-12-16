@@ -9,6 +9,7 @@ import java.awt.Color
 import java.awt.FlowLayout
 import javax.swing.*
 
+internal typealias CommitSuggestionAction = (ReviewComment, String, String, Int) -> Unit
 internal typealias PublishedCommentChange = (ReviewComment, String?, (Result<ReviewComment?>) -> Unit) -> Unit
 
 internal class PublishedReviewCommentCard(
@@ -20,6 +21,8 @@ internal class PublishedReviewCommentCard(
                 actions: List<JComponent>, editorBackground: () -> Color) :
         this(comment, anchor, original, aiGenerated, actions, editorBackground, "", null)
 
+    internal var commitSuggestion: CommitSuggestionAction? = null
+    private var committing: SuggestionKey? = null
     private var editing = false
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     private var waiting = false
@@ -34,7 +37,8 @@ internal class PublishedReviewCommentCard(
     }
     var resized: () -> Unit = {}
     init { render() }
-    fun updateActions(value: List<JComponent>, enabled: Boolean) {
+    fun updateActions(value: List<JComponent>, enabled: Boolean, suggestion: SuggestionKey? = null) {
+        committing = suggestion
         actions = value; active = enabled; render()
     }
     private fun submit(body: String?) {
@@ -82,12 +86,35 @@ internal class PublishedReviewCommentCard(
         }
         add(commentHeader(comment.author, "Published", aiGenerated || comment.isCopilotReview,
             listOf(timestamp(comment.createdAt), anchor?.let(::location).orEmpty()).filter(String::isNotBlank).joinToString(" · "), links,
-            severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
+            avatar = githubAvatar(comment.author, comment.avatarUrl), severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
         if (editing) {
             editor.isEnabled = enabled
             add(JBScrollPane(editor).apply { border = JBUI.Borders.empty() })
         } else add(inlineCommentBody(comment.body, original, anchor))
         val footer = column().apply { isOpaque = false }
+        val actionRow = JPanel(FilterWrapLayout()).apply { isOpaque = false }
+        val commit = commitSuggestion
+        if (!editing && commit != null && original != null && anchor?.side == DiffSide.RIGHT) {
+            val document = commentMarkdownDocument(comment.body)
+            val suggestions = generateSequence(document.firstChild) { it.next }
+                .filterIsInstance<org.commonmark.node.FencedCodeBlock>()
+                .filter { it.info?.trim() == "suggestion" && it.closingFenceLength != null }.toList()
+            suggestions.forEachIndexed { index, block ->
+                val running = committing == SuggestionKey(comment.id, index)
+                val label = when {
+                    running -> "Committing…"
+                    suggestions.size == 1 -> "Commit suggestion…"
+                    else -> "Commit suggestion ${index + 1}…"
+                }
+                actionRow.add(button(label) { commit(comment, original, block.literal, index) }.onCommentCard().apply {
+                    if (running) {
+                        icon = com.intellij.ui.AnimatedIcon.Default.INSTANCE
+                        disabledIcon = icon
+                    }
+                    isEnabled = enabled && !running && (block.literal.isEmpty() || block.literal.removeSuffix("\n") != original)
+                })
+            }
+        }
         error?.let { footer.add(prose(it)) }
         if (editing) {
             footer.add(JBTextArea("Changes are saved to GitHub. Your review decision stays unchanged.").apply {
@@ -105,9 +132,10 @@ internal class PublishedReviewCommentCard(
             })
         } else if (waiting) {
             footer.add(prose("Deleting comment from GitHub…"))
-        } else if (actions.isNotEmpty()) footer.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(10), 0)).apply {
-            isOpaque = false; actions.forEach(::add)
-        })
+        } else {
+            actions.forEach(actionRow::add)
+            if (actionRow.componentCount > 0) footer.add(actionRow)
+        }
         add(footer, BorderLayout.SOUTH)
         revalidate(); repaint(); resized()
     }

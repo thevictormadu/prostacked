@@ -35,7 +35,7 @@ data class PullRequestFilter(
                     PullRequestReview.CHANGES_REQUESTED -> pr.reviewDecision == "CHANGES_REQUESTED"
                     PullRequestReview.AWAITING -> pr.reviewDecision == "REVIEW_REQUIRED" && !pr.draft && pr.state == "open"
                     PullRequestReview.FAILING -> pr.checksStatus in setOf("FAILURE", "ERROR")
-                    PullRequestReview.READY -> pr.state == "open" && !pr.draft && pr.reviewDecision == "APPROVED" && pr.checksStatus == "SUCCESS"
+                    PullRequestReview.READY -> pr.mergeBlockedReason() == null
                     PullRequestReview.ATTENTION -> pr.state == "open" && (account in pr.requestedReviewers ||
                         pr.author == account && (pr.checksStatus in setOf("FAILURE", "ERROR") || pr.reviewDecision == "CHANGES_REQUESTED"))
                 }

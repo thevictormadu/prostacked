@@ -8,9 +8,9 @@ import java.awt.CardLayout
 import javax.swing.*
 
 internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
-    internal class Inputs {
+    internal class Inputs(provider: AiProvider) {
         val executable = JBTextField()
-        val model = JBTextField()
+        val model = dev.prostacked.ui.ReviewModelPicker(provider, ProcessRunner { ProStackedToolSettings.get().state.overrides() })
         val timeout = number(15, 1, 60)
         val findings = number(20, 1, 100)
         val files = number(40, 1, 100)
@@ -21,12 +21,15 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
             findings.value = value.maxFindings; files.value = value.maxFiles; characters.value = value.maxFileCharacters
         }
     }
-    val inputs = AiProvider.entries.associateWith { Inputs() }
+    val inputs = AiProvider.entries.associateWith { Inputs(it) }
     private val cards = JPanel(CardLayout())
     val selector = JComboBox(AiProvider.entries.toTypedArray()).apply {
         renderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, selected: Boolean, focus: Boolean) =
-                super.getListCellRendererComponent(list, (value as? AiProvider)?.label.orEmpty(), index, selected, focus)
+                super.getListCellRendererComponent(list, (value as? AiProvider)?.label.orEmpty(), index, selected, focus).apply {
+                    (this as JLabel).icon = (value as? AiProvider)?.let(dev.prostacked.ui.AiProviderBranding::icon)
+                    iconTextGap = JBUI.scale(6)
+                }
         }
         accessibleContext.accessibleName = "AI provider"
     }
@@ -40,7 +43,7 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
                     border = JBUI.Borders.empty()
                     row("AI CLI executable", fields.executable)
                     note("${value.label}: leave blank to discover ${value.executable}. Enter an executable path, without quotes or command arguments. Sign in with ${value.executable} login in a terminal.")
-                    row("AI model (blank = CLI default)", fields.model)
+                    row("AI model", fields.model)
                     row("Timeout per AI request (minutes)", fields.timeout)
                     row("Maximum findings per review", fields.findings)
                     row("Maximum files per review batch", fields.files)

@@ -14,6 +14,16 @@ class StackPresentationTest {
     private val stack = PrStack(4, "main", listOf(StackLayer("demo/live-catalog", 1, "open", "Add product catalog and passing fixture tests"),
         StackLayer("demo/live-pricing", 2, "open", "Calculate pricing with intentional validation defects"),
         StackLayer("demo/live-checkout", 3, "open", "Add checkout with intentional retry idempotency defect")))
+    @Test fun `stack browser link uses the stack number and repository host only for published stacks`() {
+        val repo = Repository(Path.of("/tmp/demo"), "owner", "project")
+        val state = WorkspaceState(repository = repo, stack = stack)
+        assertEquals("https://github.com/owner/project/stack/4", state.stackBrowserUrl())
+        val pr = DemoData.state(repo.root).pulls.first().copy(number = 1, url = "https://git.example.org/owner/project/pull/1")
+        assertEquals("https://git.example.org/owner/project/stack/4", state.copy(pulls = listOf(pr)).stackBrowserUrl())
+        assertNull(state.copy(stack = stack.copy(number = null)).stackBrowserUrl())
+        assertNull(state.copy(repository = null).stackBrowserUrl())
+    }
+
     @Test fun `search matches stack number base branch PR number and title`() {
         for (query in listOf("#4", "MAIN", "pricing", "#3", "idempotency")) assertEquals(listOf(stack), filterStacks(listOf(stack), query))
         assertTrue(filterStacks(listOf(stack), "unrelated").isEmpty())
@@ -34,21 +44,26 @@ class StackPresentationTest {
     }
     @Test fun `graph rows retain readable titles stats and badges at sidebar width`() {
         SwingUtilities.invokeAndWait {
-            val details = StackDetails(stack, stack.layers.mapIndexed { i, layer -> StackLayerDetails(layer, i < 2, 21 + i * 7, i, "FAILURE", i == 0) }, "demo/live-pricing")
+            val details = StackDetails(stack, stack.layers.mapIndexed { i, layer -> StackLayerDetails(layer, i < 2, 21 + i * 7, i, "FAILURE", i == 0, StackLayerCounts(4 - i, i + 1)) }, "demo/live-pricing")
             val rows = stackDisplayRows(stack, details, details.branch)
-            val list = JList<StackDisplayRow>().apply {
+            val list = SoftSelectionList(DefaultListModel<StackDisplayRow>()).apply {
                 font = Font(Font.DIALOG, Font.PLAIN, 13); background = Color(0x1E1F22); foreground = Color(0xDADCE0)
                 selectionBackground = Color(0x2D4B76); selectionForeground = Color.WHITE
             }
-            val image = BufferedImage(550, 56 * 3 + 30, BufferedImage.TYPE_INT_RGB)
+            val cells = rows.mapIndexed { i, row ->
+                StackLayerRenderer().getListCellRendererComponent(list, row, i, row.head, false) as JPanel
+            }
+            val image = BufferedImage(550, cells.sumOf { it.preferredSize.height }, BufferedImage.TYPE_INT_RGB)
             val graphics = image.createGraphics()
+            var y = 0
             rows.forEachIndexed { i, row ->
-                val cell = StackLayerRenderer().getListCellRendererComponent(list, row, i, row.base, false) as JPanel
-                cell.setSize(550, if (row.base) 30 else 56); layout(cell)
+                val cell = cells[i]
+                cell.setSize(image.width, cell.preferredSize.height); layout(cell)
                 val title = labels(cell).single { it.text == row.branch }
                 assertTrue(title.width > 100, "Branch name should have readable space")
                 if (!row.base) assertTrue(labels(cell).any { it.text == "× Checks" })
-                val g = graphics.create(0, i * 56, cell.width, cell.height); cell.paint(g); g.dispose()
+                val g = graphics.create(0, y, cell.width, cell.height); cell.paint(g); g.dispose()
+                y += cell.height
             }
             graphics.dispose()
             val output = Path.of("build/reports/ui/stack-layers.png"); Files.createDirectories(output.parent); ImageIO.write(image, "png", output.toFile())

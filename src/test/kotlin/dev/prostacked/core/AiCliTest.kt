@@ -7,6 +7,12 @@ import java.time.Duration
 import kotlin.test.*
 
 class AiCliTest {
+    @Test fun `stream progress uses readable phases and ignores unknown transport events`() {
+        assertEquals("Thinking…", aiProgressDescription(objectOf("type" to "turn.started")))
+        assertEquals("Inspecting context…", aiProgressDescription(com.google.gson.JsonParser.parseString(
+            """{"type":"item.started","item":{"type":"command_execution"}}""").asJsonObject))
+        assertNull(aiProgressDescription(objectOf("type" to "future.internal.event")))
+    }
     @Test fun `oversized UTF8 requests are rejected before starting a provider`() {
         assertTrue(aiPromptFitsBudget("a".repeat(120_000)))
         assertFalse(aiPromptFitsBudget("界".repeat(40_001)))
@@ -53,11 +59,14 @@ class AiCliTest {
     }
     @Test fun `both providers use their own CLI model and read-only review commands`() {
         for (provider in AiProvider.entries) {
+            val images = listOf("first.png", "second.jpg").map { ReviewAttachment(root.resolve(it), it, null) }
             var called = false
             val runner = object : ProcessRunner() {
                 override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
                     called = true
                     assertEquals(provider.executable, arguments.first())
+                    val flag = if (provider == AiProvider.CODEX) "--image" else "--attachment"
+                    assertEquals(images.map { it.path.toString() }, arguments.windowed(2).filter { it.first() == flag }.map { it.last() })
                     assertEquals("selected-model", arguments[arguments.indexOf("--model") + 1])
                     assertEquals("Review these changes", input)
                     assertEquals(Duration.ofMinutes(4), timeout)
@@ -75,7 +84,7 @@ class AiCliTest {
                         else """{"type":"assistant.message","data":{"content":"{\"findings\":[]}"}}""", "")
                 }
             }
-            val result = AiCli(provider, runner, root, CopilotOptions(model = "selected-model", timeoutMinutes = 4), null)
+            val result = AiCli(provider, runner, root, CopilotOptions(model = "selected-model", timeoutMinutes = 4), images)
                 .call("Review these changes", Cancellation()) {}
             assertTrue(called); assertTrue(result.getAsJsonArray("findings").isEmpty)
         }

@@ -6,8 +6,11 @@ internal fun WorkspaceState.mergeActionBlockedReason(): String? = when {
     snapshot == null -> "Open a pull request first."
     busy -> "Wait for the current operation to finish."
     offline -> "Reconnect to GitHub to check merge requirements."
+    stacks.any { stack -> stack.locallyModified && stack.layers.any { it.pr == snapshot.pr.number } } ->
+        "Push the modified stack before merging it."
     stacks.any { stack -> stack.layers.any { it.pr == snapshot.pr.number } && stack.layers.none { it.branch == branch } } ->
         "Check out a layer of this stack before merging it."
+    snapshot.pr.onlyOptionalCheckIssues -> snapshot.pr.mergeBlockedReason()
     else -> snapshot.pr.mergeBlockedReason() ?: when {
         snapshot.checks.any { it.conclusion in setOf("failure", "timed_out", "error", "cancelled", "action_required", "startup_failure", "stale") } -> "Checks are failing."
         snapshot.checks.any { it.status !in setOf("completed", "success", "failure", "error") } -> "Checks have not finished."

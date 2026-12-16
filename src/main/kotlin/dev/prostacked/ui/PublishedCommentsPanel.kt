@@ -11,7 +11,7 @@ import javax.swing.*
 
 internal data class PublishedCommentEntry(
     val id: String, val author: String, val body: String, val location: String,
-    val thread: ReviewThread? = null,
+    val thread: ReviewThread? = null, val avatarUrl: String? = null,
 ) {
     val replyCount: Int get() = ((thread?.comments?.size ?: 1) - 1).coerceAtLeast(0)
     val outdated: Boolean get() = thread?.outdated == true
@@ -23,13 +23,13 @@ internal fun publishedCommentEntries(snapshot: ReviewSnapshot): List<PublishedCo
     snapshot.threads.forEach { thread ->
         val comment = thread.comments.firstOrNull() ?: return@forEach
         add(PublishedCommentEntry("thread:${thread.id}", comment.author, comment.body,
-            "${thread.path}${thread.line?.let { ":$it" }.orEmpty()}", thread))
+            "${thread.path}${thread.line?.let { ":$it" }.orEmpty()}", thread, comment.avatarUrl))
     }
     snapshot.conversation.forEach { comment ->
-        add(PublishedCommentEntry("discussion:${comment.id}", comment.author, comment.body, "Discussion"))
+        add(PublishedCommentEntry("discussion:${comment.id}", comment.author, comment.body, "Discussion", avatarUrl = comment.avatarUrl))
     }
     snapshot.activity.orEmpty().filter { it.kind == "reviewed" && it.body.isNotBlank() }.forEach { review ->
-        add(PublishedCommentEntry("review:${review.id}", review.author, review.body, "Review summary"))
+        add(PublishedCommentEntry("review:${review.id}", review.author, review.body, "Review summary", avatarUrl = review.avatarUrl))
     }
 }
 
@@ -46,7 +46,8 @@ internal class PublishedCommentsPanel(private val navigate: (PublishedCommentEnt
             row.apply {
                 val replies = if (entry.replyCount > 0) " · ${entry.replyCount} ${if (entry.replyCount == 1) "reply" else "replies"}" else ""
                 update(list, entry.body, "${entry.author}$replies · ${entry.location}",
-                    selected && !entry.outdated, entry.statuses, entry.outdated)
+                    selected && !entry.outdated, entry.statuses, entry.outdated,
+                    avatar = githubAvatar(entry.author, entry.avatarUrl, list))
             }
         }
     }

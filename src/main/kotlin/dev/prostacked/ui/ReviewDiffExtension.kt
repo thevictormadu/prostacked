@@ -1,6 +1,6 @@
 package dev.prostacked.ui
 
-import com.intellij.collaboration.ui.codereview.diff.EditorComponentInlaysManager
+import com.intellij.collaboration.ui.codereview.editor.insertComponentAfter
 import com.intellij.diff.*
 import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
@@ -12,7 +12,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.editor.*
 import com.intellij.openapi.editor.event.*
-import com.intellij.openapi.editor.impl.EditorImpl
+import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.markup.*
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.util.Disposer
@@ -54,7 +54,6 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         else -> null
     }
     private val editors = listOfNotNull(editor(DiffSide.LEFT), editor(DiffSide.RIGHT)).distinct()
-    private val managers = editors.filterIsInstance<EditorImpl>().associateWith { EditorComponentInlaysManager(it) }
     private val unsubscribe: () -> Unit
     init {
         editors.forEach(::installMouseActions)
@@ -66,7 +65,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         else -> line - 1
     }
     private fun attach(anchor: LineAnchor, panel: JComponent): Inlay<*>? {
-        val e = editor(anchor.side) as? EditorImpl ?: return null
+        val e = editor(anchor.side) as? EditorEx ?: return null
         val line = displayLine(anchor.side, anchor.endLine)
         if (e.isDisposed || line !in 0 until e.document.lineCount) return null
         // Native diffs fold unchanged context. An inlay inside a collapsed region is invisible.
@@ -80,7 +79,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             border = com.intellij.util.ui.JBUI.Borders.emptyBottom(4)
             add(panel)
         }
-        return managers[e]?.insertAfter(line, spaced, 1, null)
+        return e.insertComponentAfter(line, spaced, 1)
     }
     fun reinstall() {
         if (disposed) return
@@ -110,6 +109,17 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
                     generateReply = { if (active()) service.generateReply(thread) },
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
+                    commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
+                        val pr = snapshot.pr
+                        val dialog = SuggestionCommitDialog(service.project, pr, anchor, original, literal)
+                        if (active() && dialog.showAndGet() && active()) {
+                            val headline = dialog.headline
+                            service.guarded("Committing suggestion", SuggestionKey(comment.id, index)) { repo, current, token ->
+                                check(current.pr.nodeId == pr.nodeId && current.pr.headSha == pr.headSha) { "Refresh the PR first." }
+                                service.github(repo).commitSuggestion(pr, anchor, comment, original, literal, headline, token)
+                            }
+                        }
+                    },
                     changeComment = { comment, body, done ->
                         if (active()) service.changePublishedComment(comment, body, done)
                         else done(Result.failure(IllegalStateException("Reopen this PR before changing a comment.")))
@@ -120,14 +130,14 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     threads.add(inlay)
                     body.resized = { SwingUtilities.invokeLater { if (inlay.isValid) inlay.update() } }
                 }
-                // Unmappable conversations remain available through View all comments.
+                // Unmappable conversations remain available in the PR Comments tab.
 
             }
         }
         threadPanels.forEach { (id, panel) ->
             val state = service.state
             panel.update(state.assessments[id], state.busy, state.offline, state.analyzingThread == id,
-                state.fixingThread == id, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id)
+                state.fixingThread == id || id in state.activeFixThreads, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id, state.committingSuggestion)
         }
         val stored = allDrafts.filter { draft ->
             needsLocalReviewCard(draft, snapshot) && when (draft.kind) {
@@ -301,7 +311,6 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         gutters.keys.toList().forEach(::clearGutter)
         cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose) }; cards.clear()
         threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear()
-        // Removing an inlay removes it from the manager. Empty its live map before disposing the manager.
-        managers.values.forEach(Disposer::dispose)
+        threadPanels.clear()
     }
 }

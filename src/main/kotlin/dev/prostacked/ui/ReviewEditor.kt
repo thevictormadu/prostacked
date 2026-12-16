@@ -19,14 +19,14 @@ internal fun WorkspaceState.snapshotFor(key: ReviewTabKey): ReviewSnapshot? = sn
     repository?.root?.toString() == key.root && repository.slug == key.repository &&
         it.pr.number == key.pr && account == key.account
 }
-internal class ReviewVirtualFile(val key: ReviewTabKey, val pullRequest: PullRequest?) : LightVirtualFile(when (key.kind) {
+internal class ReviewVirtualFile(val key: ReviewTabKey, val pullRequest: PullRequest?, val owner: WorkspaceService? = null) : LightVirtualFile(when (key.kind) {
     ReviewTabKind.SUMMARY -> "${pullRequest?.title.orEmpty()} #${key.pr}"
     ReviewTabKind.DIFF -> "Diff for Pull Request #${key.pr}"
     ReviewTabKind.STACK -> "ProStacked · Stacks"
 })
 class ReviewEditorProvider : FileEditorProvider, DumbAware {
     override fun accept(project: Project, file: VirtualFile) = file is ReviewVirtualFile
-    override fun createEditor(project: Project, file: VirtualFile): FileEditor = ReviewEditor(WorkspaceService.get(project), file as ReviewVirtualFile)
+    override fun createEditor(project: Project, file: VirtualFile): FileEditor = ReviewEditor((file as ReviewVirtualFile).owner ?: WorkspaceService.get(project), file)
     override fun getEditorTypeId() = "prostacked.review"
     override fun getPolicy() = FileEditorPolicy.HIDE_DEFAULT_EDITOR
 }
@@ -39,6 +39,8 @@ private class ReviewEditor(private val service: WorkspaceService, private val vi
     override fun selectNotify() {
         val pr = virtualFile.pullRequest ?: return
         val key = virtualFile.key
+        service.lastEditor = key.kind
+        service.tabs?.select(service)
         val state = service.state
         if (!state.busy && state.account == key.account && state.repository?.slug == key.repository &&
             state.repository.root.toString() == key.root) {

@@ -19,7 +19,7 @@ internal open class ReviewCommentCard(
     private var nestedReply = false
     private var accentColor: Color = JBColor.border()
     init {
-        background = JBColor {
+        background = JBColor.lazy {
             val base = editorBackground()
             val dark = (base.red * 299 + base.green * 587 + base.blue * 114) < 128000
             val target = if (dark) 255 else 0
@@ -54,7 +54,7 @@ internal open class ReviewCommentCard(
 
     private fun setAccent(color: Color) {
         accentColor = color
-        val accent = if (nestedReply) JBColor {
+        val accent = if (nestedReply) JBColor.lazy {
             val surface = background
             fun mix(a: Int, b: Int) = (a * 0.55 + b * 0.45).toInt()
             Color(mix(color.red, surface.red), mix(color.green, surface.green), mix(color.blue, surface.blue))
@@ -64,10 +64,11 @@ internal open class ReviewCommentCard(
     }
 
     protected fun commentHeader(author: String, status: String?, aiGenerated: Boolean, metadata: String?,
-                                actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null): JComponent {
+                                actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null,
+                                avatar: javax.swing.Icon? = null): JComponent {
         val identity = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
             isOpaque = false
-            add(JBLabel(author).apply { font = font.deriveFont(java.awt.Font.BOLD) })
+            add(JBLabel(author).apply { icon = avatar; font = font.deriveFont(java.awt.Font.BOLD) })
             if (status != null) add(JBLabel(status).apply {
                 isOpaque = true; background = JBColor(0xECEDEF, 0x36383D); foreground = JBColor(0x60656D, 0xBDC0C7)
                 border = JBUI.Borders.empty(1, 5)

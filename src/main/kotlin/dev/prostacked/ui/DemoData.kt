@@ -38,7 +38,7 @@ public sealed class AuthService
             PullRequest(139, "Explore an alternative registration flow", "Superseded by the authentication stack.", "alex", "experiment/registration", "main", "demo-experiment", "demo-main", "closed", false, "https://github.com/demo/acme/pull/139", "DEMO139", repo.slug, createdAt = "2026-12-07T10:00:00Z", updatedAt = "2026-12-08T09:00:00Z", commentCount = 1)
         )
         return WorkspaceState(repo, "you", prs, listOf(PrStack(12, "main", listOf(StackLayer("feature/database", 141, "open", "Create user database schema"), StackLayer("feature/auth-api", 142, "open", "Add authentication API"), StackLayer("feature/signup", 143, "draft", "Build sign-up screen"))), pausedStack),
-            branch = "main", message = "DEMO · Sample data only. Double-click a PR to explore the review UI.")
+            branch = "main", message = "DEMO · Sample data only. Click a PR to explore the review UI.")
     }
     fun snapshot(pr: PullRequest) = ReviewSnapshot(pr,
         listOf(ChangedFile("src/AuthService.cs", null, "modified", 3, 1, patch),

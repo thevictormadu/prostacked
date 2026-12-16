@@ -1,6 +1,7 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
@@ -8,19 +9,51 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ide.DataManager
 import com.intellij.ui.JBColor
+import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.*
 
+internal fun WorkspaceState.stackBrowserUrl(): String? {
+    val number = stack?.number ?: return null
+    val repo = repository ?: return null
+    val origin = pulls.firstOrNull { it.url.startsWith("https://") && it.url.endsWith("/${repo.slug}/pull/${it.number}") }
+        ?.url?.substringBeforeLast("/pull/") ?: "https://github.com/${repo.slug}"
+    return "$origin/stack/$number"
+}
+
+internal fun WorkspaceState.currentStackTracking(): StackTracking =
+    stackDetails?.takeIf { it.stack == stack && it.branch == branch && stackDetailsError == null }
+        ?.tracking ?: StackTracking.UNKNOWN
+
+internal fun WorkspaceState.canRegisterStack(): Boolean {
+    val target = stack ?: return false
+    return target.number != null && !target.locallyModified && !offline && !hasPausedStackRebase(this) &&
+        currentStackTracking() == StackTracking.MISSING && target.layers.any { it.branch == branch }
+}
+
+internal fun WorkspaceState.canOperateStack(): Boolean =
+    !busy && !offline && !hasPausedStackRebase(this) && stackDetails?.needsRepair != true &&
+        currentStackTracking() == StackTracking.TRACKED && stack?.layers?.any { it.branch == branch } == true
+
+internal fun WorkspaceState.stackCheckoutChoices(): List<StackLayer> {
+    val current = stack ?: return emptyList()
+    if (offline || hasPausedStackRebase(this) || current.layers.any { it.branch == branch }) return emptyList()
+    val details = stackDetails?.takeIf { it.stack == current }
+    val layers = details?.layers?.map { it.layer } ?: current.layers
+    return layers.asReversed().filterNot { it.state.equals("merged", true) || it.state.equals("closed", true) }
+}
+
 internal class StackOverviewPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
     private val actions = StackWorkspaceActions(service)
     private var pendingSelection: String? = null
     private val listModel = DefaultListModel<StackDisplayRow>()
-    private val list = JBList(listModel).apply {
+    private val list = SoftSelectionList(listModel).apply {
         cellRenderer = StackLayerRenderer(); selectionMode = ListSelectionModel.SINGLE_SELECTION; fixedCellWidth = 0
         emptyText.text = "Select a stack to see its layers"
     }
@@ -28,31 +61,66 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         font = font.deriveFont(java.awt.Font.BOLD, font.size2D + 1)
         putClientProperty("html.disable", true)
     }
-    private val summary = JBLabel()
+    private val stackLink = ActionLink("").apply {
+        foreground = UIUtil.getLabelForeground()
+        font = heading.font
+        toolTipText = "Open stack in GitHub"
+        addActionListener { openStackInGitHub() }
+    }
+    private fun stackUrl() = if (service.demo) null else service.state.stackBrowserUrl()
+    private fun openStackInGitHub() { stackUrl()?.let { BrowserUtil.browse(it) } }
+
+    private val summary = JBLabel().apply { font = JBUI.Fonts.smallFont() }
     private val progress = JBLabel()
     private val cancel = ActionLink("Cancel").apply { addActionListener { service.cancel() } }
     private val progressRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply { add(progress); add(cancel, BorderLayout.EAST) }
-    private val notice = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-        background = JBColor(0xE9F0FD, 0x253756); border = JBUI.Borders.empty(10)
+    private val pushLink = ActionLink("Push stack…").apply {
+        addActionListener { service.state.stack?.let(actions::push) }
     }
+    private val publishBanner = ActionBanner().apply {
+        add(JBLabel("Stack changes are local. Review them before publishing."))
+        add(pushLink, BorderLayout.SOUTH)
+    }
+    private val checkoutLink = ActionLink("Check out a layer…").apply {
+        autoHideOnDisable = false
+        addActionListener {
+            if (service.state.canRegisterStack()) actions.checkoutStack() else showCheckoutChoices()
+        }
+    }
+    private val checkoutMessage = JBLabel()
+    private val checkoutBanner = ActionBanner().apply {
+        add(checkoutMessage)
+        add(checkoutLink, BorderLayout.SOUTH)
+    }
+    private val notice = ActionBanner()
     private val note = JBLabel()
+    private val repairMessage = prose("").apply { border = JBUI.Borders.empty() }
+    private val repairLink = ActionLink("Review and repair").apply {
+        autoHideOnDisable = false
+        addActionListener { service.state.stack?.let { WorkspaceActions(service).restoreRemoteStack(it) } }
+    }
+    private val repairBanner = ActionBanner(warning = true).apply {
+        add(JBLabel("Stack history is inconsistent", AllIcons.General.Warning, SwingConstants.LEADING).apply {
+            font = font.deriveFont(java.awt.Font.BOLD)
+        }, BorderLayout.NORTH)
+        add(repairMessage)
+        add(repairLink, BorderLayout.SOUTH)
+    }
     private val continueRebase = ActionLink("Continue rebase").apply {
         autoHideOnDisable = false; addActionListener { service.state.stack?.let { actions.operation(it, "continue") } }
     }
     private val abortRebase = ActionLink("Abort rebase…").apply {
         autoHideOnDisable = false; addActionListener { service.state.stack?.let { actions.operation(it, "abort") } }
     }
-    private val recoveryMessage = prose("")
-    private val recovery = JPanel(BorderLayout()).apply {
+    private val recoveryMessage = dialogParagraph("")
+    private val recovery = ActionBanner(warning = true).apply {
         add(recoveryMessage)
-        add(row(ActionLink("Resolve conflicts…") { service.openConflictTools(this@StackOverviewPanel) }, continueRebase, abortRebase), BorderLayout.SOUTH)
+        add(row(ActionLink("Resolve conflicts…") { service.openConflictTools(this@StackOverviewPanel) }, continueRebase, abortRebase).apply { isOpaque = false }, BorderLayout.SOUTH)
     }
     private val rebaseLink = ActionLink("Rebase whole stack").apply {
         autoHideOnDisable = false
         addActionListener { service.state.stack?.let { actions.operation(it, "rebase") } }
     }
-    private val reviewButton = button("Review PR", ::review)
-    private val checkoutButton = button("Checkout branch…", ::checkout)
     private fun review() {
         val stack = service.state.stack ?: return
         val layer = list.selectedValue?.details?.layer ?: return
@@ -61,19 +129,39 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private fun openSelection() {
         if (list.selectedValue?.details?.layer?.pr != null) review() else checkout()
     }
-    private fun updateLayerActions() {
-        val number = list.selectedValue?.details?.layer?.pr
-        reviewButton.text = number?.let { "Review PR #$it" } ?: "Review PR"
-        reviewButton.isVisible = number != null
-        reviewButton.isEnabled = !service.state.busy
-        checkoutButton.isEnabled = !service.state.busy && !service.state.offline && !rebasePaused() && list.selectedValue != null
-        checkoutButton.toolTipText = list.selectedValue?.let { "Switch the working tree to ${it.branch}" }
+    private fun canCheckout() = !service.state.busy && !service.state.offline && !rebasePaused()
+
+    private fun showLayerMenu(index: Int, x: Int, y: Int) {
+        val target = listModel.getElementAt(index)
+        list.selectedIndex = index
+        val group = DefaultActionGroup()
+        fun item(label: String, enabled: () -> Boolean, run: () -> Unit) {
+            group.add(object : DumbAwareAction(label) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun update(e: AnActionEvent) {
+                    e.presentation.isEnabled = list.selectedValue == target && enabled()
+                }
+                override fun actionPerformed(e: AnActionEvent) {
+                    if (list.selectedValue == target && enabled()) run()
+                }
+            })
+        }
+        target.details?.layer?.pr?.let { item("Review PR #$it", { !service.state.busy }, ::review) }
+        item("Checkout branch…", ::canCheckout, ::checkout)
+        val stack = service.state.stack ?: return
+        if (!target.base) {
+            group.addSeparator()
+            foldItems(stack, target.branch).forEach { entry -> item(entry.text, { entry.enabled }, entry.run) }
+        }
+        ActionManager.getInstance().createActionPopupMenu("ProStacked.StackLayer", group).component.show(list, x, y)
     }
+
     private val toolbar: ActionToolbar
     private val unsubscribe: () -> Unit
     private fun selected() = list.selectedValue?.takeUnless { it.base }?.branch
     private fun rebasePaused() = hasPausedStackRebase(service.state)
-    private fun canOperate() = !service.state.busy && !service.state.offline && !rebasePaused() && service.state.stack?.layers?.any { it.branch == service.state.branch } == true
+    private fun historyBlocked() = service.state.let { it.stackDetails?.stack == it.stack && it.stackDetails?.needsRepair == true }
+    private fun canOperate() = service.state.canOperateStack()
     init {
         val group = DefaultActionGroup()
         fun action(text: String, description: String, icon: Icon, enabled: () -> Boolean = { !service.state.busy }, run: (AnActionEvent) -> Unit) {
@@ -91,24 +179,47 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 override fun actionPerformed(e: AnActionEvent) = run(e)
             })
         }
-        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, { !service.state.busy && !rebasePaused() }) { service.state.stack?.let(actions::add) }
+        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, ::canOperate) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
-        action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate) { showRebase() }
-        action("More stack actions", "Merge through a layer, unstack, or continue/abort a paused rebase.", AllIcons.Actions.MoreHorizontal) { showMore() }
+        action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate, ::showRebase)
+        action("More stack actions", "Merge, fold, modify, or repair the stack and manage paused rebases.", ProStackedIcons.MoreMenu, run = ::showMore)
         toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.Stack", group, true).apply { targetComponent = this@StackOverviewPanel }
         notice.add(note, BorderLayout.NORTH); notice.add(rebaseLink)
         add(JPanel(BorderLayout()).apply {
             add(JPanel(BorderLayout()).apply {
-                add(backNavigationRow(backButton("Back to stack list", service::backToStacks)), BorderLayout.NORTH)
                 add(toolbar.component)
             }, BorderLayout.NORTH)
             add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(8))).apply {
-                border = JBUI.Borders.empty(6, 10, 8, 10); add(heading); add(summary); add(progressRow); add(recovery); add(notice)
+                border = JBUI.Borders.empty(6, 10, 8, 10)
+                add(JPanel(BorderLayout(JBUI.scale(10), 0)).apply {
+                    add(JPanel(BorderLayout()).apply {
+                        add(heading, BorderLayout.WEST)
+                        add(stackLink)
+                    }, BorderLayout.WEST)
+                    add(summary.apply { horizontalAlignment = SwingConstants.RIGHT })
+                })
+                add(progressRow); add(recovery); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
-        add(row(reviewButton, checkoutButton), BorderLayout.SOUTH)
+        list.addMouseListener(object : PopupHandler() {
+            override fun invokePopup(component: java.awt.Component, x: Int, y: Int) {
+                val index = list.locationToIndex(java.awt.Point(x, y))
+                if (index >= 0 && list.getCellBounds(index, index)?.contains(x, y) == true) showLayerMenu(index, x, y)
+            }
+        })
+        list.inputMap.put(KeyStroke.getKeyStroke("shift F10"), "layerMenu")
+        list.inputMap.put(KeyStroke.getKeyStroke("CONTEXT_MENU"), "layerMenu")
+        list.actionMap.put("layerMenu", object : AbstractAction() {
+            override fun actionPerformed(e: java.awt.event.ActionEvent) {
+                val index = list.selectedIndex
+                if (index < 0) return
+                list.ensureIndexIsVisible(index)
+                val bounds = list.getCellBounds(index, index) ?: return
+                showLayerMenu(index, JBUI.scale(20), bounds.y + bounds.height / 2)
+            }
+        })
         list.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 val index = list.locationToIndex(e.point)
@@ -117,45 +228,125 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         })
         list.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "openSelection")
         list.actionMap.put("openSelection", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) = openSelection() })
-        list.addListSelectionListener { updateLayerActions(); toolbar.updateActionsImmediately() }
+        list.addListSelectionListener { toolbar.updateActionsAsync() }
         unsubscribe = service.listen(::render)
     }
     private fun checkout() {
-        if (!checkoutButton.isEnabled) return
+        if (!canCheckout()) return
         val row = list.selectedValue ?: return
         service.checkoutLayer(row.details?.layer ?: StackLayer(row.branch, null))
     }
-    private fun popup(title: String, entries: List<Triple<String, Boolean, () -> Unit>>) {
-        val group = DefaultActionGroup()
-        entries.forEach { (text, enabled, run) -> group.add(object : DumbAwareAction(text) {
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled }
-            override fun actionPerformed(e: AnActionEvent) = run()
-        }) }
-        JBPopupFactory.getInstance().createActionGroupPopup(title, group, DataManager.getInstance().getDataContext(this),
-            JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true).showUnderneathOf(toolbar.component)
+    private class MenuItem(val text: String, val enabled: Boolean, val icon: Icon? = null, val run: () -> Unit)
+
+    private fun foldItems(stack: PrStack, branch: String?) = StackFold.entries.map { fold ->
+        fun available(): Boolean {
+            val state = service.state
+            val details = state.stackDetails ?: return false
+            return !service.demo && canOperate() && state.stack == stack && details.stack == stack &&
+                state.stackDetailsError == null && selected() == branch &&
+                fold.plan(stack.copy(layers = details.layers.map { it.layer }), branch) != null
+        }
+        MenuItem(fold.label, available()) {
+            if (available()) actions.fold(stack, fold, requireNotNull(branch))
+        }
     }
-    private fun showRebase() {
+
+    private fun popup(event: AnActionEvent, title: String, vararg sections: List<MenuItem>) {
+        val anchor = (event.inputEvent?.component as? JComponent)
+            ?.takeIf { it.isShowing && SwingUtilities.isDescendingFrom(it, toolbar.component) }
+            ?: toolbar.component
+        popup(anchor, title, *sections)
+    }
+
+    private fun showCheckoutChoices() {
+        val state = service.state
+        val layers = state.stackCheckoutChoices()
+        if (!canCheckout() || layers.isEmpty()) return
+        popup(checkoutLink, "Check out a layer", layers.map { layer ->
+            val label = layer.pr?.let { "#$it  ${layer.branch}" } ?: layer.branch
+            MenuItem(label, true) {
+                val current = service.state
+                if (canCheckout() && current.repository == state.repository && current.stack == state.stack &&
+                    current.stackCheckoutChoices().any { it.branch == layer.branch && it.pr == layer.pr }) {
+                    service.checkoutLayer(layer, trackStack = !service.demo && state.stack?.number != null && !state.stack.locallyModified)
+                }
+            }
+        })
+    }
+
+    private fun popup(anchor: JComponent, title: String, vararg sections: List<MenuItem>) {
+        val group = DefaultActionGroup()
+        sections.forEachIndexed { index, section ->
+            if (index > 0) group.addSeparator()
+            section.forEach { item ->
+                group.add(object : DumbAwareAction(item.text, null, item.icon) {
+                    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                    override fun update(e: AnActionEvent) { e.presentation.isEnabled = item.enabled }
+                    override fun actionPerformed(e: AnActionEvent) = item.run()
+                })
+            }
+        }
+        JBPopupFactory.getInstance().createActionGroupPopup(title, group, DataManager.getInstance().getDataContext(this),
+            JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true).showUnderneathOf(anchor)
+    }
+    private fun showRebase(event: AnActionEvent) {
         val stack = service.state.stack ?: return
-        popup("Rebase stack", StackRebaseMode.entries.map { mode ->
-            Triple(mode.label, canOperate() && (mode !in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK) || selected() != null)) {
+        popup(event, "Rebase stack", StackRebaseMode.entries.map { mode ->
+            MenuItem(mode.label, canOperate() && (mode !in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK) || selected() != null)) {
                 actions.operation(stack, "rebase", mode, selected())
             }
         })
     }
-    private fun showMore() {
+    private fun showMore(event: AnActionEvent) {
         val stack = service.state.stack ?: return
         val legacy = WorkspaceActions(service)
         val layer = list.selectedValue?.details?.layer
-        popup("Stack actions", listOf(
-            Triple("Restore interrupted modification…", !service.state.busy && service.state.repository?.let { java.nio.file.Files.isRegularFile(service.git(it).commonDir().resolve("prostacked-modify.json")) } == true) { legacy.restoreStackModification() },
-            Triple("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
-            Triple("Merge through selected layer…", canOperate() && layer?.pr != null) { layer?.pr?.let { legacy.mergeStack(stack, it) } },
-            Triple("Continue rebase", !service.state.busy && rebasePaused()) { actions.operation(stack, "continue") },
-            Triple("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") },
-            Triple("Unstack…", canOperate()) { actions.unstack(stack) }))
+        val interrupted = service.state.repository?.let {
+            StackModification(it, service.runner).interrupted()
+        } == true
+        popup(event, "Stack actions",
+            listOf(MenuItem("Open stack in GitHub", stackUrl() != null, AllIcons.Vcs.Vendors.Github, ::openStackInGitHub)),
+            listOf(MenuItem("Merge through selected layer…", canOperate() && service.state.stackDetailsError == null &&
+                canMergeThrough(stack, service.state.stackDetails, layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } }),
+            foldItems(stack, layer?.branch) + MenuItem("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
+            listOf(
+                MenuItem("Continue rebase", !service.state.busy && rebasePaused()) { actions.operation(stack, "continue") },
+                MenuItem("Abort rebase…", !service.state.busy && rebasePaused()) { actions.operation(stack, "abort") }
+            ),
+            listOf(
+                MenuItem("Repair stack…", true) { legacy.restoreRemoteStack(stack) },
+                MenuItem("Restore interrupted modification…", !service.state.busy && interrupted) { legacy.restoreStackModification() }
+            ),
+            listOf(MenuItem("Unstack…", canOperate()) { actions.unstack(stack) })
+        )
     }
+    private var resolutionRequested = false
+
+    fun requestResolution() {
+        resolutionRequested = true
+        previewResolution(service.state)
+    }
+
+    private fun previewResolution(state: WorkspaceState) {
+        if (!resolutionRequested || state.busy) return
+        val stack = state.stack ?: return
+        if (state.stackDetails == null && state.stackDetailsError == null) return
+        resolutionRequested = false
+        SwingUtilities.invokeLater {
+            if (!isShowing || service.state.stack != stack || service.state.busy) return@invokeLater
+            when {
+                rebasePaused() -> service.openConflictTools(this)
+                historyBlocked() -> service.stackActionUnavailable("Repair the stack history before rebasing.")
+                service.state.stackDetailsError != null -> service.stackActionUnavailable("Refresh stack details before rebasing.")
+                canOperate() -> actions.operation(stack, "rebase")
+                service.state.canRegisterStack() -> service.stackActionUnavailable("Check out the stack to set up local tracking before rebasing.")
+                else -> service.stackActionUnavailable("Check out a layer of this stack and retry the rebase.")
+            }
+        }
+    }
+
     private fun render(state: WorkspaceState) {
+        previewResolution(state)
         val stack = state.stack ?: return
         val details = state.stackDetails?.takeIf { it.stack == stack }
         val rows = stackDisplayRows(stack, details, state.branch)
@@ -168,7 +359,11 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         }
         val drafts = details?.layers?.count { it.draft == true }
         heading.text = stack.number?.let { "#$it" } ?: "Local stack"
+        stackLink.text = heading.text
+        stackLink.isVisible = stackUrl() != null
+        heading.isVisible = !stackLink.isVisible
         summary.text = "${stack.layers.size} layers on ${stack.base}" + (drafts?.let { " · $it drafts" } ?: "")
+        summary.toolTipText = summary.text
         summary.foreground = JBColor.GRAY
         progressRow.isVisible = state.busy || state.stackDetailsError != null
         cancel.isVisible = state.busy
@@ -179,13 +374,29 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         if (recovery.isVisible) recoveryMessage.text = "Stack rebase paused on ${details?.pausedBranch ?: state.branch}. Current checkout: ${state.branch}. Resolve and stage conflicts before continuing."
         continueRebase.isEnabled = !state.busy; abortRebase.isEnabled = !state.busy
         val firstBehind = details?.layers?.firstOrNull { it.needsRebase == true }
-        notice.isVisible = firstBehind != null || details?.warning != null
-        val parent = firstBehind?.let { val i = stack.layers.indexOfFirst { layer -> layer.branch == it.layer.branch }; if (i <= 0) stack.base else stack.layers[i - 1].branch }
-        note.text = details?.warning ?: firstBehind?.let { "${it.layer.branch} is behind $parent." }
-        note.toolTipText = details?.warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
-        rebaseLink.isVisible = firstBehind != null; rebaseLink.isEnabled = canOperate()
-        updateLayerActions()
-        toolbar.updateActionsImmediately()
+        val issues = details?.layers.orEmpty().mapNotNull { it.repairReason }
+        repairBanner.isVisible = issues.isNotEmpty() && !recovery.isVisible && !state.canRegisterStack()
+        if (repairBanner.isVisible) {
+            repairMessage.text = issues.singleOrNull() ?: "${issues.size} layers have inconsistent ancestry. Review the affected branches before continuing."
+            repairLink.isEnabled = !state.busy
+        }
+        val register = state.canRegisterStack()
+        checkoutMessage.text = if (register) "This stack isn't tracked locally." else "Check out a layer to use stack actions."
+        checkoutLink.text = if (register) "Check out stack…" else "Check out a layer…"
+        checkoutBanner.isVisible = register || (!repairBanner.isVisible && state.stackCheckoutChoices().isNotEmpty())
+        checkoutLink.isEnabled = canCheckout()
+        publishBanner.isVisible = !checkoutBanner.isVisible && stack.locallyModified && !repairBanner.isVisible && !recovery.isVisible
+        pushLink.isEnabled = canOperate()
+        val warning = when (state.currentStackTracking()) {
+            StackTracking.DIFFERENT -> "Local stack differs from this view. Refresh the stack."
+            StackTracking.MISSING -> if (!register) "Local tracking is missing. Refresh the stack." else details?.warning
+            else -> details?.warning
+        }
+        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (warning != null || (!register && firstBehind != null))
+        note.text = warning ?: firstBehind?.let { "${it.layer.branch} is behind ${it.effectiveBase ?: stack.base}." }
+        note.toolTipText = warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
+        rebaseLink.isVisible = !checkoutBanner.isVisible && !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
+        toolbar.updateActionsAsync()
     }
     override fun dispose() { unsubscribe() }
 }

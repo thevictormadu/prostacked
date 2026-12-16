@@ -17,8 +17,8 @@ internal fun stackHeaderLinkHit(group: InboxGroup?, pr: PullRequest, point: Poin
         point.x - bounds.x in JBUI.scale(8) until JBUI.scale(8) + metrics.stringWidth(group.title)
 }
 
-internal class GroupedPullRequestRenderer(private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
-    private val prRenderer = PullRequestCellRenderer()
+internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val collapsed: (InboxGroup) -> Boolean = { false }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
+    private val prRenderer = PullRequestCellRenderer(worktree)
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
         val cell = prRenderer.getListCellRendererComponent(list, pr, index, selected, focus)
         val group = groups()[pr.number] ?: return cell
@@ -33,14 +33,14 @@ internal class GroupedPullRequestRenderer(private val groups: () -> Map<Int, Inb
                 preferredSize = Dimension(0, stackHeaderHeight(list.font))
                 add(ActionLink(group.title).apply {
                     font = list.font
-                    toolTipText = "Open ${group.title} in Stacks"
+                    toolTipText = "Open ${group.title} in a new tab"
                 })
-                add(JBLabel(" · ${group.countLabel}").apply {
+                add(JBLabel(" · ${group.countLabel}  " + if (collapsed(group)) "▸" else "▾").apply {
                     font = list.font.deriveFont(list.font.size2D - 1)
                     foreground = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
                 })
             }, BorderLayout.NORTH)
-            add(object : JPanel(BorderLayout()) {
+            if (!collapsed(group)) add(object : JPanel(BorderLayout()) {
                 init {
                     background = list.background
                     border = JBUI.Borders.emptyLeft(20)
@@ -52,7 +52,7 @@ internal class GroupedPullRequestRenderer(private val groups: () -> Map<Int, Inb
                     g.fillRect(JBUI.scale(12), 0, JBUI.scale(2), height)
                 }
             })
-            getAccessibleContext().accessibleName = "${group.title}, ${group.countLabel}, ${pr.title}. Alt Enter opens the stack."
+            getAccessibleContext().accessibleName = "${group.label}, ${cell.accessibleContext.accessibleName}. Alt Enter opens the stack."
         }
     }
 }

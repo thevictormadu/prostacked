@@ -1,18 +1,12 @@
 package dev.prostacked.ui
 
 import com.intellij.ui.components.ActionLink
-import com.intellij.ui.JBColor
 import dev.prostacked.core.CreationCommit
 import org.junit.jupiter.api.Test
-import java.awt.Dimension
-import java.awt.BorderLayout
-import java.awt.Color
+import java.awt.Component
 import java.awt.Container
-import java.awt.image.BufferedImage
-import java.awt.event.ActionEvent
+import java.awt.Dimension
 import javax.swing.*
-import javax.imageio.ImageIO
-import java.nio.file.Path
 import kotlin.test.*
 
 class CreationCommitPickerTest {
@@ -22,32 +16,27 @@ class CreationCommitPickerTest {
             val recent = CreationCommit("recent", "Recent", "A", "2026-12-12T13:03:00Z")
             val newest = CreationCommit("newest", "Newest", "A", "2026-12-12T15:00:00+01:00")
             val unknown = CreationCommit("unknown", "Unknown", "A", "")
-            val picker = CreationCommitPicker(listOf(recent, old, unknown, newest), old.sha) {}
-            fun shas() = (0 until picker.list.model.size).map { picker.list.model.getElementAt(it).commit?.sha }
-            assertEquals(listOf(null, "newest", "recent", "old", "unknown"), shas())
-            assertEquals(old.sha, picker.list.selectedValue.commit?.sha)
-            picker.search.text = "A"
-            assertEquals(listOf(null, "newest", "recent", "old", "unknown"), shas())
+            val picker = CommitPopupStep(listOf(recent, old, unknown, newest), old.sha) {}
+            assertEquals(listOf(null, "newest", "recent", "old", "unknown"), picker.values.map { it.commit?.sha })
+            assertEquals(old, picker.values[picker.defaultOptionIndex].commit)
         }
     }
-    @Test fun `commit search matches subject author and hash and can restore all commits`() {
-        SwingUtilities.invokeAndWait {
-            val first = CreationCommit("1234567abcdef", "Add pricing", "Alex", "2026-12-12T13:00:00Z")
-            val second = CreationCommit("7654321abcdef", "Fix checkout", "Sam", "2026-12-12T14:00:00Z")
-            val chosen = mutableListOf<CreationCommit?>()
-            val picker = CreationCommitPicker(listOf(second, first), null, chosen::add)
-            fun select() = picker.list.actionMap.get("chooseCommit").actionPerformed(ActionEvent(picker.list, 0, ""))
-            for (query in listOf("pricing", "alex", "1234567")) {
-                picker.search.text = query
-                assertEquals(2, picker.list.model.size)
-                select(); assertEquals(first, chosen.last())
-            }
-            picker.search.text = "no matching commit"
-            assertEquals(1, picker.list.model.size)
-            select(); assertNull(chosen.last())
-            picker.search.text = ""; picker.list.selectedIndex = 1; select(); assertEquals(second, chosen.last())
+
+    @Test fun `native search indexes subject author and full hash and runs selection after dismissal`() {
+        val first = CreationCommit("1234567abcdef", "Add pricing", "Alex", "2026-12-12T13:00:00Z")
+        val chosen = mutableListOf<CreationCommit?>()
+        val picker = CommitPopupStep(listOf(first), null, chosen::add)
+        assertTrue(picker.isSpeedSearchEnabled)
+        for (query in listOf("pricing", "Alex", first.sha)) {
+            assertContains(picker.getIndexedString(picker.values.last()), query)
         }
+        for (value in picker.values.reversed()) {
+            picker.onChosen(value, true)
+            picker.finalRunnable!!.run()
+        }
+        assertEquals(listOf(first, null), chosen)
     }
+
     @Test fun `branches share a baseline with the arrow next to the base at narrow and wide sizes`() {
         SwingUtilities.invokeAndWait {
             val base = ActionLink("main ▾").apply { preferredSize = Dimension(50, 24) }
@@ -67,35 +56,57 @@ class CreationCommitPickerTest {
             assertTrue(head.bounds.maxX <= row.width)
         }
     }
-    @Test fun `render the compact branch header and commit flyout`() {
+    @Test fun `details expand on demand and collapse on a different commit`() {
         SwingUtilities.invokeAndWait {
-            val colors = mapOf("Panel.background" to Color(0x1E1F22), "List.background" to Color(0x25262A),
-                "Label.foreground" to Color(0xDFE1E5), "List.foreground" to Color(0xDFE1E5), "List.selectionBackground" to Color(0x2E436E),
-                "List.selectionForeground" to Color(0xFFFFFF))
-            val previous = colors.mapValues { UIManager.get(it.key) }; val dark = !JBColor.isBright()
-            try {
-                JBColor.setDark(true); colors.forEach { (key, value) -> UIManager.put(key, value) }
-                val first = CreationCommit("de25a330001", "Demo: add product catalog and passing fixture tests", "Victor Madu", "2026-12-12T13:01:00Z")
-                val second = CreationCommit("6e01eff0001", "Demo: add checkout with intentional retry idempotency defect", "Victor Madu", "2026-12-12T13:01:00Z")
-                val picker = CreationCommitPicker(listOf(second, first), first.sha) {}
-                assertEquals(2, picker.list.selectedIndex)
-                val header = CreationBranchRow(ActionLink("main ▾"), ActionLink("demo/live-checkout ▾"))
-                val root = JPanel(BorderLayout(0, 12)).apply { border = BorderFactory.createEmptyBorder(12, 12, 12, 12); add(header, BorderLayout.NORTH); add(picker) }
-                root.setSize(520, 330)
-                fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
-                repeat(3) { layout(root) }
-                val cell = picker.list.cellRenderer.getListCellRendererComponent(picker.list, picker.list.model.getElementAt(1), 1, false, false) as Container
-                fun labels(c: Container): List<JLabel> = c.components.flatMap { (if (it is JLabel) listOf(it) else emptyList()) + (if (it is Container) labels(it) else emptyList()) }
-                assertTrue(labels(cell).any { it.text == second.subject && it.width > 0 })
-                assertTrue(labels(cell).any { it.text?.contains("Victor Madu") == true && it.width > 0 })
-                val image = BufferedImage(root.width, root.height, BufferedImage.TYPE_INT_RGB)
-                image.createGraphics().let { root.paint(it); it.dispose() }
-                ImageIO.write(image, "png", Path.of("/tmp/prostacked-commit-picker.png").toFile())
-                assertTrue(header.arrow.x < 100)
-                assertTrue(picker.list.width > 400)
-            } finally {
-                previous.forEach { (key, value) -> UIManager.put(key, value) }; JBColor.setDark(dark)
+            val first = CreationCommit("abc", "Long subject ".repeat(12), "Victor", "2026-12-12T13:00:00Z")
+            val panel = CommitCaption()
+            fun descendants(c: Container): List<Component> = c.components.flatMap {
+                listOf(it) + if (it is Container) descendants(it) else emptyList()
             }
+            panel.display(first)
+            val components = descendants(panel)
+            val toggle = components.filterIsInstance<ActionLink>().single()
+            val full = components.filterIsInstance<JTextArea>().single()
+            assertFalse(full.isVisible)
+            fun layout(c: Container) {
+                c.doLayout()
+                c.components.filterIsInstance<Container>().forEach(::layout)
+            }
+            panel.setSize(300, panel.preferredSize.height)
+            layout(panel)
+            val collapsed = panel.preferredSize.height
+            toggle.doClick()
+            assertTrue(panel.preferredSize.height > collapsed * 2)
+            panel.display(first)
+            assertTrue(full.isVisible && full.lineWrap)
+            assertEquals(first.subject, full.text)
+            assertTrue(components.filterIsInstance<JLabel>().any { it.isVisible && it.text == first.byline() })
+            assertEquals("Hide details", toggle.text)
+            panel.display(first.copy(sha = "new"))
+            assertFalse(full.isVisible)
+            assertEquals("Show details", toggle.text)
+            panel.display(null)
+            assertFalse(panel.isVisible)
+        }
+    }
+
+    @Test fun `hover highlights independently from the checked commit`() {
+        SwingUtilities.invokeAndWait {
+            val commit = CreationCommit("abc", "Some change", "Alex", "2026-12-12T13:00:00Z")
+            val step = CommitPopupStep(listOf(commit), commit.sha) {}
+            val list = JList(step.values.toTypedArray())
+            val renderer = step.renderer()
+            fun render(index: Int, hover: Boolean) = renderer.getListCellRendererComponent(
+                list, step.values[index], index, hover, false) as Container
+            fun labels(c: Container): List<JLabel> = c.components.filterIsInstance<JLabel>() +
+                c.components.filterIsInstance<Container>().flatMap(::labels)
+            val hovered = render(0, true) as com.intellij.ui.popup.list.SelectablePanel
+            assertEquals(list.selectionBackground, hovered.selectionColor)
+            assertTrue(labels(hovered).none { it.icon != null })
+            val checked = labels(render(1, false))
+            assertTrue(checked.any { it.icon != null })
+            assertTrue(checked.any { it.text == commit.subject })
+            assertTrue(checked.any { it.text == commit.byline() })
         }
     }
 }

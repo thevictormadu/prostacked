@@ -28,18 +28,18 @@ internal fun githubMarkdownHtml(markdown: String): String = HtmlRenderer.builder
             }
         }
     }.build().render(org.commonmark.parser.Parser.builder().extensions(listOf(org.commonmark.ext.gfm.tables.TablesExtension.create())).build().parse(markdown))
-    .replace(Regex("<img[^>]*>"), "[image]")
+    .replace(Regex("<img[^>]*>")) { safeMarkdownImage(it.value) }
 
 /** Emit only formatting tags and absolute HTTP(S) links. All other markup remains escaped text. */
 internal fun safeGitHubHtml(fragment: String): String {
     fun escape(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-    val formatting = Regex("</?(?:sub|sup|strong|b|em|i|s|del|code|pre|p|div|span|ul|ol|li|blockquote|br|hr)\\s*/?>", RegexOption.IGNORE_CASE)
+    val formatting = Regex("</?(?:h[1-6]|sub|sup|strong|b|em|i|s|del|code|pre|p|div|span|ul|ol|li|blockquote|br|hr)\\s*/?>", RegexOption.IGNORE_CASE)
     val anchor = Regex("<a\\s+href\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')\\s*>", RegexOption.IGNORE_CASE)
     val tokens = Regex("<!--[\\s\\S]*?-->|<[^>]*>")
     return buildString {
         var offset = 0
         tokens.findAll(fragment).forEach { match ->
-            append(escape(fragment.substring(offset, match.range.first)))
+            append(escape(StringUtil.unescapeXmlEntities(fragment.substring(offset, match.range.first))))
             val tag = match.value
             val link = anchor.matchEntire(tag)
             when {
@@ -48,16 +48,7 @@ internal fun safeGitHubHtml(fragment: String): String {
                 Regex("<summary\\b[^>]*>", RegexOption.IGNORE_CASE).matches(tag) -> append("<b>")
                 tag.equals("</summary>", true) -> append("</b><br>")
                 Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE).matches(tag) -> {
-                    val alt = Regex("\\balt\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE).find(tag)
-                        ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }.orEmpty()
-                    val label = StringUtil.unescapeXmlEntities(alt).ifBlank { "Image" }
-                    val color = when (label.lowercase()) {
-                        "high severity", "critical severity" -> "#da979c"
-                        "medium severity" -> "#e5ba73"
-                        "low severity" -> "#83c795"
-                        else -> null
-                    }
-                    append(if (color == null) "[${escape(label)}]" else "<font color=\"$color\"><b>${escape(label)}</b></font>")
+                    append(safeMarkdownImage(tag))
                 }
                 formatting.matches(tag) -> append(tag.lowercase())
                 tag.equals("</a>", true) -> append("</a>")
@@ -71,6 +62,21 @@ internal fun safeGitHubHtml(fragment: String): String {
             }
             offset = match.range.last + 1
         }
-        append(escape(fragment.substring(offset)))
+        append(escape(StringUtil.unescapeXmlEntities(fragment.substring(offset))))
     }
+}
+
+/** Keep image markup narrowly scoped: no local files, scripts, or event attributes. */
+internal fun safeMarkdownImage(tag: String): String {
+    fun attribute(name: String): String = Regex("\\b$name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
+        .find(tag)?.let { StringUtil.unescapeXmlEntities(it.groupValues[1].ifEmpty { it.groupValues[2] }) }.orEmpty()
+    fun escape(value: String) = StringUtil.escapeXmlEntities(value)
+    val src = attribute("src")
+    val alt = attribute("alt").ifBlank { "Image" }
+    val uri = runCatching { URI(src) }.getOrNull()
+    if (uri?.scheme?.lowercase() !in setOf("https", "http") || uri?.host.isNullOrBlank()) return escape(alt)
+    val dimensions = listOf("width", "height").mapNotNull { name ->
+        attribute(name).toIntOrNull()?.takeIf { it in 1..1200 }?.let { " $name=\"$it\"" }
+    }.joinToString("")
+    return "<img src=\"${escape(src)}\" alt=\"${escape(alt)}\"$dimensions>"
 }

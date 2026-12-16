@@ -8,6 +8,8 @@ import com.intellij.diff.requests.DiffRequest
 import com.intellij.diff.util.DiffUserDataKeysEx
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionGroupWrapper
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.ex.ActionUtil
@@ -38,9 +40,22 @@ internal fun reviewDiffChain(files: List<ChangedFile>, selectedPath: String?, lo
     return SimpleDiffRequestChain.fromProducers(producers, ordered.indexOfFirst { it.path == selectedPath }.coerceAtLeast(0))
 }
 
-internal class NativeReviewDiffProcessor(project: Project, chain: SimpleDiffRequestChain, private val selected: (ChangedFile) -> Unit) :
+internal class NativeReviewDiffProcessor(project: Project, chain: SimpleDiffRequestChain, private val editSource: AnAction?,
+                                         private val selected: (ChangedFile) -> Unit) :
     CacheDiffRequestChainProcessor(project, chain) {
     val selectedPath: String? get() = (currentRequestProvider as? ReviewDiffRequestProducer)?.file?.path
+
+    override fun getNavigationActions(): List<AnAction> {
+        val navigation = super.getNavigationActions()
+        val edit = editSource ?: return navigation
+        // Keep the IDE's navigation order while routing Edit through the PR checkout.
+        val nativeEdit = ActionManager.getInstance().getAction("Diff.OpenInEditor")
+        val index = navigation.indexOfFirst { it === nativeEdit }
+        return navigation.toMutableList().apply {
+            if (index >= 0) set(index, edit)
+            else add(indexOfFirst { it is Separator }.takeIf { it >= 0 } ?: size, edit)
+        }
+    }
 
     override fun createGoToChangeAction(): AnAction {
         val nativePicker = super.createGoToChangeAction()

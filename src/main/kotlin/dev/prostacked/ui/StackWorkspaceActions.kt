@@ -7,6 +7,22 @@ import javax.swing.JComponent
 
 /** Stack writes are explicit toolbar actions; list/detail loading never changes branches. */
 internal class StackWorkspaceActions(private val service: WorkspaceService) {
+    fun checkoutStack() {
+        val state = service.state
+        val stack = state.stack ?: return
+        val repo = state.repository ?: return
+        if (!state.canRegisterStack() || state.busy) return
+        val message = "Fetch the layers of stack #${stack.number} and set up local tracking? GitHub CLI may switch branches."
+        if (!confirm(service.project, "Check out stack", message, "Check out stack")) return
+        if (service.state != state) return
+        saveWorkspaceDocuments()
+        service.stackTask("Check out stack", { token ->
+            service.stackGateway(repo).checkoutStack(stack, state.branch, token, service::message)
+        }, stack) {
+            if (service.state.repository == repo && service.state.stack == stack) service.refreshStackDetails(stack)
+        }
+    }
+
     fun create() = composer(null)
     fun add(stack: PrStack) = composer(stack)
     private fun composer(stack: PrStack?) {
@@ -17,7 +33,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             val base = stack?.layers?.lastOrNull()?.branch ?: branches.firstOrNull { it == "main" } ?: branches.firstOrNull().orEmpty()
             val excluded = service.state.stacks.flatMap { it.layers }.map { it.branch }.toSet()
             val panel = StackComposerPanel(branches, base, excluded, stack != null, stack, service)
-            com.intellij.ui.ComboboxSpeedSearch(panel.base)
+            com.intellij.ui.ComboboxSpeedSearch.installOn(panel.base)
             val dialog = object : DialogWrapper(service.project) {
                 init { title = if (stack == null) "New Stack" else "Add Layer"; setOKButtonText(if (stack == null) "Create stack" else "Add layer"); init() }
                 override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
@@ -28,20 +44,81 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             val baseBranch = panel.baseBranch
             val created = stack?.copy(layers = stack.layers + StackLayer(plan.single(), null))
                 ?: PrStack(null, baseBranch, plan.map { StackLayer(it, null) })
-            if (!service.demo) saveWorkspaceDocuments()
-            service.stackTask(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
-                if (service.demo) plan.last() else {
-                    if (stack == null) service.stackGateway(repo).create(baseBranch, plan, token, service::message)
-                    else service.stackGateway(repo).addLayer(stack, plan.single(), token, service::message)
-                    service.git(repo).branch()
+            fun submit(replay: StackReplay?) {
+                if (!service.demo) saveWorkspaceDocuments()
+                service.stackTask(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
+                    if (service.demo) plan.last() else {
+                        if (replay != null) {
+                            StackModification(repo, service.runner).prepareBranches(baseBranch, plan, replay, token)
+                            service.message("Restacked locally. Backups saved under ${replay.backup}/")
+                        }
+                        if (stack == null) service.stackGateway(repo).create(baseBranch, plan, token, service::message)
+                        else service.stackGateway(repo).addLayer(stack, plan.single(), token, service::message)
+                        service.git(repo).branch()
+                    }
+                }, stack = created) { branch ->
+                    service.rememberStack(created, branch); service.openStack(created)
                 }
-            }, stack = created) { branch ->
-                service.rememberStack(created, branch); service.openStack(created)
+            }
+            if (service.demo) submit(null)
+            else service.task("Checking branch ancestry", { token ->
+                service.git(repo).composerReplay(baseBranch, plan, token)
+            }) { replay ->
+                if (service.state.repository != repo || service.state.busy) return@task
+                if (replay != null && !confirm(service.project, "Restack existing branches?",
+                        "These branches need new parents. This rewrites local history before running gh stack. " +
+                            "The local changes remain if the CLI fails. Published branches may need a force push.\n\n" +
+                            replay.changes.entries.joinToString("\n") { (name, status) -> "$name · $status" } +
+                            "\n\nOriginal tips will be saved under ${replay.backup}/",
+                        if (stack == null) "Restack and create" else "Restack and add")) return@task
+                if (service.state.repository == repo && !service.state.busy) submit(replay)
             }
         }
         if (service.demo) show((service.state.stacks.flatMap { listOf(it.base) + it.layers.map { layer -> layer.branch } } + "main").distinct())
         else service.task("Loading local branches", { _ -> service.git(repo).branches() }, ::show)
     }
+    fun fold(stack: PrStack, mode: StackFold, selected: String) {
+        val repo = service.state.repository ?: return
+        val plan = mode.plan(stack, selected) ?: return
+        val backend = StackModification(repo, service.runner)
+        fun current() = service.state.let { it.repository == repo && it.stack == stack && !it.busy && !it.offline }
+        if (service.demo || !current()) return
+        saveWorkspaceDocuments()
+        service.task("Previewing stack fold", { token ->
+            val snapshot = backend.snapshot(stack)
+            val preview = backend.preview(snapshot, plan.edits, token)
+            val git = service.git(repo)
+            val counts = plan.combined.associate { layer ->
+                layer.branch to git.layerCounts(snapshot.bases.getValue(layer.branch), snapshot.heads.getValue(layer.branch), token)
+            }
+            Triple(snapshot, preview, counts)
+        }) { (snapshot, preview, counts) ->
+            if (!current()) return@task
+            fun describe(layer: StackLayer) = layer.branch + (layer.pr?.let { "  ·  PR #$it" } ?: "  ·  Local")
+            val target = plan.target.branch
+            val rewritten = preview.heads.filter { (name, head) -> name != target && snapshot.heads[name] != head }
+            val facts = buildList {
+                add("Keep" to describe(plan.target))
+                add("Fold in" to plan.combined.drop(1).joinToString("\n") { "${describe(it)}  ·  ${counts.getValue(it.branch).text(true)}" })
+                add("Result" to "$target  ·  ${preview.counts.getValue(target).text()}")
+                if (rewritten.isNotEmpty()) add("Replayed layers" to stack.layers.filter { it.branch in rewritten }.joinToString("\n", transform = ::describe))
+                add("GitHub" to "Folded branches and PRs are kept. Pushing updates the remaining stack. Review the separate PRs before closing them.")
+            }
+            val panel = OperationDialogPanel("Combine these layers locally in commit order. ProStacked saves the original branch tips for recovery.", facts)
+            if (!FormDialog(service.project, mode.label.removeSuffix("…"), panel, "Fold locally").showAndGet() || !current()) return@task
+            saveWorkspaceDocuments()
+            service.stackTask("Folding stack layers", { token ->
+                val updated = backend.apply(snapshot, plan.edits, token, service::message)
+                updated to service.git(repo).branch()
+            }, stack, needsStackCli = false) { (updated, checkout) ->
+                if (service.state.repository == repo) {
+                    service.rememberStack(updated, checkout)
+                    service.openStack(updated, target)
+                }
+            }
+        }
+    }
+
     fun push(stack: PrStack) {
         val repo = service.state.repository ?: return
         if (service.state.busy || service.state.offline) return
@@ -145,7 +222,6 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         }
         saveWorkspaceDocuments()
         service.stackTask(title, { token ->
-            service.message(displayStackCommand(listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode)))
             service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null, checkout)
         }, stack = stack) {
             if (action.startsWith("unstack")) service.forgetStack(stack)

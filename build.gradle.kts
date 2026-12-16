@@ -1,21 +1,25 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
+
 plugins {
     kotlin("jvm") version "2.4.21"
     id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 group = "dev.prostacked"
-version = "0.1.0"
+version = "0.3.0"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
 }
+val baselineVersion = "2026.3.1"
 dependencies {
     intellijPlatform {
         val platformPath = providers.gradleProperty("localPlatform").orNull
-        if (platformPath != null) local(platformPath) else rider("2026.3.1")
+        if (platformPath != null) local(platformPath) else rider(baselineVersion)
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.plugins.terminal")
         pluginVerifier()
     }
+    implementation("com.github.weisj:jsvg:2.2.0")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
@@ -38,11 +42,22 @@ java { sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaV
 tasks.test { useJUnitPlatform() }
 intellijPlatform {
     pluginConfiguration {
-        name = "ProStacked"
+        name = "ProStacked - GitHub PRs, Stacks & AI Review"
         version = project.version.toString()
         ideaVersion { sinceBuild = "263.8311.190" }
     }
-    pluginVerification { ides { if (providers.gradleProperty("localPlatform").isPresent) current() else recommended() } }
+    pluginVerification {
+        ides {
+            when {
+                providers.gradleProperty("verifyBaseline").orNull == "true" -> {
+                    current()
+                    create(IntelliJPlatformType.IntellijIdea, baselineVersion)
+                }
+                providers.gradleProperty("localPlatform").isPresent -> current()
+                else -> recommended()
+            }
+        }
+    }
 }
 
 tasks.runIde {

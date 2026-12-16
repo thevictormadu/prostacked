@@ -1,6 +1,8 @@
 package dev.prostacked.settings
 
+import com.intellij.openapi.util.IconLoader
 import dev.prostacked.core.*
+import java.awt.GraphicsEnvironment
 import org.junit.jupiter.api.Test
 import java.awt.Container
 import javax.swing.*
@@ -10,6 +12,20 @@ class AiProviderSettingsPanelTest {
     @Test fun `provider switching and reset preserve distinct executable and model settings`() {
         SwingUtilities.invokeAndWait {
             val panel = AiProviderSettingsPanel()
+            // The platform disables SVG loading by default on a headless test runner.
+            val headless = GraphicsEnvironment.isHeadless()
+            if (headless) IconLoader.activate()
+            try {
+                for (provider in AiProvider.entries) {
+                    for (index in listOf(-1, 0)) {
+                        val label = panel.selector.renderer.getListCellRendererComponent(JList<AiProvider>(), provider, index, false, false) as JLabel
+                        assertEquals(provider.label, label.text)
+                        assertEquals(16, label.icon?.iconWidth, "Icon width for $provider at index $index")
+                    }
+                }
+            } finally {
+                if (headless) IconLoader.deactivate()
+            }
             panel.load(ToolSettingsState(copilotPath = "/tools/copilot", copilot = CopilotOptions(model = "copilot-model")))
             panel.select(AiProvider.CODEX)
             panel.inputs.getValue(AiProvider.CODEX).executable.text = "/tools/codex"

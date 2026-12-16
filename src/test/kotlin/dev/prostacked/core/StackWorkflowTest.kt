@@ -54,6 +54,49 @@ class StackWorkflowTest {
         assertFails { validateStackPlan(git, "main", listOf("new-layer", "one")) }
         assertEquals(before, git.head()); assertEquals("main", git.branch())
     }
+    @Test fun `branch checkout alone does not enable writes and stack checkout verifies registration`() {
+        val git = repo()
+        git.git("switch", "one")
+        val repository = Repository(temp, "acme", "app")
+        val commands = mutableListOf<List<String>>()
+        val log = mutableListOf<String>()
+        var view = CommandResult(2, "", "× current branch one is not part of a stack")
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                             timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                if (arguments[1] == "api") return CommandResult(1, "", "unavailable")
+                commands.add(arguments)
+                if (arguments[2] == "view") return view
+                if (arguments == listOf("gh", "stack", "checkout", "4")) {
+                    view = CommandResult(0, """{"trunk":"main","branches":[{"name":"one"},{"name":"two"}]}""", "")
+                    onLine("Fetched stack")
+                }
+                return CommandResult(0, "", "")
+            }
+        }
+        val loader = StackDetailsLoader(repository, runner, Cancellation())
+        val gateway = StackGateway(repository, runner, GitHubGateway(temp, runner))
+        assertEquals(StackTracking.MISSING, loader.load(stack).tracking)
+        for (action in listOf("sync", "rebase")) {
+            assertFails { gateway.operation(action, Cancellation(), log::add, stack) }
+        }
+        assertFails { StackSubmission(repository, runner).submit(stack, mapOf("one" to true, "two" to true), Cancellation(), log::add) }
+        assertTrue(log.isEmpty())
+        assertTrue(commands.all { it[2] == "view" })
+        gateway.checkoutStack(stack, "one", Cancellation(), log::add)
+        assertEquals(listOf("$ gh stack checkout 4", "Fetched stack"), log)
+        assertEquals("view", commands.last()[2])
+        assertEquals(StackTracking.TRACKED, loader.load(stack).tracking)
+        assertEquals(StackTracking.DIFFERENT, gateway.tracking(stack.copy(base = "other")))
+        gateway.operation("sync", Cancellation(), log::add, stack)
+        assertEquals("$ gh stack sync --remote origin", log.last())
+        view = CommandResult(2, "", "unrelated CLI error")
+        val failed = loader.load(stack)
+        assertEquals(StackTracking.UNKNOWN, failed.tracking)
+        assertContains(failed.warning.orEmpty(), "unrelated CLI error")
+    }
+
     @Test fun `wrong local stack refuses writes and scoped rebase checks out selected layer`() {
         val git = repo(); git.git("switch", "two")
         val commands = mutableListOf<List<String>>()
@@ -87,10 +130,51 @@ class StackWorkflowTest {
         val before = git.head(); val commands = mutableListOf<List<String>>()
         val details = StackDetailsLoader(Repository(temp, "acme", "app"), fake(commands = commands), Cancellation()).load(stack)
         assertTrue(details.layers.first().needsRebase == true)
+        assertFalse(details.needsRepair)
         assertTrue(details.layers.all { it.checks.isEmpty() }); assertNotNull(details.warning)
         assertEquals("main", git.branch()); assertEquals(before, git.head()); assertFalse(git.dirty())
         assertTrue(commands.all { it.take(2) == listOf("gh", "api") && "graphql" in it })
     }
+    @Test fun `retargeted PR follows main after squash merge and detects later remote advances`() {
+        val git = repo()
+        git.git("switch", "one")
+        Files.writeString(temp.resolve("file.txt"), "parent")
+        git.git("add", ".")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "parent")
+        git.git("switch", "main")
+        git.git("merge", "--squash", "one")
+        git.git("-c", "commit.gpgsign=false", "commit", "-m", "squashed parent")
+        git.git("switch", "-C", "two", "main")
+        git.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "child")
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                             timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                return CommandResult(0, """{"data":{"repository":{
+                    "pr1":{"state":"MERGED","baseRefName":"main"},
+                    "pr2":{"state":"OPEN","baseRefName":"main"}
+                }}}""", "")
+            }
+        }
+        val repo = Repository(temp, "acme", "app")
+        val loader = StackDetailsLoader(repo, runner, Cancellation())
+        val details = loader.load(stack)
+        assertNull(details.layers.first().needsRebase)
+        val child = details.layers.last()
+        assertEquals("main", child.effectiveBase)
+        assertEquals(false, child.needsRebase)
+        assertEquals(1, child.counts?.commits)
+        assertFalse(details.needsRepair)
+
+        val cached = stack.copy(layers = details.layers.map { it.layer })
+        val offline = StackDetailsLoader(repo, fake(), Cancellation())
+        assertEquals(false, offline.load(cached).layers.last().needsRebase)
+        git.git("switch", "-c", "advanced", "main")
+        git.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "new trunk")
+        git.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        assertEquals(true, loader.load(stack).layers.last().needsRebase)
+    }
+
     @Test fun `PR metadata is fetched in one batch with independent draft and check states`() {
         repo()
         var requests = 0
@@ -98,16 +182,18 @@ class StackWorkflowTest {
             override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
                 if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
                 requests++
+                assertTrue(input.orEmpty().contains("baseRefName"))
                 assertTrue(input.orEmpty().contains("pr1:pullRequest(number:1)"))
                 assertTrue(input.orEmpty().contains("pr2:pullRequest(number:2)"))
                 return CommandResult(0, """{"data":{"repository":{
                   "pr1":{"title":"First","state":"OPEN","isDraft":true,"additions":5,"deletions":2,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}},
-                  "pr2":{"title":"Second","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
+                  "pr2":{"title":"Second","baseRefName":"main","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
                 }}}""", "")
             }
         }
         val details = StackDetailsLoader(Repository(temp, "acme", "app"), runner, Cancellation()).load(stack)
         assertEquals(1, requests); assertNull(details.warning)
+        assertEquals("main", details.layers.last().effectiveBase)
         assertEquals(listOf(true, false), details.layers.map { it.draft })
         assertEquals(listOf("FAILURE", "SUCCESS"), details.layers.map { it.checks })
         assertEquals(listOf(5, 8), details.layers.map { it.additions })
@@ -146,5 +232,35 @@ class StackWorkflowTest {
         assertEquals(pending, cache.mergeStacks(listOf(stack), listOf(pending)).single())
         val published = pending.copy(layers = pending.layers.dropLast(1) + StackLayer("three", 3))
         assertEquals(published, cache.mergeStacks(listOf(published), listOf(pending)).single())
+    }
+
+    @Test fun `independent branches prompt for repair until their ancestry is fixed`() {
+        val git = repo()
+        fun advance(name: String) {
+            git.git("switch", name)
+            Files.writeString(temp.resolve("$name.txt"), name)
+            git.git("add", ".")
+            git.git("-c", "commit.gpgsign=false", "commit", "-m", name)
+        }
+        val loader = StackDetailsLoader(Repository(temp, "acme", "app"), fake(), Cancellation())
+        git.git("branch", "three")
+        val full = stack.copy(layers = stack.layers + StackLayer("three", 3))
+        listOf("one", "two", "three").forEach(::advance)
+        val before = git.head()
+        val details = loader.load(full)
+        assertTrue(details.needsRepair)
+        assertEquals(listOf("two", "three"), details.layers.filter { it.repairReason != null }.map { it.layer.branch })
+        assertFalse(details.layers.any { it.needsRebase == true })
+        assertEquals(before, git.head())
+        git.git("switch", "two")
+        git.git("-c", "commit.gpgsign=false", "rebase", "one")
+        git.git("switch", "three")
+        git.git("-c", "commit.gpgsign=false", "rebase", "two")
+        assertFalse(loader.load(full).needsRepair)
+        Files.writeString(temp.resolve("another.txt"), "change")
+        advance("two")
+        val behind = loader.load(full)
+        assertFalse(behind.needsRepair)
+        assertTrue(behind.layers.last().needsRebase == true)
     }
 }

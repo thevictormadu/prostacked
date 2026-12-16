@@ -6,9 +6,14 @@ import java.time.Duration
 
 /** Layers are stored bottom-to-top; the UI displays the reverse with the base at the bottom. */
 data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, val additions: Int? = null,
-    val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null)
+    val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null,
+    val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null,
+    val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null)
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
-    val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null)
+    val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null,
+    val tracking: StackTracking = StackTracking.UNKNOWN) {
+    val needsRepair get() = layers.any { it.repairReason != null }
+}
 
 enum class StackRebaseMode(val label: String, val flag: String?, val description: String) {
     WHOLE("Rebase whole stack", null, "Fetch the base and rebase every layer from the base to the top."),
@@ -70,24 +75,39 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val local = git.branches().toSet()
         val current = runCatching { git.branch() }.getOrDefault("Detached HEAD")
         val numbers = stack.layers.mapNotNull { it.pr }.distinct()
+        val api = GitHubGateway(repo.root, runner)
         val response = runCatching {
             if (numbers.isEmpty()) objectOf() else {
-                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
-                GitHubGateway(repo.root, runner).graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
+                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft baseRefName headRefOid mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
+                api.graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
                     objectOf("owner" to repo.owner, "name" to repo.name)).child("repository")
             }
         }
         token.check()
-        val layers = stack.layers.mapIndexed { index, layer ->
+        val optional = response.getOrNull()?.let { result ->
+            api.optionalCheckIssues(repo, numbers.associateWith { result.child("pr$it") })
+        }.orEmpty()
+        var previousActive = stack.base
+        val layers = stack.layers.map { layer ->
             val pr = layer.pr?.let { response.getOrNull()?.child("pr$it") }?.takeIf { it.has("state") }
-            val parent = if (index == 0) stack.base else stack.layers[index - 1].branch
-            val needsRebase = if (layer.branch !in local || parent !in local || layer.state == "merged") null else {
-                val localCheck = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", "refs/heads/$parent", "refs/heads/${layer.branch}"))
-                if (localCheck.code !in 0..1) null else {
-                    val remoteBase = "refs/remotes/${repo.remote}/${stack.base}"
-                    val remoteBehind = index == 0 && runner.run(repo.root, listOf("git", "show-ref", "--verify", "--quiet", remoteBase)).code == 0 &&
-                        runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", remoteBase, "refs/heads/${layer.branch}")).code == 1
-                    localCheck.code == 1 || remoteBehind
+            val state = pr?.str("state")?.lowercase() ?: layer.state
+            val merged = state.equals("merged", true)
+            // A squash merge leaves the old head outside the retargeted PR's history.
+            // Unpublished stack edits still follow the local dependency order.
+            val parent = pr?.str("baseRefName")?.takeIf { it.isNotBlank() && !stack.locallyModified } ?: previousActive
+            if (!merged) previousActive = layer.branch
+            val needsRebase = if (merged || layer.branch !in local) null else {
+                val bases = buildList {
+                    if (parent in local) add("refs/heads/$parent")
+                    if (parent == stack.base) add("refs/remotes/${repo.remote}/$parent")
+                }
+                val checks = bases.map { ref ->
+                    runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", ref, "refs/heads/${layer.branch}")).code
+                }
+                when {
+                    1 in checks -> true
+                    0 in checks -> false
+                    else -> null
                 }
             }
             val stats = if (pr != null) pr.int("additions") to pr.int("deletions") else if (layer.branch in local && parent in local) {
@@ -99,14 +119,50 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
             }.getOrNull() else null
             val counts = localCounts ?: if (pr != null && pr.has("changedFiles") && pr.child("commits").has("totalCount"))
                 StackLayerCounts(pr.int("changedFiles"), pr.child("commits").int("totalCount")) else null
-            StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = pr?.str("state")?.lowercase() ?: layer.state),
+            StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = state),
                 pr?.bool("isDraft"), stats?.first, stats?.second,
-                pr?.child("commits")?.items("nodes")?.firstOrNull()?.child("commit")?.child("statusCheckRollup")?.str("state").orEmpty(), needsRebase, counts)
+                pr?.rollup()?.str("state").orEmpty(), needsRebase, counts,
+                pr?.str("mergeStateStatus").orEmpty(), pr?.str("reviewDecision").orEmpty(), onlyOptionalCheckIssues = layer.pr in optional, effectiveBase = parent)
         }
         token.check()
         val recovery = stackRebaseBranch(git, stack)
-        return StackDetails(stack, layers, current, recovery != null,
-            response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" }, recovery)
+        val checked = if (recovery != null || layers.none { it.layer.branch in local }) layers
+            else checkHistory(stack, layers, local)
+        val tracking = runCatching {
+            if (recovery == null && stack.layers.any { it.branch == current }) StackGateway(repo, runner, api).tracking(stack)
+            else StackTracking.UNKNOWN
+        }
+        token.check()
+        val warning = tracking.exceptionOrNull()?.let { "Could not verify local stack tracking: ${it.message}" }
+            ?: response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" }
+        return StackDetails(stack, checked, current, recovery != null, warning, recovery, tracking.getOrDefault(StackTracking.UNKNOWN))
+    }
+
+    private fun checkHistory(stack: PrStack, layers: List<StackLayerDetails>, local: Set<String>): List<StackLayerDetails> {
+        val broken = brokenStackBases(git, stack.copy(layers = layers.map { it.layer }), local)
+        val trunk = if (stack.base in local) "refs/heads/${stack.base}" else "refs/remotes/${repo.remote}/${stack.base}"
+        return layers.mapIndexed { index, row ->
+            val name = row.layer.branch
+            val parent = layers.subList(0, index).lastOrNull { it.layer.branch == row.effectiveBase }?.layer
+            val reason = when {
+                row.layer.state.equals("merged", true) -> return@mapIndexed row.copy(needsRebase = null)
+                name in broken -> "$name no longer contains its recorded base."
+                row.needsRebase != true || parent == null || parent.state.equals("merged", true) -> null
+                independent(trunk, parent.branch, name) -> "$name does not build on ${parent.branch}."
+                else -> null
+            }
+            if (reason == null) row else row.copy(needsRebase = false, repairReason = reason)
+        }
+    }
+
+    // A parent that simply advanced still shares layer history with its child.
+    // Independent siblings share only commits already on the trunk.
+    private fun independent(trunk: String, parent: String, child: String): Boolean {
+        val lower = "refs/heads/$parent"
+        val fork = runner.run(repo.root, listOf("git", "merge-base", "--all", lower, "refs/heads/$child"))
+        if (fork.code != 0 || fork.stdout.trim().lines().size != 1) return false
+        fun onTrunk(ref: String) = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", ref, trunk)).code
+        return onTrunk(fork.stdout.trim()) == 0 && onTrunk(lower) == 1
     }
 }
 

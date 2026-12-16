@@ -100,7 +100,7 @@ internal class DraftQueuePanel(
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
         })
     }
-    fun update(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>, included: Set<String>, busy: Boolean) {
+    fun update(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>, included: Set<String>, busy: Boolean, selectedDraftId: String? = null) {
         this.snapshot = snapshot
         this.included = included
         this.busy = busy
@@ -108,6 +108,13 @@ internal class DraftQueuePanel(
         if (model.elements().toList() != drafts) {
             model.clear(); drafts.forEach(model::addElement)
             list.selectedIndex = drafts.indexOfFirst { it.id == selected }
+        }
+        if (selectedDraftId != null) {
+            val index = drafts.indexOfFirst { it.id == selectedDraftId }
+            if (index >= 0 && list.selectedIndex != index) {
+                list.selectedIndex = index
+                list.ensureIndexIsVisible(index)
+            }
         }
         list.repaint()
     }

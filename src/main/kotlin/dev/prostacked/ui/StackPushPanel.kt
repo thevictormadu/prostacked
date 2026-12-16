@@ -29,7 +29,8 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             }, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         val layers = JPanel(VerticalLayout(0)).apply { isOpaque = false }
-        details.layers.asReversed().forEachIndexed { index, detail ->
+        stackDisplayRows(details.stack, details, details.branch).dropLast(1).forEachIndexed { index, row ->
+            val detail = requireNotNull(row.details)
             val layer = detail.layer
             val checkbox = if (canSetStackReadiness(layer)) JCheckBox("Ready for review", layer.pr != null && detail.draft == false).apply {
                 isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
@@ -39,7 +40,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             }.also { readyControls[layer.branch] = it } else null
             layers.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                 isOpaque = false; preferredSize = JBUI.size(500, 80)
-                add(node(first = index == 0, last = false, ready = layer.state == "open" && detail.draft == false), BorderLayout.WEST)
+                add(node(first = index == 0, last = false, badge = row.badge), BorderLayout.WEST)
                 add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                     isOpaque = false; border = JBUI.Borders.empty(5, 0, 6, 0)
                     add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
@@ -51,8 +52,12 @@ internal class StackPushPanel(private val repo: Repository, private val details:
                                 isOpaque = false
                                 layer.pr?.let { add(JBLabel("#$it").apply { foreground = UIUtil.getContextHelpForeground() }) }
                                 add(PullRequestStateBadge().apply {
-                                    setState(when { !canSetStackReadiness(layer) -> layer.state; layer.pr == null -> "new PR"; detail.draft == true -> "draft"; detail.draft == null -> "unknown"; else -> "open" }, UIManager.getFont("Label.font"))
-                                    if (layer.pr != null && detail.draft == false && canSetStackReadiness(layer)) text = "READY"
+                                    setState(when { !canSetStackReadiness(layer) -> layer.state; layer.pr == null -> "new PR"; detail.draft == true -> "draft"; detail.draft == null -> "unknown"; else -> row.badge }, UIManager.getFont("Label.font"))
+                                    toolTipText = row.downstackBlocker ?: when (row.badge) {
+                                        "not ready" -> detail.mergeBlocker()
+                                        "unstable" -> UNSTABLE_HINT
+                                        else -> null
+                                    }
                                 })
                             }, BorderLayout.EAST)
                         })
@@ -70,7 +75,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
         }
         layers.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
             isOpaque = false; preferredSize = JBUI.size(500, 30)
-            add(node(first = details.layers.isEmpty(), last = true, ready = false), BorderLayout.WEST)
+            add(node(first = details.layers.isEmpty(), last = true, badge = "base"), BorderLayout.WEST)
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(3))).apply {
                 isOpaque = false; add(JBLabel(details.stack.base)); add(PullRequestStateBadge().apply { setState("base", UIManager.getFont("Label.font")) })
             })
@@ -106,7 +111,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
         }.joinToString("\n")
         commands.caretPosition = 0
     }
-    private fun node(first: Boolean, last: Boolean, ready: Boolean) = object : JComponent() {
+    private fun node(first: Boolean, last: Boolean, badge: String) = object : JComponent() {
         init { preferredSize = JBUI.size(16, 1) }
         override fun paintComponent(g: Graphics) {
             val copy = g.create() as Graphics2D
@@ -115,7 +120,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             copy.color = JBColor(0x94999F, 0x60666D)
             if (!first) copy.drawLine(x, 0, x, y)
             if (!last) copy.drawLine(x, y, x, height)
-            copy.color = if (ready) JBColor(0x267A43, 0x59B865) else JBColor(0x73767C, 0x9AA0A8)
+            copy.color = stackNodeColor(badge)
             if (last) copy.fillRect(x - radius, y - radius, radius * 2, radius * 2)
             else copy.fillOval(x - radius, y - radius, radius * 2, radius * 2)
             copy.dispose()

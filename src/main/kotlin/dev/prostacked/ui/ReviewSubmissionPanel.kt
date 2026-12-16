@@ -58,6 +58,7 @@ private class ReviewPreviewCard : JPanel(BorderLayout(JBUI.scale(10), 0)) {
         super.paintComponent(g)
     }
     override fun getMaximumSize() = Dimension(Int.MAX_VALUE, preferredSize.height)
+    override fun getMinimumSize() = Dimension(0, preferredSize.height)
 }
 
 /** A compact, nonmodal review preview. Checking an AI draft explicitly includes it in submission. */
@@ -143,14 +144,9 @@ internal class ReviewSubmissionPanel(
             }
             val location = draft.anchor?.let { "${it.path}:${it.startLine}${if (it.endLine != it.startLine) "–${it.endLine}" else ""}" }
                 ?: if (draft.kind == DraftKind.REPLY) "Review conversation" else "PR discussion"
-            val excerpt = JBTextArea(reviewExcerpt(draft.body)).apply {
-                isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-                rows = ((text.length + 41) / 42).coerceIn(1, 4)
-                font = JBUI.Fonts.label().deriveFont(java.awt.Font.PLAIN); border = JBUI.Borders.empty(2, 0)
-                cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                addMouseListener(object : java.awt.event.MouseAdapter() {
-                    override fun mouseClicked(e: java.awt.event.MouseEvent) { if (SwingUtilities.isLeftMouseButton(e)) navigate(draft) }
-                })
+            val excerpt = inlineCommentBody(draft.body, null, draft.anchor).apply {
+                accessibleContext.accessibleName = "Draft comment preview"
+                toolTipText = "Use the file link above to open or edit this draft"
             }
             val content = JPanel(BorderLayout(0, JBUI.scale(3))).apply {
                 isOpaque = false
@@ -185,7 +181,16 @@ internal class ReviewSubmissionPanel(
                         }, BorderLayout.EAST)
                     }
                 }, BorderLayout.NORTH)
-                add(excerpt)
+                add(object : JPanel(BorderLayout()) {
+                    init { isOpaque = false; add(excerpt) }
+                    override fun getPreferredSize(): Dimension {
+                        val available = width.takeIf { it > 0 } ?: JBUI.scale(350)
+                        val insets = excerpt.insets
+                        val view = excerpt.ui.getRootView(excerpt)
+                        view.setSize((available - insets.left - insets.right).coerceAtLeast(1).toFloat(), Float.MAX_VALUE)
+                        return Dimension(available, kotlin.math.ceil(view.getPreferredSpan(javax.swing.text.View.Y_AXIS).toDouble()).toInt() + insets.top + insets.bottom)
+                    }
+                })
                 add(JBLabel(draftDescription(draft)).apply {
                     font = JBUI.Fonts.smallFont(); foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
                     if (draft.aiGenerated) icon = AiReviewStyle.commentDot

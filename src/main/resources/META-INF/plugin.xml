@@ -1,6 +1,6 @@
 <idea-plugin>
   <id>dev.prostacked</id>
-  <name>ProStacked</name>
+  <name>ProStacked - GitHub PRs, Stacks &amp; AI Review</name>
   <vendor email="thevictormadu@gmail.com" url="https://github.com/thevictormadu/prostacked">ProStacked</vendor>
   <description><![CDATA[
     <p><b>Review pull requests, manage stacked branches, and work through feedback without leaving your IDE.</b></p>
@@ -12,7 +12,7 @@
       <li>Navigate changed files in a native file tree, compare the full PR or individual commits, and mark files as viewed.</li>
       <li>Add inline comments to a single line or a selected range of lines. Create multiline code suggestions from the selected code, then edit the replacement directly in the comment.</li>
       <li>Keep comments and suggestions as private, editable drafts. Publish one comment or submit selected drafts together with a review summary and a Comment, Approve, or Request changes decision.</li>
-      <li>Reply to published conversations, resolve or reopen threads, and edit or delete your own published comments. View all comments for a file, including replies and outdated discussions.</li>
+      <li>Reply to published conversations, resolve or reopen threads, and edit or delete your own published comments. Browse replies and outdated discussions in the PR Comments tab.</li>
     </ul>
 
     <h3>Use AI with you in control</h3>
@@ -39,8 +39,11 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
-    <p>Initial release: GitHub pull requests and stacked branches, inline review drafts and suggestions,
-    review submission, and optional AI reviews and feedback analysis using Copilot or Codex CLI.</p>
+    <p>The plugin now appears as <b>ProStacked - GitHub PRs, Stacks &amp; AI Review</b> in the plugin manager. The IDE tool window is still called ProStacked.</p>
+    <ul>
+      <li>Check out a stack from the banner when GitHub CLI is missing local tracking, even if a layer is already checked out.</li>
+      <li>Rebase warnings now follow the pull request's current base after lower layers merge.</li>
+    </ul>
   ]]></change-notes>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.vcs</depends>
@@ -49,7 +52,7 @@
   <depends>org.jetbrains.plugins.terminal</depends>
   <extensions defaultExtensionNs="com.intellij">
     <applicationConfigurable parentId="tools" id="dev.prostacked.settings" displayName="ProStacked" instance="dev.prostacked.settings.ProStackedConfigurable"/>
-    <toolWindow id="ProStacked" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
+    <toolWindow id="ProStacked" canCloseContents="true" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
     <fileEditorProvider implementation="dev.prostacked.ui.ReviewEditorProvider"/>
     <diff.DiffExtension implementation="dev.prostacked.ui.ReviewDiffExtension"/>
     <postStartupActivity implementation="dev.prostacked.ui.DemoStartup"/>

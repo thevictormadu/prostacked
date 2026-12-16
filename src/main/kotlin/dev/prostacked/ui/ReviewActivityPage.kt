@@ -32,7 +32,7 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
                     font = font.deriveFont(font.size2D - 1); foreground = UIUtil.getContextHelpForeground()
                 })
             })
-            add(summaryMuted("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · ${ReviewCommentCard.timestamp(it)}" }.orEmpty()}"))
+            add(summaryMuted("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · ${ReviewCommentCard.timestamp(it)}" }.orEmpty()}").apply { icon = githubAvatar(s.pr.author, s.pr.avatarUrl) })
         })
         border = JBUI.Borders.emptyBottom(8)
     })
@@ -43,7 +43,7 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
     page.add(summaryMarkdown(s.pr.body.ifBlank { "No description provided." }).apply { border = JBUI.Borders.empty(0, 0, 4, 0) })
     page.add(summarySection("Activity"))
     val events = s.activity ?: s.conversation.map {
-        PullRequestActivity(it.id.toString(), "commented", it.author, it.createdAt, "commented", it.body, it.url)
+        PullRequestActivity(it.id.toString(), "commented", it.author, it.createdAt, "commented", it.body, it.url, avatarUrl = it.avatarUrl)
     }
     if (s.activity == null) page.add(summaryText(if (s.activityError != null)
         "Full activity could not be loaded: ${s.activityError}\nShowing cached discussion comments. Refresh to retry."
@@ -71,7 +71,7 @@ private fun summaryActivityItem(event: PullRequestActivity) = JPanel(BorderLayou
         isOpaque = false
         add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
             isOpaque = false
-            add(JBLabel(event.author).apply { putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD) })
+            add(JBLabel(event.author).apply { icon = githubAvatar(event.author, event.avatarUrl); putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD) })
             add(summaryMuted(ReviewCommentCard.timestamp(event.createdAt)), BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(JPanel(VerticalLayout(JBUI.scale(6))).apply {

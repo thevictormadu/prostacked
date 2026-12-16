@@ -11,7 +11,7 @@ import javax.swing.event.DocumentEvent
 
 internal class ComposeDialog(private val service: WorkspaceService, private var draft: ReviewDraft) : DialogWrapper(service.project) {
     private val text = prose(draft.body, true)
-    private val preview = JEditorPane("text/html", "").apply { isEditable = false }
+    private val preview = JEditorPane("text/html", "").apply { isEditable = false; editorKit = MarkdownImageEditorKit() }
     private val autosave = Timer(450) { save() }.apply { isRepeats = false }
     init {
         title = "Private draft · ${draft.anchor?.let { "${it.path}:${it.startLine}–${it.endLine}" } ?: draft.kind.name.lowercase()}"
@@ -20,10 +20,7 @@ internal class ComposeDialog(private val service: WorkspaceService, private var 
         updatePreview(); init()
     }
     private fun updatePreview() {
-        val html = org.commonmark.renderer.html.HtmlRenderer.builder().escapeHtml(true).sanitizeUrls(true).build()
-            .render(org.commonmark.parser.Parser.builder().build().parse(text.text))
-        // Do not let Markdown images fetch remote URLs while previewing a private draft.
-        preview.text = "<html><body>${html.replace(Regex("<img[^>]*>"), "[image]")}</body></html>"
+        preview.text = "<html><body>${githubMarkdownHtml(text.text)}</body></html>"
     }
     private fun save() {
         if (text.text.isBlank() || draft.state == DraftState.PUBLISHED || draft.state == DraftState.PUBLISHING) return

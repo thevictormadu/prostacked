@@ -37,6 +37,7 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
         val threads = reads.submit { api.threads(repo, number) }
         val conversation = reads.submit { api.conversation(repo, number) }
         val activity = reads.submit { runCatching { api.activity(repo, number) }.also { cancel.check() } }
+        val reviewers = reads.submit { runCatching { reviewerStatuses(api.reviews(repo, number)) }.also { cancel.check() } }
         val latest = reads.await(pr)
         check(latest.headSha == previous.pr.headSha && latest.base == previous.pr.base &&
             (previous.publishedBaseSha == null || latest.baseSha == previous.publishedBaseSha)) {
@@ -45,7 +46,7 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
         val history = reads.await(activity)
         previous.copy(pr = latest.copy(baseSha = previous.pr.baseSha), threads = reads.await(threads),
             conversation = reads.await(conversation), activity = history.getOrNull() ?: previous.activity,
-            activityError = history.exceptionOrNull()?.message)
+            activityError = history.exceptionOrNull()?.message, reviewerStatuses = reads.await(reviewers).getOrNull())
     }
 
     fun load(number: Int, checkoutPr: PullRequest? = null, progress: (String) -> Unit = {}): ReviewSnapshot {
@@ -64,9 +65,11 @@ class ReviewLoader(private val repo: Repository, runner: ProcessRunner, private 
             val conversation = reads.submit { api.conversation(repo, number) }
             val checks = reads.submit { api.checks(repo, remote) }
             val activity = reads.submit { runCatching { api.activity(repo, number) }.also { cancel.check() } }
+            val reviewers = reads.submit { runCatching { reviewerStatuses(api.reviews(repo, number)) }.also { cancel.check() } }
             val activityResult = reads.await(activity)
             ReviewSnapshot(remote.copy(baseSha = reads.await(mergeBase)), reads.await(files), reads.await(threads),
-                reads.await(conversation), reads.await(checks), localHead, activityResult.getOrNull(), activityResult.exceptionOrNull()?.message, remote.baseSha)
+                reads.await(conversation), reads.await(checks), localHead, activityResult.getOrNull(), activityResult.exceptionOrNull()?.message, remote.baseSha,
+                reads.await(reviewers).getOrNull())
         }
         progress("Checking that the pull request is up to date…")
         val latest = api.api("repos/${repo.slug}/pulls/$number").obj()

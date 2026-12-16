@@ -8,7 +8,7 @@ interface AiFeedbackProvider {
     fun prepareTerminalFix(snapshot: ReviewSnapshot, thread: ReviewThread, cancel: Cancellation): AiTerminalCommand
 }
 
-data class AiTerminalCommand(val directory: java.nio.file.Path, val title: String, val arguments: List<String>)
+data class AiTerminalCommand(val directory: java.nio.file.Path, val title: String, val arguments: List<String>, val completionFile: java.nio.file.Path? = null)
 
 /** Re-analysis must never overwrite an edited reply or add duplicate pending AI replies. */
 fun feedbackReplyDraft(account: String, repo: String, pr: Int, thread: ReviewThread, assessment: Assessment,
@@ -19,3 +19,28 @@ fun feedbackReplyDraft(account: String, repo: String, pr: Int, thread: ReviewThr
     return ReviewDraft(account = account, repo = repo, pr = pr, kind = DraftKind.REPLY,
         threadId = thread.id, replyTo = thread.comments.first().id, body = assessment.suggestedReply, aiGenerated = true)
 }
+
+/** AI-reported details are displayed as text, never executed or interpreted as markup. */
+internal data class TerminalFixSummary(
+    val status: String,
+    val summary: String = "No summary was provided. Check the terminal for details.",
+    val files: List<String> = emptyList(),
+    val validation: List<String> = emptyList(),
+    val unresolved: List<String> = emptyList(),
+)
+
+/** Incomplete writes are ignored until the agent has finished writing its receipt. */
+internal fun terminalFixSummary(path: java.nio.file.Path?): TerminalFixSummary? = runCatching {
+    if (path == null || !java.nio.file.Files.isRegularFile(path) || java.nio.file.Files.size(path) > 65536) return@runCatching null
+    val objectValue = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(path)).asJsonObject
+    fun text(name: String): String? = objectValue[name]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.trim()?.take(8000)?.takeIf { it.isNotEmpty() }
+    fun lines(name: String): List<String> = objectValue[name]?.takeIf { it.isJsonArray }?.asJsonArray
+        ?.filter { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.map { it.asString.trim().take(2000) }
+        ?.filter { it.isNotEmpty() }?.take(100).orEmpty()
+    val status = text("status")?.takeIf { it == "completed" || it == "failed" } ?: return@runCatching null
+    TerminalFixSummary(status, text("summary") ?: "No summary was provided. Check the terminal for details.",
+        lines("files"), lines("validation"), lines("unresolved"))
+}.getOrNull()
+
+internal fun terminalFixOutcome(path: java.nio.file.Path?): String? = terminalFixSummary(path)?.status
