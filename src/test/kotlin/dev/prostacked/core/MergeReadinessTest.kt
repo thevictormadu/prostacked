@@ -35,6 +35,7 @@ class MergeReadinessTest {
             override fun api(endpoint: String, method: String, body: JsonObject?): JsonElement {
                 if (endpoint != "graphql") return objectOf("number" to 7, "state" to "open", "mergeable_state" to "clean",
                     "head" to objectOf("sha" to "head"))
+                assertContains(body!!.str("query"), "mergeable mergeStateStatus")
                 if (unavailable) error("GraphQL unavailable")
                 return objectOf("data" to objectOf("repository" to objectOf("pullRequest" to response)))
             }
@@ -43,6 +44,11 @@ class MergeReadinessTest {
         assertEquals("REVIEW_REQUIRED", api.pull(repo, 7).reviewDecision)
         response = objectOf("headRefOid" to "head", "mergeStateStatus" to "CLEAN")
         assertNull(api.pull(repo, 7).mergeBlockedReason())
+        response.addProperty("mergeable", "CONFLICTING")
+        val conflict = api.pull(repo, 7)
+        assertTrue(conflict.hasConflicts)
+        assertEquals("Resolve merge conflicts first.", conflict.mergeBlockedReason())
+        assertFalse(conflict.copy(state = "merged").hasConflicts)
         response.addProperty("headRefOid", "new-head")
         assertEquals("unknown", api.pull(repo, 7).mergeable)
         unavailable = true

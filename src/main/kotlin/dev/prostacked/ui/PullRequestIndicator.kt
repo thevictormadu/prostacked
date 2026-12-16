@@ -1,5 +1,6 @@
 package dev.prostacked.ui
 
+import dev.prostacked.core.hasConflicts
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PullRequest
@@ -17,7 +18,7 @@ internal fun PullRequest.indicator(): PullIndicator? {
     if (onlyOptionalCheckIssues && mergeBlockedReason() == null)
         return PullIndicator(MergeIndicator.READY, "Ready to merge · ${checksStatus.optionalCheckMessage()}")
     val problems = buildList {
-        if (mergeable in setOf("dirty", "conflicting")) add("Merge conflicts with $base")
+        if (hasConflicts) add("Merge conflicts with $base")
         if (checksStatus in setOf("FAILURE", "ERROR")) add("Checks are failing")
         if (reviewDecision == "CHANGES_REQUESTED") add("Reviewers requested changes")
         if (mergeable == "behind") add("Branch is behind $base")

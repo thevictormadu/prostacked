@@ -17,6 +17,13 @@ class StackReadinessTest {
         val stack = PrStack(348, "main", listOf(bottom.layer, middle.layer, top.layer))
         fun rows(base: StackLayerDetails, last: StackLayerDetails = top) =
             stackDisplayRows(stack, StackDetails(stack, listOf(base, middle, last), "top"), "top")
+        val conflict = bottom.copy(mergeState = "DIRTY")
+        val conflicted = rows(conflict, top.copy(mergeState = "UNSTABLE", checks = "FAILURE", onlyOptionalCheckIssues = true))
+        assertEquals(listOf("blocked downstack", "blocked downstack", "not ready", "base"), conflicted.map { it.badge })
+        assertContains(conflicted.first().downstackBlocker!!, "Resolve merge conflicts")
+        assertTrue(conflict.hasConflicts)
+        assertFalse(conflict.copy(layer = conflict.layer.copy(state = "merged")).hasConflicts)
+        assertFalse(bottom.hasConflicts)
         val blocked = rows(bottom)
         assertEquals(listOf("blocked downstack", "blocked downstack", "not ready", "base"), blocked.map { it.badge })
         assertContains(blocked.first().downstackBlocker!!, "PR #349 — Required reviews")

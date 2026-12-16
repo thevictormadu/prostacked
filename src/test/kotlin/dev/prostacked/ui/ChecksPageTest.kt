@@ -14,6 +14,18 @@ import org.junit.jupiter.api.Test
 import kotlin.test.*
 
 class ChecksPageTest {
+    @Test fun `conflicts appear alongside passing checks and clear independently`() {
+        SwingUtilities.invokeAndWait {
+            val checks = listOf(CheckResult("build", "completed", "success", ""))
+            for (conflict in listOf(true, false)) {
+                val page = checksPage(351, checks, {}, {}, hasConflicts = conflict)
+                val labels = descendants(page).filterIsInstance<JLabel>().map { it.text }.toList()
+                assertContains(labels, "All reported checks passed")
+                assertEquals(conflict, "Merge conflicts prevent merging" in labels)
+            }
+        }
+    }
+
     @Test fun `check links keep separate job destinations and unavailable logs are disabled`() {
         SwingUtilities.invokeAndWait {
             val checks = listOf(

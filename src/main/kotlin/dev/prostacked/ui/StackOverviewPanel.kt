@@ -19,12 +19,15 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.*
 
+private fun WorkspaceState.repositoryBrowserUrl(): String? {
+    val repo = repository ?: return null
+    return pulls.firstOrNull { it.url.startsWith("https://") && it.url.endsWith("/${repo.slug}/pull/${it.number}") }
+        ?.url?.substringBeforeLast("/pull/") ?: "https://github.com/${repo.slug}"
+}
+
 internal fun WorkspaceState.stackBrowserUrl(): String? {
     val number = stack?.number ?: return null
-    val repo = repository ?: return null
-    val origin = pulls.firstOrNull { it.url.startsWith("https://") && it.url.endsWith("/${repo.slug}/pull/${it.number}") }
-        ?.url?.substringBeforeLast("/pull/") ?: "https://github.com/${repo.slug}"
-    return "$origin/stack/$number"
+    return repositoryBrowserUrl()?.let { "$it/stack/$number" }
 }
 
 internal fun WorkspaceState.currentStackTracking(): StackTracking =
@@ -96,6 +99,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     }
     private val notice = ActionBanner()
     private val note = JBLabel()
+    private val conflicts = MergeConflictBanner { requestResolution() }
     private val repairMessage = prose("").apply { border = JBUI.Borders.empty() }
     private val repairLink = ActionLink("Review and repair").apply {
         autoHideOnDisable = false
@@ -210,7 +214,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                     }, BorderLayout.WEST)
                     add(summary.apply { horizontalAlignment = SwingConstants.RIGHT })
                 })
-                add(progressRow); add(recovery); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
+                add(progressRow); add(recovery); add(conflicts.panel); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
@@ -395,6 +399,16 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         recovery.isVisible = rebasePaused()
         if (recovery.isVisible) recoveryMessage.text = "Stack rebase paused on ${details?.pausedBranch ?: state.branch}. Current checkout: ${state.branch}. Resolve and stage conflicts before continuing."
         continueRebase.isEnabled = !state.busy; abortRebase.isEnabled = !state.busy
+        // Start at the lowest conflicting PR, even if a different layer is checked out.
+        val conflict = details?.layers?.firstOrNull { it.hasConflicts }
+        conflicts.panel.isVisible = conflict != null && !recovery.isVisible
+        if (conflict != null) {
+            val number = conflict.layer.pr
+            val base = conflict.publishedBase?.let { " with $it" }.orEmpty()
+            val url = state.repositoryBrowserUrl()?.let { "$it/pull/$number" }
+            conflicts.update("PR #$number has merge conflicts$base", url.takeUnless { service.demo },
+                !service.demo && canOperate() && state.stackDetailsError == null)
+        }
         val firstBehind = details?.layers?.firstOrNull { it.needsRebase == true }
         val issues = details?.layers.orEmpty().mapNotNull { it.repairReason }
         repairBanner.isVisible = issues.isNotEmpty() && !recovery.isVisible && !state.canRegisterStack()
@@ -414,10 +428,10 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             StackTracking.MISSING -> if (!register) "Local tracking is missing. Refresh the stack." else details?.warning
             else -> details?.warning
         }
-        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (warning != null || (!register && firstBehind != null))
+        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (warning != null || (conflict == null && !register && firstBehind != null))
         note.text = warning ?: firstBehind?.let { "${it.layer.branch} is behind ${it.effectiveBase ?: stack.base}." }
         note.toolTipText = warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
-        rebaseLink.isVisible = !checkoutBanner.isVisible && !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
+        rebaseLink.isVisible = conflict == null && !checkoutBanner.isVisible && !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()
         toolbar.updateActionsAsync()
     }
     override fun dispose() { unsubscribe() }

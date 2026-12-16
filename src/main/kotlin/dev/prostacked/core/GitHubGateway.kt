@@ -7,6 +7,10 @@ import java.net.URLEncoder
 import java.nio.file.Path
 import java.util.Base64
 
+// A conflict can be reported even when the overall merge status is BLOCKED.
+internal fun JsonObject.githubMergeState(): String =
+    if (str("mergeable") == "CONFLICTING") "DIRTY" else str("mergeStateStatus")
+
 open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     open fun api(endpoint: String, method: String = "GET", body: JsonObject? = null): JsonElement {
         val args = mutableListOf("gh", "api", "--hostname", "github.com", "-X", method, endpoint,
@@ -53,12 +57,12 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     open fun pull(repo: Repository, number: Int): PullRequest {
         val pull = pr(api("repos/${repo.slug}/pulls/$number").obj())
         val summary = runCatching {
-            graphql("query(\$owner:String!,\$name:String!,\$number:Int!){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){headRefOid mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}",
+            graphql("query(\$owner:String!,\$name:String!,\$number:Int!){repository(owner:\$owner,name:\$name){pullRequest(number:\$number){headRefOid mergeable mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}",
                 objectOf("owner" to repo.owner, "name" to repo.name, "number" to number)).child("repository").child("pullRequest")
         }.getOrNull()
         // A query failure or intervening push must not leave a previously enabled Merge button.
         if (summary == null || summary.str("headRefOid") != pull.headSha) return pull.copy(mergeable = "unknown")
-        return pull.copy(mergeable = summary.str("mergeStateStatus").lowercase(), reviewDecision = summary.str("reviewDecision"),
+        return pull.copy(mergeable = summary.githubMergeState().lowercase(), reviewDecision = summary.str("reviewDecision"),
             checksStatus = summary.rollup().str("state"),
             onlyOptionalCheckIssues = number in optionalCheckIssues(repo, mapOf(number to summary)))
     }
@@ -70,8 +74,7 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
             val pull = pr(row)
             val data = summaries[pull.number]
             val summary = data?.takeIf { pull.headSha.isNotBlank() && it.str("headRefOid") == pull.headSha }
-            val merge = if (summary?.str("mergeable") == "CONFLICTING") "dirty"
-                else summary?.str("mergeStateStatus")?.lowercase() ?: "unknown"
+            val merge = summary?.githubMergeState()?.lowercase() ?: "unknown"
             pull.copy(mergeable = merge, reviewDecision = summary?.str("reviewDecision").orEmpty(),
                 checksStatus = summary?.rollup()?.str("state").orEmpty(),
                 onlyOptionalCheckIssues = summary != null && pull.number in optional,

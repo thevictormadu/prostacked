@@ -45,12 +45,15 @@ internal fun checkHasJobLog(check: CheckResult): Boolean =
     Regex("https://github\\.com/[^/]+/[^/]+/actions/runs/\\d+/job/\\d+.*").matches(check.url)
 
 internal fun checksPage(number: Int, checks: List<CheckResult>, openBrowser: (CheckResult) -> Unit,
-                        viewLog: (CheckResult) -> Unit, demo: Boolean = false): JComponent {
+                        viewLog: (CheckResult) -> Unit, demo: Boolean = false, hasConflicts: Boolean = false): JComponent {
     val page = ReviewPage()
     page.add(JPanel(BorderLayout()).apply {
         isOpaque = false; border = JBUI.Borders.emptyBottom(8)
         add(JBLabel("Checks").apply { font = font.deriveFont(Font.BOLD, font.size2D + 8) })
         add(mutedCheckText("Pull request #$number"), BorderLayout.EAST)
+    })
+    if (hasConflicts) page.add(ActionBanner(warning = true).apply {
+        add(JBLabel("Merge conflicts prevent merging", com.intellij.icons.AllIcons.General.Warning, SwingConstants.LEADING))
     })
     val overall = checks.minByOrNull { it.displayState().ordinal }?.displayState() ?: CheckState.NEUTRAL
     page.add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {

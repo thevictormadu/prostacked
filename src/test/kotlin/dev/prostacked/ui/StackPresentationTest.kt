@@ -24,6 +24,20 @@ class StackPresentationTest {
         assertNull(state.copy(repository = null).stackBrowserUrl())
     }
 
+    @Test fun `conflict and readiness badges appear together and clear after refresh`() {
+        SwingUtilities.invokeAndWait {
+            val layer = stack.layers.first()
+            for (state in listOf("DIRTY", "CLEAN")) {
+                val detail = StackLayerDetails(layer, draft = false, mergeState = state, checks = "SUCCESS")
+                val row = StackDisplayRow(layer.branch, detail)
+                val cell = StackLayerRenderer().getListCellRendererComponent(JList(), row, 0, false, false)
+                val text = labels(cell as Container).map { it.text }
+                assertEquals(state == "DIRTY", "CONFLICTS" in text)
+                assertContains(text, if (state == "DIRTY") "NOT READY" else "READY")
+            }
+        }
+    }
+
     @Test fun `search matches stack number base branch PR number and title`() {
         for (query in listOf("#4", "MAIN", "pricing", "#3", "idempotency")) assertEquals(listOf(stack), filterStacks(listOf(stack), query))
         assertTrue(filterStacks(listOf(stack), "unrelated").isEmpty())

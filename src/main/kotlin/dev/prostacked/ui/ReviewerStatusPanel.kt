@@ -1,5 +1,6 @@
 package dev.prostacked.ui
 
+import dev.prostacked.core.hasConflicts
 import com.intellij.icons.AllIcons
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
@@ -15,16 +16,14 @@ internal class ReviewerStatusPanel(private val openActivity: () -> Unit, private
     fun update(snapshot: ReviewSnapshot, state: WorkspaceState, demo: Boolean) {
         removeAll()
         val paused = state.pausedConflict
-        if (paused != null || (snapshot.pr.state == "open" && snapshot.pr.mergeable in setOf("dirty", "conflicting"))) {
+        if (paused != null || snapshot.pr.hasConflicts) {
             val available = !state.busy && !demo && state.activeFixThreads.isEmpty()
-            add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
-                isOpaque = false
-                add(JBLabel("Branch has merge conflicts", AllIcons.General.BalloonError, JBLabel.LEADING))
-                add(ActionLink("Resolve conflicts…").apply {
-                    isEnabled = available && (!state.offline || paused != null)
-                    addActionListener { if (paused == null) conflicts.start() else conflicts.openResolver() }
-                })
-            })
+            val banner = MergeConflictBanner {
+                if (paused == null) conflicts.start() else conflicts.openResolver()
+            }
+            banner.update(if (paused != null) "Conflict resolution paused" else "Merge conflicts with ${snapshot.pr.base}",
+                snapshot.pr.url.takeUnless { demo }, available && (!state.offline || paused != null))
+            add(banner.panel)
             if (paused != null) {
                 val mode = paused.mode.name.lowercase()
                 add(row(ActionLink("Continue $mode") { conflicts.resume(false) }.apply { isEnabled = available },

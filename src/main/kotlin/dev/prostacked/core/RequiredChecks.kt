@@ -17,7 +17,7 @@ internal fun String.optionalCheckMessage() = when (this) {
 internal fun GitHubGateway.optionalCheckIssues(repo: Repository, summaries: Map<Int, JsonObject>): Set<Int> {
     val candidates = summaries.filter { (number, pr) ->
         number > 0 && pr.str("headRefOid").isNotBlank() &&
-            pr.str("mergeStateStatus") in setOf("CLEAN", "UNSTABLE") && pr.rollup().str("state").hasCheckIssues()
+            pr.githubMergeState() in setOf("CLEAN", "UNSTABLE") && pr.rollup().str("state").hasCheckIssues()
     }
     val verified = mutableSetOf<Int>()
     for (batch in candidates.keys.chunked(20)) {
@@ -27,7 +27,7 @@ internal fun GitHubGateway.optionalCheckIssues(repo: Repository, summaries: Map<
             val fields = cursors.entries.joinToString(" ") { (number, cursor) ->
                 val after = if (cursor.isEmpty()) "" else ",after:${json.toJson(cursor)}"
                 """pr$number:pullRequest(number:$number){
-                    headRefOid mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{
+                    headRefOid mergeable mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{
                         state contexts(first:100$after){
                             pageInfo{hasNextPage endCursor}
                             nodes{
@@ -46,7 +46,8 @@ internal fun GitHubGateway.optionalCheckIssues(repo: Repository, summaries: Map<
                 cursors.remove(number)
                 val original = candidates.getValue(number)
                 val current = response.child("pr$number")
-                if (listOf("headRefOid", "mergeStateStatus", "reviewDecision").any { original.str(it) != current.str(it) } ||
+                if (current.githubMergeState() != original.githubMergeState() ||
+                    listOf("headRefOid", "reviewDecision").any { original.str(it) != current.str(it) } ||
                     current.rollup().str("state") != original.rollup().str("state")) continue
                 val contexts = current.rollup().child("contexts")
                 val nodes = contexts.items("nodes")

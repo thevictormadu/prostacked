@@ -34,7 +34,7 @@ internal class PullRequestStateBadge : JLabel() {
             "blocked downstack" -> JBColor(0xF5F1CE, 0x403E22) to JBColor(0x706312, 0xD4CA69)
             "not ready", "warning" -> JBColor(0xF7EEDB, 0x423929) to JBColor(0x866626, 0xC7AE77)
             "merged" -> JBColor(0xEEE8F8, 0x373044) to JBColor(0x7655A0, 0xB7A0D4)
-            "closed" -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xDA979C)
+            "closed", "conflicts" -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xDA979C)
             else -> JBColor(0xECEDEF, 0x36383D) to JBColor(0x6C7078, 0xA5A7AE)
         }
         fill = colors.first; foreground = colors.second

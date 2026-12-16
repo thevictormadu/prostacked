@@ -8,7 +8,10 @@ import java.time.Duration
 data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, val additions: Int? = null,
     val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null,
     val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null,
-    val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null)
+    val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null,
+    val publishedBase: String? = null) {
+    val hasConflicts get() = layer.pr != null && layer.state == "open" && mergeState.isConflict()
+}
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
     val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null,
     val tracking: StackTracking = StackTracking.UNKNOWN) {
@@ -80,7 +83,7 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val api = GitHubGateway(repo.root, runner)
         val response = runCatching {
             if (numbers.isEmpty()) objectOf() else {
-                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft baseRefName headRefOid mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
+                val fields = numbers.joinToString(" ") { "pr$it:pullRequest(number:$it){title state isDraft baseRefName headRefOid mergeable mergeStateStatus reviewDecision additions deletions changedFiles commits(last:1){totalCount nodes{commit{statusCheckRollup{state}}}}}" }
                 api.graphql("query(\$owner:String!,\$name:String!){repository(owner:\$owner,name:\$name){$fields}}",
                     objectOf("owner" to repo.owner, "name" to repo.name)).child("repository")
             }
@@ -124,7 +127,8 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
             StackLayerDetails(layer.copy(title = pr?.str("title") ?: layer.title, state = state),
                 pr?.bool("isDraft"), stats?.first, stats?.second,
                 pr?.rollup()?.str("state").orEmpty(), needsRebase, counts,
-                pr?.str("mergeStateStatus").orEmpty(), pr?.str("reviewDecision").orEmpty(), onlyOptionalCheckIssues = layer.pr in optional, effectiveBase = parent)
+                pr?.githubMergeState().orEmpty(), pr?.str("reviewDecision").orEmpty(), onlyOptionalCheckIssues = layer.pr in optional, effectiveBase = parent,
+                publishedBase = pr?.str("baseRefName")?.takeIf { it.isNotBlank() })
         }
         token.check()
         val recovery = stackRebaseBranch(git, stack)

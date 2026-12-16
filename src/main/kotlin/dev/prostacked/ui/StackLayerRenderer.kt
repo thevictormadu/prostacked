@@ -153,6 +153,9 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     add(JBLabel(value.branch).apply { this.foreground = foreground; font = list.font.deriveFont(Font.BOLD); putClientProperty("html.disable", true) })
                     add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
                         isOpaque = false
+                        if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply {
+                            setState("conflicts", list.font)
+                        })
                         if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
                             this.foreground = JBColor(0xA55A16, 0xE5A04F); font = list.font.deriveFont(list.font.size2D - 2)
                         })

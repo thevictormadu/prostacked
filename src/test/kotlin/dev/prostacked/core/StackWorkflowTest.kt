@@ -229,17 +229,20 @@ class StackWorkflowTest {
                 if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
                 requests++
                 assertTrue(input.orEmpty().contains("baseRefName"))
+                assertTrue(input.orEmpty().contains("mergeable mergeStateStatus"))
                 assertTrue(input.orEmpty().contains("pr1:pullRequest(number:1)"))
                 assertTrue(input.orEmpty().contains("pr2:pullRequest(number:2)"))
                 return CommandResult(0, """{"data":{"repository":{
                   "pr1":{"title":"First","state":"OPEN","isDraft":true,"additions":5,"deletions":2,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}},
-                  "pr2":{"title":"Second","baseRefName":"main","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
+                  "pr2":{"title":"Second","mergeable":"CONFLICTING","mergeStateStatus":"BLOCKED","baseRefName":"main","state":"OPEN","isDraft":false,"additions":8,"deletions":1,"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
                 }}}""", "")
             }
         }
         val details = StackDetailsLoader(Repository(temp, "acme", "app"), runner, Cancellation()).load(stack)
         assertEquals(1, requests); assertNull(details.warning)
         assertEquals("main", details.layers.last().effectiveBase)
+        assertTrue(details.layers.last().hasConflicts)
+        assertEquals("main", details.layers.last().publishedBase)
         assertEquals(listOf(true, false), details.layers.map { it.draft })
         assertEquals(listOf("FAILURE", "SUCCESS"), details.layers.map { it.checks })
         assertEquals(listOf(5, 8), details.layers.map { it.additions })
