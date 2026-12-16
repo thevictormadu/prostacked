@@ -51,6 +51,8 @@ internal fun WorkspaceState.stackCheckoutChoices(): List<StackLayer> {
 
 internal class StackOverviewPanel(private val service: WorkspaceService) : JPanel(BorderLayout()), Disposable {
     private val actions = StackWorkspaceActions(service)
+    private val expandedGroups = mutableSetOf<String>()
+    private var displayedStack: PrStack? = null
     private var pendingSelection: String? = null
     private val listModel = DefaultListModel<StackDisplayRow>()
     private val list = SoftSelectionList(listModel).apply {
@@ -127,12 +129,21 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         if (layer.pr != null && !service.state.busy) service.reviewLayer(stack, layer)
     }
     private fun openSelection() {
-        if (list.selectedValue?.details?.layer?.pr != null) review() else checkout()
+        val row = list.selectedValue ?: return
+        when {
+            row.mergedCount > 0 -> {
+                if (!expandedGroups.add(row.branch)) expandedGroups.remove(row.branch)
+                render(service.state)
+            }
+            row.details?.layer?.pr != null -> review()
+            else -> checkout()
+        }
     }
     private fun canCheckout() = !service.state.busy && !service.state.offline && !rebasePaused()
 
     private fun showLayerMenu(index: Int, x: Int, y: Int) {
         val target = listModel.getElementAt(index)
+        if (target.mergedCount > 0) return
         list.selectedIndex = index
         val group = DefaultActionGroup()
         fun item(label: String, enabled: () -> Boolean, run: () -> Unit) {
@@ -158,7 +169,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
 
     private val toolbar: ActionToolbar
     private val unsubscribe: () -> Unit
-    private fun selected() = list.selectedValue?.takeUnless { it.base }?.branch
+    private fun selected() = list.selectedValue?.details?.layer?.branch
     private fun rebasePaused() = hasPausedStackRebase(service.state)
     private fun historyBlocked() = service.state.let { it.stackDetails?.stack == it.stack && it.stackDetails?.needsRepair == true }
     private fun canOperate() = service.state.canOperateStack()
@@ -223,7 +234,12 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         list.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 val index = list.locationToIndex(e.point)
-                if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && list.getCellBounds(index, index).contains(e.point)) openSelection()
+                if (!SwingUtilities.isLeftMouseButton(e) || index < 0 || !list.getCellBounds(index, index).contains(e.point)) return
+                val clicks = if (listModel[index].mergedCount > 0) 1 else 2
+                if (e.clickCount == clicks) {
+                    list.selectedIndex = index
+                    openSelection()
+                }
             }
         })
         list.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "openSelection")
@@ -234,6 +250,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private fun checkout() {
         if (!canCheckout()) return
         val row = list.selectedValue ?: return
+        if (row.mergedCount > 0) return
         service.checkoutLayer(row.details?.layer ?: StackLayer(row.branch, null))
     }
     private class MenuItem(val text: String, val enabled: Boolean, val icon: Icon? = null, val run: () -> Unit)
@@ -349,7 +366,12 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         previewResolution(state)
         val stack = state.stack ?: return
         val details = state.stackDetails?.takeIf { it.stack == stack }
-        val rows = stackDisplayRows(stack, details, state.branch)
+        if (displayedStack?.let { sameStack(it, stack) } != true) {
+            expandedGroups.clear()
+            pendingSelection = null
+        }
+        displayedStack = stack
+        val rows = stackOverviewRows(stackDisplayRows(stack, details, state.branch), expandedGroups)
         if (listModel.elements().toList() != rows || state.stackSelection != pendingSelection) {
             val selection = if (state.stackSelection != pendingSelection && state.stackSelection != null) state.stackSelection
                 else list.selectedValue?.branch ?: state.branch

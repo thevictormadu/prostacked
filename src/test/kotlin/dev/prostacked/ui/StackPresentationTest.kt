@@ -28,6 +28,39 @@ class StackPresentationTest {
         for (query in listOf("#4", "MAIN", "pricing", "#3", "idempotency")) assertEquals(listOf(stack), filterStacks(listOf(stack), query))
         assertTrue(filterStacks(listOf(stack), "unrelated").isEmpty())
     }
+    @Test fun `merged history collapses without changing the underlying stack or active order`() {
+        val layers = stack.layers.mapIndexed { index, layer -> if (index < 2) layer.copy(state = "merged") else layer }
+        val all = stackDisplayRows(stack.copy(layers = layers), null, layers.last().branch)
+        val collapsed = stackOverviewRows(all, emptySet())
+        assertEquals(3, collapsed.size)
+        assertEquals(all.first(), collapsed.first())
+        assertTrue(collapsed.last().base)
+        val group = collapsed[1]
+        assertEquals(2, group.mergedCount)
+        assertFalse(group.expanded)
+        assertNull(group.details)
+        val expanded = stackOverviewRows(all, setOf(group.branch))
+        assertTrue(expanded[1].expanded)
+        assertEquals(all, expanded.filter { it.mergedCount == 0 })
+        val unmerged = stackDisplayRows(stack, null, "main")
+        assertEquals(unmerged, stackOverviewRows(unmerged, emptySet()))
+        SwingUtilities.invokeAndWait {
+            val cell = StackLayerRenderer().getListCellRendererComponent(JList(), group, 1, false, false)
+            assertEquals("Show merged layers", (cell as JPanel).toolTipText)
+        }
+    }
+
+    @Test fun `local branch pruning is opt in and unavailable for unsafe previews`() {
+        SwingUtilities.invokeAndWait {
+            val choice = StackPruneControl(StackPrunePreview(mapOf("one" to "tip")))
+            assertFalse(choice.selected)
+            choice.checkbox.doClick()
+            assertTrue(choice.selected)
+            assertFalse(StackPruneControl(StackPrunePreview()).checkbox.isEnabled)
+            assertFalse(StackPruneControl(StackPrunePreview(blocker = "unpublished")).checkbox.isEnabled)
+        }
+    }
+
     @Test fun `top layer comes first and HEAD follows the checked out branch`() {
         val rows = stackDisplayRows(stack, null, "demo/live-pricing")
         assertEquals(listOf("demo/live-checkout", "demo/live-pricing", "demo/live-catalog", "main"), rows.map { it.branch })

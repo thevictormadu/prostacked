@@ -5,6 +5,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.PrStack
+import dev.prostacked.core.StackPrunePreview
 import java.awt.*
 import javax.swing.*
 
@@ -17,6 +18,7 @@ internal class OperationDialogPanel(
     choice: Pair<String, JComponent>? = null,
     command: List<String> = emptyList(),
     service: WorkspaceService? = null,
+    cleanup: StackPruneControl? = null,
 ) : JPanel(VerticalLayout(JBUI.scale(14))) {
     private val commandText = DialogCommandText()
     private val commandFooter = commandPreview(commandText)
@@ -70,6 +72,7 @@ internal class OperationDialogPanel(
                 add(control)
             })
         }
+        cleanup?.let { add(it) }
         add(commandFooter)
         updateCommand(command)
     }
@@ -88,4 +91,44 @@ internal fun dialogField(label: String, control: JComponent) = JPanel(BorderLayo
     isOpaque = false
     add(JBLabel(label).apply { labelFor = control }, BorderLayout.NORTH)
     add(control)
+}
+
+internal class StackPruneControl(
+    preview: StackPrunePreview,
+    single: Boolean = false,
+    switchTo: String? = null,
+    skipped: List<String> = emptyList(),
+) : JPanel(BorderLayout(0, JBUI.scale(3))) {
+    val checkbox = JBCheckBox(if (single) "Delete local branch after merge" else "Delete local branches for merged PRs", false).apply {
+        isEnabled = preview.allowed
+        border = JBUI.Borders.empty()
+        isOpaque = false
+    }
+    val selected get() = checkbox.isEnabled && checkbox.isSelected
+
+    init {
+        isOpaque = false
+        add(checkbox, BorderLayout.NORTH)
+        val text = preview.blocker ?: buildList {
+            if (switchTo != null) add("Switch to $switchTo before deleting the checked-out branch.")
+            addAll(preview.heads.keys)
+            addAll(skipped)
+        }.joinToString("\n").ifEmpty { "No merged local branches to delete." }
+        val indent = (checkbox.preferredSize.width - checkbox.getFontMetrics(checkbox.font).stringWidth(checkbox.text)
+            - checkbox.insets.right).coerceAtLeast(0)
+        val names = dialogParagraph(text).apply {
+            columns = 42
+            foreground = UIUtil.getContextHelpForeground()
+            font = JBUI.Fonts.smallFont()
+            setSize(JBUI.scale(510) - indent, Short.MAX_VALUE.toInt())
+        }
+        val height = minOf(names.preferredSize.height, 4 * names.getFontMetrics(names.font).height)
+        add(JBScrollPane(names).apply {
+            border = BorderFactory.createEmptyBorder(0, indent, 0, 0)
+            viewportBorder = null
+            isOpaque = false
+            viewport.isOpaque = false
+            preferredSize = Dimension(JBUI.scale(510), height)
+        })
+    }
 }

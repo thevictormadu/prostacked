@@ -180,15 +180,84 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         val snapshot = service.state.snapshot ?: return
         val stack = service.state.stacks.firstOrNull { it.layers.any { l -> l.pr == snapshot.pr.number } }
         if (stack != null) { mergeStack(stack, snapshot.pr.number); return }
-        val method = JComboBox(arrayOf("squash", "merge", "rebase"))
-        val panel = OperationDialogPanel("Merge this pull request into its base branch. Repository protections apply; a required merge queue may enqueue it instead.",
-            listOf("Pull request" to "#${snapshot.pr.number} · ${snapshot.pr.title}", "From" to snapshot.pr.head, "Into" to snapshot.pr.base),
-            choice = "Merge method" to method, service = service)
-        fun updateCommand() = panel.updateCommand(listOf("gh", "pr", "merge", snapshot.pr.number.toString(),
-            "--repo", requireNotNull(service.state.repository).slug, "--${method.selectedItem}", "--match-head-commit", snapshot.pr.headSha))
-        method.addActionListener { updateCommand() }; updateCommand()
-        if (FormDialog(project, "Merge PR #${snapshot.pr.number}", panel, "Merge pull request").showAndGet())
-            service.guarded("Merging PR") { repo, s, _ -> service.github(repo).merge(repo, s.pr, method.selectedItem as String) }
+        val pr = snapshot.pr
+        previewMerge(pr.number, null, listOf(StackLayer(pr.head, pr.number, pr.state)), pr.base)
+    }
+
+    private fun previewMerge(number: Int, stack: PrStack?, layers: List<StackLayer>, base: String) {
+        val before = service.state
+        val repo = before.repository ?: return
+        if (before.busy || before.offline) return
+        if (service.demo) {
+            service.stackActionUnavailable("Merging is disabled in the demo. No GitHub changes were made.")
+            return
+        }
+        val git = service.git(repo)
+        val cleanup = MergePruning(repo, git, service.github(repo))
+        fun current(): Boolean {
+            val now = service.state
+            return now.repository == repo && now.account == before.account && !now.busy && !now.offline &&
+                now.branch == before.branch && now.snapshot?.pr == before.snapshot?.pr &&
+                now.stack == before.stack && now.stacks == before.stacks
+        }
+        service.task("Checking local branches", { token ->
+            val plan = runCatching { cleanup.preview(layers, base, token) }
+            token.check()
+            plan.getOrElse { MergePrunePlan(StackPrunePreview(blocker = "Could not verify local branches for cleanup.")) }
+        }) { plan ->
+            if (!current()) return@task
+            val pr = before.snapshot?.pr
+            val method = JComboBox(arrayOf("squash", "merge", "rebase"))
+            val pruning = StackPruneControl(plan.preview, single = stack == null,
+                switchTo = plan.base.takeIf { plan.switchFrom != null }, skipped = plan.skipped)
+            val intent = if (stack == null) "Merge this pull request into its base branch."
+                else "Merge the selected range into $base."
+            val facts = if (stack == null) {
+                requireNotNull(pr)
+                listOf("Pull request" to "#$number · ${pr.title}", "From" to pr.head, "Into" to base)
+            } else listOf("Repository" to repo.slug, "Through" to "PR #$number")
+            val panel = OperationDialogPanel("$intent Repository protections apply. Queued PRs keep their local branches.",
+                facts, stack, layers.map { it.branch }, "Merge method" to method, service = service, cleanup = pruning)
+            fun updateCommand() = panel.updateCommand(if (stack == null)
+                listOf("gh", "pr", "merge", number.toString(), "--repo", repo.slug, "--${method.selectedItem}",
+                    "--match-head-commit", requireNotNull(pr).headSha)
+                else listOf("gh", "stack", "merge", number.toString(), "--merge-method", method.selectedItem.toString(), "--yes"))
+            method.addActionListener { updateCommand() }
+            updateCommand()
+            val title = if (stack == null) "Merge PR #$number" else "Merge stack through #$number"
+            val action = if (stack == null) "Merge pull request" else "Merge selected range"
+            if (!FormDialog(project, title, panel, action).showAndGet()) return@task
+            if (!current()) {
+                service.message("The checkout or review changed. Reopen the merge preview.")
+                return@task
+            }
+            val mergeMethod = method.selectedItem as String
+            val prune = pruning.selected
+            if (prune) {
+                if (!service.checkoutAvailable()) return@task
+                saveWorkspaceDocuments()
+            }
+            fun finish(token: Cancellation) {
+                if (!prune) return
+                // A successful merge must not be reported as failed if the local cleanup cannot run.
+                val lines = runCatching {
+                    if (stack == null) cleanup.finish(plan, token) // guarded already holds the checkout lock
+                    else git.exclusive { cleanup.finish(plan, token) }
+                }.getOrElse { listOf("Skipped cleanup. ${it.message}") }
+                service.reportMergeCleanup(lines)
+            }
+            if (stack == null) {
+                service.guarded("Merging PR") { target, snapshot, token ->
+                    service.github(target).merge(target, snapshot.pr, mergeMethod)
+                    finish(token)
+                }
+            } else {
+                service.stackTask("Merging stack", { token ->
+                    service.stackGateway(repo).mergeThrough(stack, number, token, mergeMethod, service::message)
+                        .also { finish(token) }
+                }, stack = stack) { service.refresh() }
+            }
+        }
     }
     fun moreActions(anchor: () -> JComponent?): DefaultActionGroup {
         val group = object : DefaultActionGroup("More pull request actions", true), TooltipDescriptionProvider {
@@ -391,17 +460,9 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
     fun stackOperation(stack: PrStack, operation: String) = StackWorkspaceActions(service).operation(stack, operation)
     fun publishStack(stack: PrStack) = StackWorkspaceActions(service).push(stack)
     fun mergeStack(stack: PrStack, through: Int) {
-        val repo = service.state.repository ?: return
-        val method = JComboBox(arrayOf("squash", "merge", "rebase"))
         val index = stack.layers.indexOfFirst { it.pr == through }
+        if (index < 0) return
         val selected = stack.layers.take(index + 1).filter { it.state != "merged" }
-        val panel = OperationDialogPanel("Merge or queue the selected range into ${stack.base}. Repository protections apply to every layer.",
-            listOf("Repository" to repo.slug, "Through" to "PR #$through"), stack, selected.map { it.branch }, "Merge method" to method, service = service)
-        fun updateCommand() = panel.updateCommand(listOf("gh", "stack", "merge", through.toString(), "--merge-method", method.selectedItem.toString(), "--yes"))
-        method.addActionListener { updateCommand() }; updateCommand()
-        if (!FormDialog(project, "Merge stack through #$through", panel, "Merge selected range").showAndGet()) return
-        if (service.demo) { service.stackActionUnavailable("Merging is disabled in the demo. No GitHub changes were made."); return }
-        val mergeMethod = method.selectedItem as String
-        service.stackTask("Merging stack", { token -> service.stackGateway(repo).mergeThrough(stack, through, token, mergeMethod, service::message) }, stack = stack) { service.refresh() }
+        previewMerge(through, stack, selected, stack.base)
     }
 }

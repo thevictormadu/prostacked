@@ -189,6 +189,21 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         if (service.state.busy) return
         val repo = service.state.repository ?: return
         if (service.state.offline && action !in setOf("continue", "abort", "unstack-local")) { service.stackActionUnavailable("Reconnect before running this stack operation."); return }
+        if (action == "sync" && !service.demo) {
+            val branch = service.state.branch
+            service.task("Checking merged branches", { token ->
+                val preview = runCatching { service.stackGateway(repo).prunePreview(stack, token) }
+                token.check()
+                preview.getOrElse { StackPrunePreview(blocker = "Could not verify merged branches. Refresh before pruning.") }
+            }) { preview ->
+                if (service.state.repository == repo && service.state.stack == stack && service.state.branch == branch &&
+                    service.state.canOperateStack()) confirmOperation(repo, stack, action, mode, selected, preview)
+            }
+        } else confirmOperation(repo, stack, action, mode, selected, null)
+    }
+
+    private fun confirmOperation(repo: Repository, stack: PrStack, action: String, mode: StackRebaseMode,
+                                 selected: String?, preview: StackPrunePreview?) {
         val scoped = action == "rebase" && mode in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK)
         if (scoped && selected !in stack.layers.map { it.branch }) { service.stackActionUnavailable("Select a stack layer first."); return }
         val title = if (action == "rebase") mode.label else when(action) {
@@ -198,7 +213,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         val description = when(action) {
             "rebase" -> mode.description + if (scoped) " The selected branch ($selected) will be checked out first." else ""
             "push" -> "Push every active layer using the CLI's protected atomic push. This does not create pull requests."
-            "sync" -> "Fetch from remote, rebase the layers, push the stack, and synchronize PR state. Local branches will not be pruned."
+            "sync" -> "Fetch from remote, rebase the layers, push the stack, and synchronize PR state. Pruning only removes local branches. Remote branches and stack history are preserved."
             "abort" -> "Abort the current rebase and restore its recorded branch states."
             "continue" -> "Continue the paused rebase after you resolve conflicts and stage the resolutions."
             "unstack" -> "Remove the stack grouping locally and on GitHub. Branches and pull requests are kept. GitHub may retain merged or queued PRs in their stack."
@@ -206,14 +221,18 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         }
         val checkout = service.state.branch
         val affected = affectedStackLayers(stack, mode, selected)
+        val pruning = preview?.let { StackPruneControl(it) }
+        fun command() = listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode, pruning?.selected == true)
         val panel = OperationDialogPanel(description,
             listOf("Checkout" to checkout, "Repository" to repo.slug, "Remote" to repo.remote, "Base branch" to stack.base),
-            stack, affected, command = listOf("gh", "stack") + stackOperationArguments(action, repo.remote, mode), service = service)
+            stack, affected, cleanup = pruning, command = command(), service = service)
+        pruning?.checkbox?.addItemListener { panel.updateCommand(command()) }
         if (!FormDialog(service.project, title, panel, title).showAndGet()) return
         if (service.state.repository != repo || service.state.busy || service.state.stack != stack || service.state.branch != checkout) {
             service.stackActionUnavailable("The checkout or stack changed. Reopen the preview.")
             return
         }
+        val prune = preview?.takeIf { pruning?.selected == true }
         if (service.demo) {
             if (action in setOf("continue", "abort")) service.finishDemoRebase(stack)
             service.reportStackFeedback(stackSuccessFeedback(title, "Simulated operation; no Git or GitHub changes were made.", false)
@@ -222,7 +241,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         }
         saveWorkspaceDocuments()
         service.stackTask(title, { token ->
-            service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null, checkout)
+            service.stackGateway(repo).operation(action, token, service::message, stack, mode, if (scoped) selected else null, checkout, prune)
         }, stack = stack) {
             if (action.startsWith("unstack")) service.forgetStack(stack)
             service.refresh()

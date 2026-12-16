@@ -26,7 +26,7 @@ class StackWorkflowTest {
             else CommandResult(0, "ok", "")
         }
     }
-    @Test fun `rebase modes preserve exact CLI scopes and sync never prunes`() {
+    @Test fun `rebase modes preserve exact CLI scopes and sync defaults to keeping branches`() {
         assertEquals(listOf("rebase", "--remote", "origin"), stackOperationArguments("rebase", "origin"))
         listOf(StackRebaseMode.UPSTACK to "--upstack", StackRebaseMode.DOWNSTACK to "--downstack", StackRebaseMode.LAYERS to "--no-trunk").forEach { (mode, flag) ->
             assertEquals(listOf("rebase", "--remote", "upstream", flag), stackOperationArguments("rebase", "upstream", mode))
@@ -35,6 +35,52 @@ class StackWorkflowTest {
         assertEquals(listOf("unstack", "--local"), stackOperationArguments("unstack-local", "origin"))
         assertFails { stackOperationArguments("arbitrary", "origin") }
     }
+    @Test fun `sync pruning rechecks the preview and refuses unpublished commits`() {
+        val git = repo()
+        git.git("switch", "two")
+        val published = git.head()
+        val repository = Repository(temp, "acme", "app")
+        val commands = mutableListOf<List<String>>()
+        var firstState = "MERGED"
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                             timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                return when (arguments[2]) {
+                    "view" -> CommandResult(0, """{"trunk":"main","branches":[
+                        {"name":"one","pr":{"number":1}},{"name":"two","pr":{"number":2}}]}""", "")
+                    "sync" -> { commands.add(arguments); CommandResult(0, "synced", "") }
+                    else -> error("Unexpected command $arguments")
+                }
+            }
+        }
+        val api = object : GitHubGateway(temp, runner) {
+            override fun api(endpoint: String, method: String, body: com.google.gson.JsonObject?) =
+                objectOf("data" to objectOf("repository" to objectOf(
+                    "pr1" to objectOf("headRefName" to "one", "headRefOid" to published, "state" to firstState),
+                    "pr2" to objectOf("headRefName" to "two", "headRefOid" to published, "state" to "OPEN"))))
+        }
+        val gateway = StackGateway(repository, runner, api)
+        val token = Cancellation()
+        val preview = gateway.prunePreview(stack, token)
+        assertEquals(mapOf("one" to published), preview.heads)
+        gateway.operation("sync", token, stack = stack, prune = preview)
+        assertEquals(listOf("gh", "stack", "sync", "--remote", "origin", "--prune"), commands.single())
+        assertFails { gateway.operation("rebase", token, stack = stack, prune = preview) }
+        firstState = "OPEN"
+        assertFails { gateway.operation("sync", token, stack = stack, prune = preview) }
+        firstState = "MERGED"
+        git.git("switch", "one")
+        assertFalse(gateway.prunePreview(stack, token).allowed)
+        git.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "unpublished")
+        git.git("switch", "two")
+        assertContains(gateway.prunePreview(stack, token).blocker.orEmpty(), "unpublished")
+        assertFails { gateway.operation("sync", token, stack = stack, prune = preview) }
+        assertEquals(1, commands.size)
+        gateway.operation("sync", token, stack = stack)
+        assertFalse("--prune" in commands.last())
+    }
+
     @Test fun `plans accept explicitly new branches but reject duplicates invalid refs and inverted ancestry`() {
         val git = repo()
         validateStackPlan(git, "main", listOf("one", "new-layer", "two"))

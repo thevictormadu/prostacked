@@ -31,14 +31,16 @@ fun affectedStackLayers(stack: PrStack, mode: StackRebaseMode, selected: String?
     }
 }
 
-fun stackOperationArguments(action: String, remote: String, mode: StackRebaseMode = StackRebaseMode.WHOLE): List<String> = when (action) {
-    "rebase" -> listOf("rebase", "--remote", remote) + listOfNotNull(mode.flag)
-    "push" -> listOf("push", "--remote", remote)
-    "sync" -> listOf("sync", "--remote", remote)
-    "continue" -> listOf("rebase", "--continue")
-    "abort" -> listOf("rebase", "--abort")
-    "unstack" -> listOf("unstack")
-    "unstack-local" -> listOf("unstack", "--local")
+fun stackOperationArguments(action: String, remote: String, mode: StackRebaseMode = StackRebaseMode.WHOLE,
+                            prune: Boolean = false): List<String> = when {
+    prune && action != "sync" -> error("Only Sync can prune branches")
+    action == "rebase" -> listOf("rebase", "--remote", remote) + listOfNotNull(mode.flag)
+    action == "push" -> listOf("push", "--remote", remote)
+    action == "sync" -> listOf("sync", "--remote", remote) + if (prune) listOf("--prune") else emptyList()
+    action == "continue" -> listOf("rebase", "--continue")
+    action == "abort" -> listOf("rebase", "--abort")
+    action == "unstack" -> listOf("unstack")
+    action == "unstack-local" -> listOf("unstack", "--local")
     else -> error("Unknown stack action: $action")
 }
 

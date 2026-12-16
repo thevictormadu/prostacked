@@ -184,6 +184,14 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     fun <T> task(label: String, work: (Cancellation) -> T, failed: (Throwable) -> Unit, done: (T) -> Unit) =
         runTask(label, false, work, failed = failed, done = done)
 
+    fun reportMergeCleanup(lines: List<String>) {
+        lines.forEach { stackTerminal?.append(it) }
+        edt {
+            notify("Local branch cleanup", lines.joinToString("\n"),
+                if (lines.any { it.startsWith("Kept") || it.startsWith("Skipped") }) NotificationType.WARNING else NotificationType.INFORMATION)
+        }
+    }
+
     fun reportStackFeedback(feedback: StackOperationFeedback) {
         change { it.copy(stackFeedback = feedback) }
         notify(if (demo) "Demo: ${feedback.title}" else feedback.title,

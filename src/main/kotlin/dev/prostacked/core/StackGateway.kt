@@ -73,13 +73,20 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
             "The CLI's local stack differs from this view. Check out a layer and refresh the stack before continuing."
         }
     }
+    internal fun prunePreview(stack: PrStack, token: Cancellation): StackPrunePreview {
+        token.check()
+        val output = current()
+        require(matches(stack, output)) { "Local stack changed. Refresh before pruning." }
+        return stackPrunePreview(stack, JsonParser.parseString(output).asJsonObject, repo, git, github, token)
+    }
+
     fun operation(action: String, cancel: Cancellation, progress: (String) -> Unit = {},
                   stack: PrStack? = null, mode: StackRebaseMode = StackRebaseMode.WHOLE, fromBranch: String? = null,
-                  expectedCheckout: String? = null): String = git.exclusive {
+                  expectedCheckout: String? = null, prune: StackPrunePreview? = null): String = git.exclusive {
         if (expectedCheckout != null) require(runCatching { git.branch() }.getOrDefault("Detached HEAD") == expectedCheckout) {
             "The checkout changed after preview. Refresh and reopen the operation."
         }
-        val args = stackOperationArguments(action, repo.remote, mode)
+        val args = stackOperationArguments(action, repo.remote, mode, prune != null)
         if (stack != null && action in setOf("continue", "abort"))
             require(stackRebaseInProgress(git, stack)) { "There is no paused rebase belonging to this stack. Refresh before continuing." }
         if (stack != null && action !in setOf("continue", "abort")) {
@@ -91,6 +98,11 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         if (fromBranch != null && action == "rebase" && mode in setOf(StackRebaseMode.UPSTACK, StackRebaseMode.DOWNSTACK)) {
             require(stack != null && fromBranch in stack.layers.map { it.branch }) { "Select a stack layer." }
             git.git("switch", "--", fromBranch)
+        }
+        if (prune != null) {
+            require(stack != null && prune.allowed && prunePreview(stack, cancel) == prune) {
+                "Pruning targets changed. Review the branches again before syncing."
+            }
         }
         cancel.check()
         val command = listOf("gh", "stack") + args

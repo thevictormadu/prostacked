@@ -1,5 +1,6 @@
 package dev.prostacked.ui
 
+import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
@@ -42,7 +43,8 @@ internal fun stackNodeColor(badge: String): Color = when (badge) {
 
 internal data class StackDisplayRow(val branch: String, val details: StackLayerDetails? = null, val base: Boolean = false,
                                    val head: Boolean = false, val first: Boolean = false, val last: Boolean = false,
-                                   val downstackBlocker: String? = null) {
+                                   val downstackBlocker: String? = null, val mergedCount: Int = 0,
+                                   val expanded: Boolean = false) {
     val badge get() = when {
         base -> "base"
         downstackBlocker != null -> "blocked downstack"
@@ -73,6 +75,26 @@ internal fun stackDisplayRows(stack: PrStack, details: StackDetails?, current: S
             downstackBlocker = blocker.takeIf { status.isMergeableBadge() })
     }
     return rows.asReversed() + StackDisplayRow(stack.base, base = true, head = stack.base == current, last = true)
+}
+
+/** Group adjacent merged layers only in the overview. Keep the branch order and readiness calculation intact. */
+internal fun stackOverviewRows(rows: List<StackDisplayRow>, expandedGroups: Set<String>): List<StackDisplayRow> = buildList {
+    var index = 0
+    while (index < rows.size) {
+        val row = rows[index]
+        if (row.badge != "merged") {
+            add(row)
+            index++
+            continue
+        }
+        val start = index
+        while (index < rows.size && rows[index].badge == "merged") index++
+        // A colon cannot occur in a Git branch. Key the group by its lowest layer across refreshes.
+        val key = ":merged:" + rows[index - 1].branch
+        val expanded = key in expandedGroups
+        add(StackDisplayRow(key, first = row.first, mergedCount = index - start, expanded = expanded))
+        if (expanded) rows.subList(start, index).forEach { add(it.copy(first = false)) }
+    }
 }
 
 internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
@@ -108,6 +130,16 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     copy.dispose()
                 }
             }, BorderLayout.WEST)
+            if (value.mergedCount > 0) {
+                val text = if (value.mergedCount == 1) "1 merged layer" else "${value.mergedCount} merged layers"
+                val arrow = if (value.expanded) AllIcons.General.ChevronDown else AllIcons.General.ChevronRight
+                add(JBLabel(text, arrow, SwingConstants.LEADING).apply {
+                    this.foreground = foreground
+                    border = JBUI.Borders.empty(8, 0)
+                })
+                toolTipText = if (value.expanded) "Collapse merged layers" else "Show merged layers"
+                return@apply
+            }
             val labels = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(4))).apply {
                 isOpaque = false; border = JBUI.Borders.empty(8, 0, 10, 0)
                 add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
