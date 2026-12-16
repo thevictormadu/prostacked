@@ -42,7 +42,7 @@ java { sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaV
 tasks.test { useJUnitPlatform() }
 intellijPlatform {
     pluginConfiguration {
-        name = "ProStacked – GitHub PRs, Stacks & AI Review"
+        name = "ProStacked - GitHub PRs, Stacks & AI Review"
         version = project.version.toString()
         ideaVersion { sinceBuild = "263.8311.190" }
     }
