@@ -44,7 +44,7 @@ internal fun discoverReviewModels(provider: AiProvider, runner: ProcessRunner): 
                     if (response.str("id") == id.toString() && !response.has("method")) return response.getAsJsonObject("result") ?: error("Model discovery failed")
                 }
             }
-            val client = objectOf("name" to "prostacked", "version" to "0.1.0")
+            val client = objectOf("name" to "prostacked", "version" to "0.3.0")
             if (!codex) {
                 request("initialize", objectOf("protocolVersion" to 1, "clientCapabilities" to objectOf(), "clientInfo" to client))
                 return modelIds(provider, request("session/new", objectOf("cwd" to dir.toString(), "mcpServers" to emptyList<String>())))

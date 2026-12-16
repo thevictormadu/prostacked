@@ -1,6 +1,6 @@
 <idea-plugin>
   <id>dev.prostacked</id>
-  <name>ProStacked</name>
+  <name>ProStacked – GitHub PRs, Stacks &amp; AI Review</name>
   <vendor email="thevictormadu@gmail.com" url="https://github.com/thevictormadu/prostacked">ProStacked</vendor>
   <description><![CDATA[
     <p><b>Review pull requests, manage stacked branches, and work through feedback without leaving your IDE.</b></p>
@@ -39,8 +39,7 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
-    <p>Initial release: GitHub pull requests and stacked branches, inline review drafts and suggestions,
-    review submission, and optional AI reviews and feedback analysis using Copilot or Codex CLI.</p>
+    <p>The plugin now appears as <b>ProStacked – GitHub PRs, Stacks &amp; AI Review</b> in the plugin manager. The IDE tool window is still called ProStacked.</p>
   ]]></change-notes>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.vcs</depends>

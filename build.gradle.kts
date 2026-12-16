@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.intellij.platform") version "2.20.1"
 }
 group = "dev.prostacked"
-version = "0.1.0"
+version = "0.3.0"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
@@ -42,7 +42,7 @@ java { sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaV
 tasks.test { useJUnitPlatform() }
 intellijPlatform {
     pluginConfiguration {
-        name = "ProStacked"
+        name = "ProStacked – GitHub PRs, Stacks & AI Review"
         version = project.version.toString()
         ideaVersion { sinceBuild = "263.8311.190" }
     }
