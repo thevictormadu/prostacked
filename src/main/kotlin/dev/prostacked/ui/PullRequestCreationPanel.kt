@@ -327,6 +327,7 @@ internal class PullRequestCreationPanel(
             loadPreview()
         }
         popup = JBPopupFactory.getInstance().createListPopup(step).also {
+            (it as? com.intellij.ui.popup.AbstractPopup)?.apply { setSpeedSearchAlwaysShown(); setSpeedSearchEmptyText("Search branches") }
             Disposer.register(service.project, it); it.showUnderneathOf(anchor)
         }
     }
