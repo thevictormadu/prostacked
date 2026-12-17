@@ -175,7 +175,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             // Let the viewport determine width, so titles ellipsize instead of pushing badges offscreen.
             fixedCellWidth = 0
             border = JBUI.Borders.empty(0, 8)
-            emptyText.text = "Loading pull requests…"
+            emptyText.text = dev.prostacked.ProStackedBundle.message("empty.prs.loading")
             accessibleContext.accessibleName = "Pull requests"
         }
         pullRequestsPanel.add(top, BorderLayout.NORTH)
@@ -481,11 +481,13 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             prs.clear(); values.forEach(prs::addElement)
             values.firstOrNull { it.number == selected }?.let { prList.setSelectedValue(it, false) }
         }
-        prList.emptyText.text = when {
-            state.busy -> "Loading pull requests…"
-            state.repository == null -> if (state.message.startsWith("No Git repository")) "No Git repository found" else "Refresh to load this project's pull requests"
-            state.pulls.isEmpty() -> "No pull requests in this repository"
-            else -> "No pull requests match these filters"
+        when {
+            state.busy -> prList.emptyText.text = dev.prostacked.ProStackedBundle.message("empty.prs.loading")
+            state.repository == null -> prList.emptyText.setText(if (state.message.startsWith("No Git repository")) dev.prostacked.ProStackedBundle.message("empty.prs.noGit") else dev.prostacked.ProStackedBundle.message("empty.prs.notLoaded"))
+                .withAction(prList, dev.prostacked.ProStackedBundle.message("empty.refresh"), "ProStacked.Refresh")
+            state.pulls.isEmpty() -> prList.emptyText.setText(dev.prostacked.ProStackedBundle.message("empty.prs.none"))
+                .withAction(prList, dev.prostacked.ProStackedBundle.message("empty.prs.create"), "ProStacked.NewPullRequest")
+            else -> prList.emptyText.text = dev.prostacked.ProStackedBundle.message("empty.prs.filtered")
         }
         stackStatusFilter.showValue(stackStatus)
         stackScopeFilter.showValue(if (currentStackOnly) "Current stack" else null)
@@ -493,7 +495,8 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             (!currentStackOnly || stack.layers.any { it.branch == state.branch }) &&
                 (stackStatus == null || stackStatusBadges(stack, state.pulls, state.stackDetails).any { it.label == stackStatus })
         }
-        stackList.emptyText.text = if (state.stacks.isEmpty()) "No stacks yet. Create a stack from your branches." else "No stacks match your search or filters"
+        if (state.stacks.isEmpty()) stackList.emptyText.setText(dev.prostacked.ProStackedBundle.message("empty.stacks.none")).withAction(stackList, dev.prostacked.ProStackedBundle.message("empty.stacks.create"), "ProStacked.NewStack")
+        else stackList.emptyText.text = dev.prostacked.ProStackedBundle.message("empty.stacks.filtered")
         if (stacks.elements().toList() != visibleStacks) {
             val selectedStack = stackList.selectedValue
             stacks.clear(); visibleStacks.forEach(stacks::addElement)

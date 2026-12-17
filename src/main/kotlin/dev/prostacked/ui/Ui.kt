@@ -29,8 +29,23 @@ internal class FormDialog(project: Project, titleText: String, private val conte
     init { title = titleText; setOKButtonText(ok); init() }
     override fun createCenterPanel(): JComponent = standardDialogPanel(content)
 }
+/** Read-only text viewer; non-modal so the IDE stays usable while it is open. */
 internal fun showText(project: Project, title: String, body: String) {
-    FormDialog(project, title, JBScrollPane(prose(body)).apply { preferredSize = JBUI.size(760, 480) }, "Done").show()
+    object : DialogWrapper(project) {
+        init { this.title = title; isModal = false; setOKButtonText(dev.prostacked.ProStackedBundle.message("button.close")); init() }
+        override fun createCenterPanel(): JComponent = JBScrollPane(prose(body)).apply { preferredSize = JBUI.size(760, 480) }
+        override fun createActions() = arrayOf(okAction)
+        override fun getDimensionServiceKey() = "ProStacked.TextViewer"
+    }.show()
+}
+
+/** Adds a link under an empty-state message that runs a registered ProStacked action. */
+internal fun com.intellij.util.ui.StatusText.withAction(owner: JComponent, link: String, actionId: String) = apply {
+    appendSecondaryText(link, com.intellij.ui.SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
+        com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction(actionId)?.let { action ->
+            com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(action, owner, "ProStackedEmptyState", null, null)
+        }
+    }
 }
 internal fun confirm(project: Project, title: String, text: String, action: String): Boolean =
     FormDialog(project, title, OperationDialogPanel(text), action).showAndGet()
