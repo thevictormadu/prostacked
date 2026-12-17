@@ -455,7 +455,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
     }
     fun localStack() {
         if (service.demo) { service.state.stacks.firstOrNull()?.let(service::openStack); return }
-        service.task("Reading current local stack", { _ -> service.stackGateway().current() }) { showText(project, "Current local stack", it) }
+        service.read("Reading current local stack", { _ -> service.stackGateway().current() }) { showText(project, "Current local stack", it) }
     }
     fun stackOperation(stack: PrStack, operation: String) = StackWorkspaceActions(service).operation(stack, operation)
     fun publishStack(stack: PrStack) = StackWorkspaceActions(service).push(stack)

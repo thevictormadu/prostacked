@@ -45,7 +45,7 @@ internal data class WorkspaceState(
     val feedbackFixStatus: Map<String, String> = emptyMap(),
     val pausedConflict: ResolutionPlan? = null,
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
-    val operationLabel: String? = null, val stackFeedback: StackOperationFeedback? = null,
+    val operationLabel: String? = null, val operationKind: OperationKind? = null, val stackFeedback: StackOperationFeedback? = null,
 )
 
 @Service(Service.Level.PROJECT)
@@ -152,7 +152,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         change { it.copy(message = text) }
     }
     fun attachReviewContext(repo: Repository, pr: Int, path: Path) {
-        runTask("Attaching AI review context", false, { token ->
+        runTask("Attaching AI review context", OperationKind.GENERAL, { token ->
             ReviewAttachment.read(path).also { token.check() }
         }, attachingContext = true) { attachment ->
             dev.prostacked.settings.ReviewContextSettings.get(project).set(repo.slug, pr, attachment.path.toString())
@@ -185,9 +185,32 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         })
         notification.notify(project)
     }
-    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, false, work, done = done)
+    fun <T> task(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, OperationKind.GENERAL, work, done = done)
     fun <T> task(label: String, work: (Cancellation) -> T, failed: (Throwable) -> Unit, done: (T) -> Unit) =
-        runTask(label, false, work, failed = failed, done = done)
+        runTask(label, OperationKind.GENERAL, work, failed = failed, done = done)
+    /** Exclusive task that runs the configured AI provider. */
+    fun <T> aiTask(label: String, work: (Cancellation) -> T, done: (T) -> Unit = {}) = runTask(label, OperationKind.AI, work, done = done)
+
+    private val reads = java.util.concurrent.CopyOnWriteArrayList<Cancellation>()
+    /**
+     * View-only work: it must not change Git, GitHub or shared review state outside [done].
+     * It runs beside an exclusive operation instead of waiting for it.
+     */
+    fun <T> read(label: String, work: (Cancellation) -> T, done: (T) -> Unit) {
+        if (!state.busy) { task(label, work, done); return }
+        val token = Cancellation().also(reads::add)
+        scope.launch {
+            val result = runCatching { withBackgroundProgress(project, label, cancellable = true) { cancellableBy(token) { work(token) } } }
+            edt {
+                reads.remove(token)
+                result.fold(onSuccess = { value -> runCatching { done(value) }.onFailure { message(it.message ?: "Could not update the view.") } },
+                    onFailure = { error ->
+                        if (error !is java.util.concurrent.CancellationException && error !is ProcessCanceledException)
+                            notify("$label failed", error.message ?: "The operation could not be completed.", NotificationType.ERROR)
+                    })
+            }
+        }
+    }
 
     fun reportMergeCleanup(lines: List<String>) {
         lines.forEach { stackTerminal?.append(it) }
@@ -217,7 +240,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val terminal = repo?.let { StackOperationTerminal.open(project, it.root, label) }
         stackTerminal = terminal
         change { it.copy(stackFeedback = null) }
-        runTask(label, false, { token ->
+        runTask(label, OperationKind.GENERAL, { token ->
             try {
                 if (!demo && repo != null && label != "Restoring stack modification") check(!StackModification(repo, runner).interrupted()) {
                     "Restore the interrupted modification from More stack actions before running another stack operation."
@@ -245,7 +268,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             done(value)
         }
     }
-    private fun <T> runTask(label: String, aiReview: Boolean, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
+    private fun <T> runTask(label: String, kind: OperationKind, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
                             aiProvider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
                             committingSuggestion: SuggestionKey? = null,
                             done: (T) -> Unit = {}) {
@@ -254,17 +277,16 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         cancellation = Cancellation(); val token = cancellation
         val repository = state.repository?.slug.orEmpty()
         val pullNumber = state.snapshot?.pr?.number
-        val aiOperation = aiReview || label.startsWith("Analyzing") || label == "Opening AI fix terminal" || label == "Generating PR description" || label == "Generating AI reply"
-        change { it.copy(busy = true, committingSuggestion = committingSuggestion, activeAiProvider = aiProvider.takeIf { aiOperation }, operationLabel = label, aiReviewRunning = aiReview, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
+        val aiOperation = kind.ai
+        change { it.copy(busy = true, committingSuggestion = committingSuggestion, activeAiProvider = aiProvider.takeIf { aiOperation }, operationLabel = label, operationKind = kind, aiReviewRunning = kind == OperationKind.AI_REVIEW, attachingContext = attachingContext, openingPr = openingPr, snapshot = if (openingPr != null) null else it.snapshot, reviewDetails = if (openingPr != null) true else it.reviewDetails, message = label) }
         scope.launch {
-            // Keep the existing ProStacked Cancel action: blocking CLI work checks its token.
-            // Disabling cancellation in the IDE indicator avoids a second cancellation mechanism.
+            // Cancelling the IDE progress indicator and the ProStacked Cancel action both stop the token.
             val result = runCatching {
-                withBackgroundProgress(project, label, cancellable = false) { token.check(); work(token) }
+                withBackgroundProgress(project, label, cancellable = true) { cancellableBy(token) { work(token) } }
             }
             val actualBranch = if (demo) null else state.repository?.let { runCatching { git(it).branch() }.getOrNull() }
             edt {
-                change { it.copy(busy = false, committingSuggestion = null, activeAiProvider = null, operationLabel = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
+                change { it.copy(busy = false, committingSuggestion = null, activeAiProvider = null, operationLabel = null, operationKind = null, aiReviewRunning = false, attachingContext = false, analyzingThread = null, generatingReplyThread = null, fixingThread = null, message = result.exceptionOrNull()?.message ?: "$label — complete") }
                 if (actualBranch != null && actualBranch != state.branch) change { it.copy(branch = actualBranch, assessments = emptyMap()) }
                 result.fold(onSuccess = { value ->
                     operationCompletionTitle(label)?.takeIf { notifyOutcome }?.let { title ->
@@ -293,7 +315,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }
     }
     val checkoutInUse get() = state.pausedConflict != null || stackTerminal != null || state.activeFixThreads.isNotEmpty() ||
-        state.activeAiProvider != null || state.operationLabel?.startsWith("Checking out ") == true
+        state.activeAiProvider != null || state.operationKind == OperationKind.CHECKOUT
 
     fun checkoutAvailable(): Boolean {
         if (tabs?.checkoutInUseByOther(this) != true) return true
@@ -301,7 +323,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         return false
     }
 
-    fun cancel() { cancellation.cancel(); message("Cancelling… any partial code changes remain available for inspection.") }
+    fun cancel() { cancellation.cancel(); reads.forEach(Cancellation::cancel); message("Cancelling… any partial code changes remain available for inspection.") }
     fun connect(root: Path) {
         if (demo) { change { DemoData.state(root) }; return }
         task("Loading GitHub pull requests", { _ ->
@@ -535,7 +557,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         refreshWorktrees()
         origins[key] = origin
         change { it.copy(stackOrigin = origin) }
-        runTask("Opening PR #${pr.number}…", false, { token ->
+        runTask("Opening PR #${pr.number}…", OperationKind.GENERAL, { token ->
             if (demo) {
                 repeat(4) { token.check(); Thread.sleep(100) }
                 token.check()
@@ -594,7 +616,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             change { it.copy(stackDetails = details, stackDetailsError = null) }; return
         }
         change { it.copy(stackDetailsError = null) }
-        runTask("Loading stack details", false, { token -> StackDetailsLoader(repo, runner, token).load(stack) },
+        runTask("Loading stack details", OperationKind.GENERAL, { token -> StackDetailsLoader(repo, runner, token).load(stack) },
             failed = { error -> if (state.stack?.let { sameStack(it, stack) } == true) change { it.copy(stackDetailsError = error.message) } }) { details ->
             if (state.repository == repo && state.stack?.let { sameStack(it, stack) } == true)
                 change { it.copy(stack = stack, branch = details.branch, stackDetails = details, stackDetailsError = null) }
@@ -663,7 +685,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         fun checkout() {
             if (!current() || !checkoutAvailable()) return
             if (!demo) saveWorkspaceDocuments()
-            runTask("Checking out ${pr.head}", false, { token ->
+            runTask("Checking out ${pr.head}", OperationKind.CHECKOUT, { token ->
                 if (!demo) {
                     requireReviewIdentity(repo, snapshot, account)
                     git(repo).checkout(pr, repo, token)
@@ -724,7 +746,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         fun checkout() {
             if (!current()) return
             if (!demo) saveWorkspaceDocuments()
-            runTask("Checking out ${layer.branch}", false, { token ->
+            runTask("Checking out ${layer.branch}", OperationKind.CHECKOUT, { token ->
                 if (demo) layer.branch else {
                     check(!StackModification(repo, runner).interrupted()) {
                         "Restore the interrupted modification from More stack actions before checking out a branch."
@@ -805,7 +827,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             apply(viewed); return
         }
         apply(viewed)
-        runTask(if (viewed) "Marking file viewed" else "Marking file unviewed", false, { _ ->
+        runTask(if (viewed) "Marking file viewed" else "Marking file unviewed", OperationKind.GENERAL, { _ ->
             git(repo).exclusive {
                 val api = github(repo)
                 requireReviewIdentity(repo, snapshot, tab.account)
@@ -948,7 +970,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (state.offline) { message("Reconnect to GitHub before publishing or changing PR state."); return }
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
-        runTask(label, false, { token -> git(repo).exclusive {
+        runTask(label, OperationKind.GENERAL, { token -> git(repo).exclusive {
             requireReviewIdentity(repo, snapshot, account)
             action(repo, snapshot, token)
         } }, committingSuggestion = suggestion) {
@@ -990,7 +1012,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             done(Result.failure(IllegalStateException("This comment changed. Reopen it before editing or deleting."))); return
         }
         val account = state.account
-        runTask(if (body == null) "Deleting published comment" else "Saving published comment", false, { token ->
+        runTask(if (body == null) "Deleting published comment" else "Saving published comment", OperationKind.GENERAL, { token ->
             runCatching {
                 token.check()
                 if (demo) error("Demo mode cannot edit or delete comments on GitHub.")
@@ -1025,7 +1047,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val repo = state.repository ?: return
         val snapshot = state.snapshot ?: return
         val account = state.account
-        runTask("Analyzing ${published.size} review conversations with AI", false, { cancel ->
+        runTask("Analyzing ${published.size} review conversations with AI", OperationKind.AI, { cancel ->
             val provider = if (demo) null else aiRunner(repo, selection)
             val errors = mutableListOf<String>()
             published.forEachIndexed { index, thread ->
@@ -1069,7 +1091,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             message("An AI reply draft already exists for this conversation. Edit or discard it before generating another.")
             return
         }
-        task("Generating AI reply", { cancel ->
+        aiTask("Generating AI reply", { cancel ->
             change { it.copy(generatingReplyThread = current.id) }
             if (demo) {
                 repeat(4) { cancel.check(); Thread.sleep(100) }
@@ -1139,7 +1161,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val reviewProvider = selection.provider
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
-        runTask("Reviewing PR with AI", true, { token ->
+        runTask("Reviewing PR with AI", OperationKind.AI_REVIEW, { token ->
             if (demo) {
                 // Simulate a short review so the preview demonstrates the running state and cancellation.
                 repeat(8) { token.check(); Thread.sleep(100) }
@@ -1192,7 +1214,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         saveWorkspaceDocuments()
         val fixAccount = state.account
         val terminalProvider = selection.provider
-        runTask("Opening AI fix terminal", false, { token ->
+        runTask("Opening AI fix terminal", OperationKind.AI, { token ->
             change { it.copy(fixingThread = current.id) }
             aiRunner(repo, selection).prepareTerminalFix(snapshot, current, token)
         }, aiProvider = terminalProvider) { command ->
@@ -1245,4 +1267,20 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
     override fun dispose() { disposed = true; tabs = null; stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
     companion object { fun get(project: Project) = project.getService(WorkspaceHost::class.java).home }
+}
+
+enum class OperationKind(val ai: Boolean) {
+    GENERAL(false),
+    /** Switches the working tree; other tabs must not change the checkout meanwhile. */
+    CHECKOUT(false),
+    AI(true),
+    AI_REVIEW(true),
+}
+
+/** Bridges coroutine cancellation (e.g. the IDE progress indicator's stop button) to blocking work that polls [token]. */
+internal suspend fun <T> cancellableBy(token: Cancellation, work: () -> T): T = coroutineScope {
+    token.check()
+    val finished = java.util.concurrent.atomic.AtomicBoolean()
+    val watcher = launch { try { awaitCancellation() } finally { if (!finished.get()) token.cancel() } }
+    try { work() } finally { finished.set(true); watcher.cancel() }
 }

@@ -350,7 +350,7 @@ internal class PullRequestCreationPanel(
         val provider = tools.provider; val aiOptions = tools.options().copy()
         val preferences = ProStackedReviewSettings.get(service.project).state.copy()
         val heading = title.text
-        service.task("Generating PR description", { token ->
+        service.aiTask("Generating PR description", { token ->
             if (service.demo) "## Summary\n- Update ${comparison.head.name} based on ${comparison.commits.size} commits.\n\n## Testing\n- Not verified (demo)."
             else service.pullCreation(repo).description(comparison, heading, provider, aiOptions, preferences, token)
         }) { generated -> if (current(repo) && preview == comparison) { description.text = generated; refreshControls() } }
@@ -364,9 +364,8 @@ internal class PullRequestCreationPanel(
     }
     private fun selectCommit(commit: CreationCommit?) {
         val repo = repository; val comparison = preview ?: return
-        if (service.state.busy) return
         if (commit == null) { showComparison(comparison.allChanges()); return }
-        service.task("Loading commit ${commit.shortSha}", { token ->
+        service.read("Loading commit ${commit.shortSha}", { token ->
             if (service.demo) {
                 val index = comparison.commits.indexOf(commit)
                 CreationDiffPreview("${commit.shortSha}-parent", commit.sha, comparison.files.filterIndexed { i, _ -> i == index }, commit)
@@ -398,12 +397,11 @@ internal class PullRequestCreationPanel(
     }
     private fun openFile(file: ChangedFile) {
         val repo = repository; val comparison = displayed ?: return; val full = preview ?: return
-        if (service.state.busy) return
-        service.task("Loading comparison diff", { token ->
+        service.read("Loading comparison diff", { token ->
             if (service.demo) "// Before\n" to "// ${file.path}\n// Proposed change\n"
             else service.pullCreation(repo).let { it.fileContent(comparison, file, true, token) to it.fileContent(comparison, file, false, token) }
         }) { (before, after) ->
-            if (!current(repo) || displayed !== comparison) return@task
+            if (!current(repo) || displayed !== comparison) return@read
             lastPreviewedPath = file.path
             val factory = com.intellij.diff.DiffContentFactory.getInstance()
             val type = com.intellij.openapi.fileTypes.FileTypeManager.getInstance().getFileTypeByFileName(file.path)

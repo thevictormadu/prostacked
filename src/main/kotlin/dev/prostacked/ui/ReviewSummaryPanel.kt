@@ -61,7 +61,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
         viewLog = { check ->
             if (current()) {
                 if (service.demo) showText(service.project, check.name, check.summary.ifBlank { "No log output available in this demo." })
-                else service.task("Loading job log", { _ -> service.github().jobLog(check.url) }) { showText(service.project, check.name, it) }
+                else service.read("Loading job log", { _ -> service.github().jobLog(check.url) }) { showText(service.project, check.name, it) }
             }
         }, demo = service.demo, hasConflicts = s.pr.hasConflicts)
     override fun dispose() { stopWatching?.invoke(); unsubscribe() }
