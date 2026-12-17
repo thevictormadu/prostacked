@@ -28,9 +28,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
         minimumSize = Dimension(0, preferredSize.height)
     }
     private val number = ActionLink("").apply {
-        icon = AllIcons.Vcs.Vendors.Github
-        foreground = UIUtil.getLabelForeground()
-        font = JBFont.create(font, false).biggerOn(3f).asBold()
+        foreground = UIUtil.getContextHelpForeground()
         toolTipText = "View on GitHub · Right-click for actions"
         addActionListener { openBrowser() }
     }
@@ -59,7 +57,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
         )
         PopupHandler.installPopupMenu(number, githubActions, "ProStacked.PrHeader")
 
-        border = JBUI.Borders.empty(12, 12, 6, 12)
+        border = JBUI.Borders.empty(10, 12, 0, 12)
         val identity = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
                 add(title)
@@ -78,9 +76,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
                 add(Box.createHorizontalGlue())
             })
         }
-        identity.border = JBUI.Borders.emptyBottom(10)
         add(identity, BorderLayout.NORTH)
-        add(JSeparator(), BorderLayout.SOUTH)
     }
 
     private fun githubAction(text: String, icon: Icon, perform: (String) -> Unit): DumbAwareAction =

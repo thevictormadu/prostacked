@@ -46,14 +46,15 @@ class CreationCommitPickerTest {
                 row.setSize(width, 28); row.doLayout()
                 assertEquals(base.y + base.height / 2, row.arrow.y + row.arrow.height / 2)
                 assertEquals(head.y + head.height / 2, row.arrow.y + row.arrow.height / 2)
-                assertTrue(row.arrow.x - base.bounds.maxX <= 10)
-                assertTrue(head.bounds.maxX <= row.width)
-                assertTrue(head.x < 100, "Head should stay next to the base, not in a separate column")
+                assertEquals(0, head.x, "Head comes first so the row reads head → base")
+                assertTrue(row.arrow.x - head.bounds.maxX <= 10)
+                assertTrue(base.bounds.maxX <= row.width)
+                assertTrue(base.x < 220, "Base should stay next to the head, not in a separate column")
             }
             base.preferredSize = Dimension(700, 24); head.preferredSize = Dimension(700, 24)
             row.setSize(320, 28); row.doLayout()
             assertTrue(base.width > 0 && head.width > 0)
-            assertTrue(head.bounds.maxX <= row.width)
+            assertTrue(base.bounds.maxX <= row.width)
         }
     }
     @Test fun `details expand on demand and collapse on a different commit`() {

@@ -30,6 +30,9 @@ class PrDetailsHeaderTest {
                 assertTrue(header.base.width > 0)
                 assertTrue(position(header.base).maxX <= width - header.insets.right)
                 assertTrue(header.base.font.size2D < title.font.size2D)
+                fun buttons(c: Container): List<AbstractButton> = c.components.flatMap { (if (it is AbstractButton) listOf(it) else emptyList()) + if (it is Container) buttons(it) else emptyList() }
+                val number = buttons(header).single { it.text == "#142" }
+                assertNull(number.icon); assertTrue(number.font.size2D < title.font.size2D && !number.font.isBold)
                 val image = BufferedImage(width, header.height, BufferedImage.TYPE_INT_RGB)
                 val graphics = image.createGraphics(); header.paint(graphics); graphics.dispose()
                 val output = Path.of("build/reports/ui/pr-header-$width.png")

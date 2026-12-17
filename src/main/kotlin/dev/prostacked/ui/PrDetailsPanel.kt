@@ -63,6 +63,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         addActionListener { showCommitPicker() }
     }
     private val commitCaption = CommitCaption()
+    private val singleCommit = JBLabel().apply { isVisible = false }
     private val fileCount = JBLabel().apply {
         foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground()
         font = JBUI.Fonts.smallFont()
@@ -71,7 +72,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         border = JBUI.Borders.empty(0, 12, 8, 12)
         add(JPanel(BorderLayout()).apply {
             add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                add(commitPrefix); add(commitSelector); add(older); add(newer)
+                add(commitPrefix); add(commitSelector); add(singleCommit); add(older); add(newer)
             })
             add(fileCount, BorderLayout.EAST)
         }, BorderLayout.NORTH)
@@ -166,7 +167,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         toolbar = reviewToolbar
         val toolbarRow = JPanel(java.awt.GridBagLayout()).apply {
-            border = JBUI.Borders.empty(4, 12, 0, 12)
+            border = JBUI.Borders.empty(8, 12, 10, 12)
             val constraints = java.awt.GridBagConstraints().apply {
                 gridy = 0
                 anchor = java.awt.GridBagConstraints.CENTER
@@ -182,12 +183,17 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             constraints.fill = java.awt.GridBagConstraints.NONE
             add(publishReview, constraints)
         }
-        add(JPanel(BorderLayout()).apply {
-            add(JPanel(BorderLayout()).apply {
-                add(toolbarRow)
-            }, BorderLayout.NORTH)
-            add(JPanel(BorderLayout()).apply { add(heading); add(worktreeLink, BorderLayout.SOUTH) })
-            add(stackSuggestion, BorderLayout.SOUTH)
+        // Identity first, then its status, then what you can do with it.
+        add(JPanel(com.intellij.ui.components.panels.VerticalLayout(0)).apply {
+            add(heading)
+            add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(6))).apply {
+                border = JBUI.Borders.empty(8, 12, 0, 12)
+                add(checks); add(reviewerStatus)
+            })
+            add(toolbarRow)
+            add(JSeparator())
+            add(worktreeLink)
+            add(stackSuggestion)
         }, BorderLayout.NORTH)
         pages.addTab("Changed files", JPanel(BorderLayout()).apply {
             add(commitRow, BorderLayout.NORTH)
@@ -208,7 +214,10 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         }
         add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(10))).apply {
             border = JBUI.Borders.empty(10, 12)
-            add(operationProgress); add(checks); add(reviewerStatus)
+            add(operationProgress)
+        }.also { footer ->
+            footer.isVisible = false
+            operationProgress.addPropertyChangeListener("visible") { footer.isVisible = operationProgress.isVisible }
         }, BorderLayout.SOUTH)
         tree.addTreeSelectionListener { if (!updatingTree) selectedFile()?.let { service.openDisplayedDiff(it, false) } }
         tree.addMouseListener(object : MouseAdapter() {
@@ -321,6 +330,10 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             else -> "${commitChoices.size} commits"
         }
         commitSelector.isEnabled = commitLookup == null && !state.busy
+        // With one commit, "all changes" and "that commit" are the same view, so there is nothing to choose.
+        val onlyOne = preview == null && commitLookup == null && commitChoices.size == 1
+        singleCommit.text = "1 commit"; singleCommit.toolTipText = commitChoices.singleOrNull()?.let { "${it.shortSha} ${it.subject}" }
+        singleCommit.isVisible = onlyOne; commitSelector.isVisible = !onlyOne
         older.isVisible = preview != null
         newer.isVisible = preview != null
         older.isEnabled = !state.busy && index >= 0 && index < commitChoices.lastIndex
@@ -429,6 +442,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy,
             state.reviewCommentTarget?.draftId)
         reviews.update(s)
+        pages.setTitleAt(1, tabTitle("Comments", publishedCommentEntries(s).size))
+        pages.setTitleAt(2, tabTitle("Drafts", draftRows.size))
         val publishing = state.busy && state.message == "Publishing review"
         publishReview.text = when {
             publishing -> "Publishing…"
@@ -441,3 +456,5 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     override fun dispose() { disposed = true; aiAnimation.dispose(); commitLookup?.cancel(); commitPopup?.cancel(); baseLookup?.cancel(); baseMenu?.cancel(); unsubscribe() }
 }
+
+internal fun tabTitle(name: String, count: Int) = if (count > 0) "$name ($count)" else name
