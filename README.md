@@ -37,7 +37,9 @@ Requirements:
 - For stacks: `gh extension install github/gh-stack`.
 - For AI: an installed, authenticated Copilot CLI or Codex CLI.
 
-Use the gear beside Refresh to open **Settings → Tools → ProStacked**. Select the AI provider under **Tools & connection**, configure executable paths when necessary, and run **Check connection**. Provider model/limit settings are separate. All settings on this page, including review preferences, apply across projects.
+Use the gear beside Refresh, or **Git → ProStacked → ProStacked Settings…**, to open **Settings → Tools → ProStacked**. Select the AI provider under **Tools & connection**, configure executable paths when necessary (the browse button opens the IDE file chooser, and invalid paths are flagged inline), and run **Check Connection**. Provider model/limit settings are separate. All settings on this page, including review preferences, apply across projects.
+
+Every main command is a regular IDE action: use **Git → ProStacked**, **Find Action** (Ctrl+Shift+A / ⇧⌘A) and type "ProStacked", or assign shortcuts under **Settings → Keymap**.
 
 Follow [Your first review](docs/user-guide.md#your-first-review) for a walkthrough.
 
