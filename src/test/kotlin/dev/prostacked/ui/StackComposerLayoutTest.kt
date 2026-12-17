@@ -38,7 +38,7 @@ class StackComposerLayoutTest {
                 listOfNotNull(it as? JButton) + if (it is Container) buttons(it) else emptyList()
             }
             panel.layers.setSelectedValue("one", false)
-            buttons(panel).single { it.text == "↑" }.doClick()
+            buttons(panel).single { it.accessibleContext.accessibleName == "Move up" }.doClick()
             assertEquals(listOf("one", "two", "main"), rows())
             assertEquals(listOf("two", "one"), panel.plan)
             panel.layers.setSelectedValue("main", false)

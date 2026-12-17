@@ -39,8 +39,8 @@ class CreationCommitPickerTest {
 
     @Test fun `branches share a baseline with the arrow next to the base at narrow and wide sizes`() {
         SwingUtilities.invokeAndWait {
-            val base = ActionLink("main ▾").apply { preferredSize = Dimension(50, 24) }
-            val head = ActionLink("demo/live-checkout ▾").apply { preferredSize = Dimension(180, 24) }
+            val base = ActionLink("main").apply { setDropDownLinkIcon(); preferredSize = Dimension(50, 24) }
+            val head = ActionLink("demo/live-checkout").apply { setDropDownLinkIcon(); preferredSize = Dimension(180, 24) }
             val row = CreationBranchRow(base, head)
             for (width in listOf(320, 560, 900)) {
                 row.setSize(width, 28); row.doLayout()

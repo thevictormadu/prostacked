@@ -1,6 +1,5 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Graphics
@@ -12,7 +11,7 @@ import javax.swing.JPanel
 internal class ActionBanner(warning: Boolean = false) : JPanel(BorderLayout(0, JBUI.scale(6))) {
     init {
         isOpaque = false
-        background = if (warning) JBColor(0xFFF4D6, 0x453922) else JBColor(0xE9F0FD, 0x253756)
+        background = if (warning) ProStackedColors.bannerWarningBackground else ProStackedColors.bannerInfoBackground
         border = JBUI.Borders.empty(10)
     }
 

@@ -5,6 +5,7 @@ import com.intellij.ui.AnimatedIcon
 import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
@@ -28,7 +29,7 @@ internal class InlineCommentCard(
     private var notice: String? = null
     private var renderedCode: String? = null
     private val editor = JBTextArea(initial.body, 3, 0).apply {
-        lineWrap = true; wrapStyleWord = true; font = UIManager.getFont("Label.font").deriveFont(java.awt.Font.PLAIN)
+        lineWrap = true; wrapStyleWord = true; font = JBFont.label()
         emptyText.text = initial.anchor?.let { "Comment on ${ReviewCommentCard.location(it)}…" }
             ?: if (initial.kind == DraftKind.GENERAL) "Write a comment on this pull request…" else "Write a reply…"
         border = JBUI.Borders.empty(4)
@@ -118,7 +119,7 @@ internal class InlineCommentCard(
                 add(controls, BorderLayout.NORTH)
                 add(JBLabel(notice ?: "Saved comments stay Pending until you publish.").apply {
                     foreground = JBColor.GRAY
-                    font = font.deriveFont((font.size2D - 2).coerceAtLeast(10f))
+                    font = JBFont.small()
                 }, BorderLayout.SOUTH)
             }, BorderLayout.SOUTH)
         } else {

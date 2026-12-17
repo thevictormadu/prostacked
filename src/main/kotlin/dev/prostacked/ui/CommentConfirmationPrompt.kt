@@ -3,11 +3,11 @@ package dev.prostacked.ui
 import com.intellij.icons.AllIcons
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
-import java.awt.Font
 import javax.swing.*
 
 /** An inset prompt, visually separate from the comment it acts on. */
@@ -31,7 +31,7 @@ internal class CommentConfirmationPrompt(
         val title = if (destructive) "Delete comment?" else "Publish comment?"
         getAccessibleContext().accessibleName = title
         add(JBLabel(title).apply {
-            font = font.deriveFont(Font.BOLD)
+            font = JBFont.label().asBold()
             foreground = textColor
             icon = if (destructive) AllIcons.General.Warning else AllIcons.General.BalloonInformation
             iconTextGap = JBUI.scale(8)
@@ -39,7 +39,7 @@ internal class CommentConfirmationPrompt(
         add(JBTextArea(message).apply {
             isEditable = false; isFocusable = false; isOpaque = false
             lineWrap = true; wrapStyleWord = true
-            font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN); foreground = textColor
+            font = JBFont.label(); foreground = textColor
             border = JBUI.Borders.empty()
         })
         add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {

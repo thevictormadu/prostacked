@@ -9,13 +9,13 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.PullRequest
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
-import java.awt.Font
 import java.awt.datatransfer.StringSelection
 import javax.swing.Icon
 import javax.swing.*
@@ -24,13 +24,13 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
     private var pullRequestUrl = ""
     private val title = JBLabel().apply {
         putClientProperty("html.disable", true)
-        font = font.deriveFont(Font.BOLD, font.size2D + 2)
+        font = JBFont.label().biggerOn(2f).asBold()
         minimumSize = Dimension(0, preferredSize.height)
     }
     private val number = ActionLink("").apply {
         icon = AllIcons.Vcs.Vendors.Github
         foreground = UIUtil.getLabelForeground()
-        font = font.deriveFont(Font.BOLD, font.size2D + 3)
+        font = JBFont.create(font, false).biggerOn(3f).asBold()
         toolTipText = "View on GitHub · Right-click for actions"
         addActionListener { openBrowser() }
     }
@@ -39,7 +39,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
         putClientProperty("html.disable", true)
         icon = AllIcons.Vcs.Branch
         foreground = UIUtil.getContextHelpForeground()
-        font = font.deriveFont(font.size2D - 1)
+        font = JBFont.medium()
         minimumSize = Dimension(0, preferredSize.height)
     }
     val base = object : ActionLink("") { override fun getMaximumSize(): Dimension = preferredSize }.apply {

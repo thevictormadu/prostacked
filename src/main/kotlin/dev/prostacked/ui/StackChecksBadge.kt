@@ -1,6 +1,8 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.JBColor
+import com.intellij.icons.AllIcons
+import com.intellij.util.IconUtil
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.*
 import javax.swing.JLabel
@@ -9,14 +11,15 @@ import javax.swing.JLabel
 internal class StackChecksBadge(status: String, baseFont: Font) : JLabel() {
     private val fill: Color
     init {
-        val (symbol, description, colors) = when (status.uppercase()) {
-            "SUCCESS" -> Triple("✓", "Checks passed", JBColor(0xE6F4EA, 0x253A2D) to JBColor(0x267A43, 0x83C795))
-            "FAILURE", "ERROR" -> Triple("×", "Checks failed", JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xDA979C))
-            "PENDING", "EXPECTED" -> Triple("◷", "Checks pending", JBColor(0xFFF3D6, 0x433821) to JBColor(0x8A5A12, 0xE5BA73))
-            else -> Triple("—", "Checks unavailable or not configured", JBColor(0xECEDEF, 0x36383D) to JBColor(0x6C7078, 0xA5A7AE))
+        val (statusIcon, description, colors) = when (status.uppercase()) {
+            "SUCCESS" -> Triple(AllIcons.General.InspectionsOK, "Checks passed", ProStackedColors.successBackground to ProStackedColors.successForeground)
+            "FAILURE", "ERROR" -> Triple(AllIcons.General.BalloonError, "Checks failed", ProStackedColors.failureBackground to ProStackedColors.failureForeground)
+            "PENDING", "EXPECTED" -> Triple(AllIcons.Vcs.History, "Checks pending", ProStackedColors.warningBackground to ProStackedColors.warningForeground)
+            else -> Triple(AllIcons.RunConfigurations.TestUnknown, "Checks unavailable or not configured", ProStackedColors.neutralBackground to ProStackedColors.neutralForeground)
         }
-        text = "$symbol Checks"; toolTipText = description; getAccessibleContext().accessibleName = description
-        font = baseFont.deriveFont(Font.PLAIN, baseFont.size2D - 3)
+        text = "Checks"; toolTipText = description; getAccessibleContext().accessibleName = description
+        font = JBFont.create(baseFont, false).asPlain().lessOn(3f)
+        icon = IconUtil.scale(statusIcon, null, 0.75f); iconTextGap = JBUI.scale(3)
         fill = colors.first; foreground = colors.second
         border = JBUI.Borders.empty(0, 4); isOpaque = false
     }

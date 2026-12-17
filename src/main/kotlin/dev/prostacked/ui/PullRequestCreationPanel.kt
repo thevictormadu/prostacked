@@ -9,6 +9,7 @@ import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -59,8 +60,8 @@ internal class PullRequestCreationPanel(
     private val reviewers = mutableSetOf<String>()
     private val assignees = mutableSetOf<String>()
     private val labels = mutableSetOf<String>()
-    private val baseLink = ActionLink("Choose base ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, false) } }
-    private val headLink = ActionLink("Choose head ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, true) } }
+    private val baseLink = ActionLink("Choose base").apply { setDropDownLinkIcon(); autoHideOnDisable = false; addActionListener { branches(this, false) } }
+    private val headLink = ActionLink("Choose head").apply { setDropDownLinkIcon(); autoHideOnDisable = false; addActionListener { branches(this, true) } }
     private val existingPullLink = ActionLink("").apply {
         autoHideOnDisable = false; isVisible = false
         addActionListener {
@@ -72,12 +73,13 @@ internal class PullRequestCreationPanel(
     private val existingPullWarning = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
         isOpaque = false; isVisible = false
         add(JBLabel("A pull request already exists", AllIcons.General.Warning, SwingConstants.LEFT).apply {
-            foreground = com.intellij.ui.JBColor(0x8A5A12, 0xE5BA73)
+            foreground = ProStackedColors.warningForeground
         })
         add(existingPullLink)
     }
     private val changedFileCount = JBLabel().apply { foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground() }
-    private val commits = ActionLink("0 commits ▾").apply {
+    private val commits = ActionLink("0 commits").apply {
+        setDropDownLinkIcon()
         autoHideOnDisable = false
         toolTipText = "Choose a commit to preview, or show all branch changes"
         addActionListener { showCommits() }
@@ -87,10 +89,10 @@ internal class PullRequestCreationPanel(
     private val title = JBTextField().apply {
         emptyText.text = "Pull request title"; accessibleContext.accessibleName = "Pull request title"
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
-        font = UIManager.getFont("Label.font").deriveFont(Font.BOLD, UIManager.getFont("Label.font").size2D + 2)
+        font = JBFont.label().biggerOn(2f).asBold()
     }
     private val description = JBTextArea(4, 0).apply {
-        lineWrap = true; wrapStyleWord = true; font = UIManager.getFont("Label.font")
+        lineWrap = true; wrapStyleWord = true; font = JBFont.label()
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
         emptyText.text = "Description"; accessibleContext.accessibleName = "Pull request description"
     }
@@ -118,7 +120,7 @@ internal class PullRequestCreationPanel(
     private val retry = ActionLink("Refresh").apply { addActionListener { loadOptions() } }
     private val status = JBTextArea().apply {
         isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-        font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN, 12f); foreground = UIUtil.getContextHelpForeground()
+        font = JBFont.medium(); foreground = UIUtil.getContextHelpForeground()
     }
     private val progress = JBLabel()
     private val cancel = ActionLink("Cancel").apply { addActionListener { service.cancel() } }
@@ -130,14 +132,14 @@ internal class PullRequestCreationPanel(
         add(editor, "form")
         editor.add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             isOpaque = false; border = JBUI.Borders.emptyBottom(10)
-            add(JBLabel("New Pull Request").apply { font = font.deriveFont(Font.BOLD) })
+            add(JBLabel("New Pull Request").apply { font = JBFont.label().asBold() })
             add(CreationBranchRow(baseLink, headLink))
             add(existingPullWarning)
             add(JPanel(BorderLayout()).apply {
                 isOpaque = false
                 add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                     isOpaque = false
-                    add(JBLabel("Changes from").apply { font = font.deriveFont(Font.BOLD); border = JBUI.Borders.emptyRight(5) })
+                    add(JBLabel("Changes from").apply { font = JBFont.label().asBold(); border = JBUI.Borders.emptyRight(5) })
                     add(commits)
                 })
                 add(changedFileCount, BorderLayout.EAST)
@@ -261,14 +263,14 @@ internal class PullRequestCreationPanel(
     }
     private fun refreshControls() {
         val state = service.state; val busy = state.busy
-        baseLink.text = "${base?.name ?: "Choose base"} ▾"; headLink.text = "${head?.name ?: "Choose head"} ▾"
+        baseLink.text = base?.name ?: "Choose base"; headLink.text = head?.name ?: "Choose head"
         baseLink.toolTipText = "Base branch: ${base?.name.orEmpty()}"; headLink.toolTipText = "Head branch: ${head?.name.orEmpty()}"
         baseLink.accessibleContext.accessibleName = baseLink.toolTipText; headLink.accessibleContext.accessibleName = headLink.toolTipText
         val fileCount = displayed?.files?.size ?: 0
         changedFileCount.text = "$fileCount ${if (fileCount == 1) "file" else "files"}"
         val count = preview?.commits?.size ?: 0
         val selected = displayed?.commit
-        commits.text = "${selected?.shortSha ?: "$count ${if (count == 1) "commit" else "commits"}"} ▾"
+        commits.text = selected?.shortSha ?: "$count ${if (count == 1) "commit" else "commits"}"
         commits.isEnabled = !busy && preview != null
         commitSubject.text = selected?.subject.orEmpty(); commitSubject.toolTipText = selected?.subject; commitSubject.isVisible = selected != null
         for (control in listOf(baseLink, headLink, reviewerLink, assigneeLink, labelLink)) control.isEnabled = !busy && options != null

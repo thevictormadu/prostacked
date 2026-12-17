@@ -2,6 +2,7 @@ package dev.prostacked.ui
 
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PrStack
 import dev.prostacked.core.PullRequest
@@ -49,10 +50,10 @@ internal class StackListRenderer(
         JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(4))).apply {
             border = JBUI.Borders.empty(9, 12); background = if (selected) list.selectionBackground else list.background
             add(JBLabel(value.layers.lastOrNull()?.title?.takeIf { it.isNotBlank() } ?: value.layers.lastOrNull()?.branch ?: "Empty stack").apply {
-                foreground = if (selected) list.selectionForeground else list.foreground; font = list.font.deriveFont(Font.BOLD); putClientProperty("html.disable", true)
+                foreground = if (selected) list.selectionForeground else list.foreground; font = JBFont.create(list.font, false).asBold(); putClientProperty("html.disable", true)
             })
             add(JBLabel("${value.number?.let { "Stack #$it · " }.orEmpty()}${value.layers.size} layers on ${value.base}").apply {
-                foreground = JBColor.GRAY; font = list.font.deriveFont(list.font.size2D - 1); putClientProperty("html.disable", true)
+                foreground = JBColor.GRAY; font = JBFont.create(list.font, false).lessOn(1f); putClientProperty("html.disable", true)
             }, BorderLayout.SOUTH)
             val status = stackStatusBadge(value, pulls(), details())
             val current = value.layers.any { it.branch == branch() }

@@ -5,18 +5,22 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.*
 
 internal fun button(text: String, action: () -> Unit) = JButton(text).apply { addActionListener { runCatching(action).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") } } }
-internal fun row(vararg components: java.awt.Component) = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply { components.forEach(::add) }
+internal fun iconButton(icon: Icon, name: String, action: () -> Unit) = button("", action).apply {
+    this.icon = icon; toolTipText = name; accessibleContext.accessibleName = name
+}
+internal fun row(vararg components: java.awt.Component) = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(4))).apply { components.forEach(::add) }
 internal fun column(vararg components: java.awt.Component) = JPanel().apply {
     layout = BoxLayout(this, BoxLayout.Y_AXIS); components.forEach { if (it is JComponent) it.alignmentX = 0f; add(it) }
 }
 internal fun prose(value: String, editable: Boolean = false) = JBTextArea(value).apply {
-    font = UIManager.getFont("Label.font")
+    font = JBFont.label()
     isEditable = editable; lineWrap = true; wrapStyleWord = true; border = JBUI.Borders.empty(8)
     if (!editable) { isOpaque = false; caretPosition = 0 }
 }
@@ -26,7 +30,7 @@ internal class FormDialog(project: Project, titleText: String, private val conte
     override fun createCenterPanel(): JComponent = standardDialogPanel(content)
 }
 internal fun showText(project: Project, title: String, body: String) {
-    FormDialog(project, title, JBScrollPane(prose(body)).apply { preferredSize = java.awt.Dimension(760, 480) }, "Done").show()
+    FormDialog(project, title, JBScrollPane(prose(body)).apply { preferredSize = JBUI.size(760, 480) }, "Done").show()
 }
 internal fun confirm(project: Project, title: String, text: String, action: String): Boolean =
     FormDialog(project, title, OperationDialogPanel(text), action).showAndGet()

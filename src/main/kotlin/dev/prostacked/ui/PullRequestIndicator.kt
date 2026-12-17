@@ -1,7 +1,6 @@
 package dev.prostacked.ui
 
 import dev.prostacked.core.hasConflicts
-import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PullRequest
 import dev.prostacked.core.mergeBlockedReason
@@ -49,9 +48,9 @@ internal enum class MergeIndicator : Icon {
             canvas.scale(iconWidth / 16.0, iconHeight / 16.0)
             canvas.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             canvas.color = when (this) {
-                READY -> JBColor(0x368346, 0x57965C)
-                BLOCKED -> JBColor(0xDB3B4B, 0xDB5C5C)
-                WAITING -> JBColor(0xA16909, 0xCCA458)
+                READY -> ProStackedColors.mergeReady
+                BLOCKED -> ProStackedColors.mergeBlocked
+                WAITING -> ProStackedColors.mergeWaiting
             }
             canvas.stroke = BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
             if (this == WAITING) {

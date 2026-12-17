@@ -108,7 +108,7 @@ class StackPresentationTest {
                 cell.setSize(image.width, cell.preferredSize.height); layout(cell)
                 val title = labels(cell).single { it.text == row.branch }
                 assertTrue(title.width > 100, "Branch name should have readable space")
-                if (!row.base) assertTrue(labels(cell).any { it.text == "× Checks" })
+                if (!row.base) assertTrue(labels(cell).any { it is StackChecksBadge && it.text == "Checks" && it.toolTipText == "Checks failed" })
                 val g = graphics.create(0, y, cell.width, cell.height); cell.paint(g); g.dispose()
                 y += cell.height
             }

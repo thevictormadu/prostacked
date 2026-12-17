@@ -12,7 +12,7 @@ import javax.swing.ScrollPaneConstants
 internal class DialogCommandText : JTextArea() {
     init {
         isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = false
-        font = Font(Font.MONOSPACED, Font.PLAIN, 11)
+        font = JBUI.Fonts.create(Font.MONOSPACED, 11)
         foreground = UIUtil.getContextHelpForeground()
         border = JBUI.Borders.empty(2, 0)
         cursor = Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR)

@@ -11,6 +11,7 @@ import com.intellij.ide.DataManager
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.*
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -63,7 +64,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         emptyText.text = "Select a stack to see its layers"
     }
     private val heading = JBLabel().apply {
-        font = font.deriveFont(java.awt.Font.BOLD, font.size2D + 1)
+        font = JBFont.label().biggerOn(1f).asBold()
         putClientProperty("html.disable", true)
     }
     private val stackLink = ActionLink("").apply {
@@ -107,7 +108,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     }
     private val repairBanner = ActionBanner(warning = true).apply {
         add(JBLabel("Stack history is inconsistent", AllIcons.General.Warning, SwingConstants.LEADING).apply {
-            font = font.deriveFont(java.awt.Font.BOLD)
+            font = JBFont.label().asBold()
         }, BorderLayout.NORTH)
         add(repairMessage)
         add(repairLink, BorderLayout.SOUTH)

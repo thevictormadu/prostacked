@@ -3,6 +3,7 @@ package dev.prostacked.ui
 import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.*
@@ -34,11 +35,11 @@ internal fun canMergeThrough(stack: PrStack, details: StackDetails?, selected: I
 }
 
 internal fun stackNodeColor(badge: String): Color = when (badge) {
-    "unstable" -> JBColor(0x36715D, 0x92BDAA)
-    "ready" -> JBColor(0x267A43, 0x59B865)
-    "blocked downstack" -> JBColor(0x807516, 0xCDC250)
-    "not ready" -> JBColor(0xA55A16, 0xE5A04F)
-    else -> JBColor(0x73767C, 0x9AA0A8)
+    "unstable" -> ProStackedColors.unstableForeground
+    "ready" -> ProStackedColors.stackReadyNode
+    "blocked downstack" -> ProStackedColors.stackBlockedNode
+    "not ready" -> ProStackedColors.attentionForeground
+    else -> ProStackedColors.stackIdleNode
 }
 
 internal data class StackDisplayRow(val branch: String, val details: StackLayerDetails? = null, val base: Boolean = false,
@@ -102,7 +103,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
         val foreground = if (selected) list.selectionForeground else list.foreground
         val detail = value.details
         val badge = value.badge
-        val smallFont = list.font.deriveFont(Font.PLAIN, list.font.size2D - 2)
+        val smallFont = JBFont.create(list.font, false).asPlain().lessOn(2f)
         val nodeX = JBUI.scale(6)
         val nodeY = JBUI.scale(8) + list.getFontMetrics(list.font).height / 2
         return object : JPanel(BorderLayout(JBUI.scale(4), 0)) {
@@ -120,13 +121,14 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     val copy = g.create() as Graphics2D
                     copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                     val x = nodeX; val y = nodeY
-                    copy.color = JBColor(0x94999F, 0x60666D)
+                    copy.color = ProStackedColors.stackLine
                     if (!value.first) copy.drawLine(x, 0, x, y)
                     if (!value.last) copy.drawLine(x, y, x, height)
                     copy.color = stackNodeColor(badge)
-                    if (value.base) copy.fillRect(x - 4, y - 4, 8, 8)
-                    else if (value.head) copy.fillOval(x - 4, y - 4, 8, 8)
-                    else { copy.stroke = BasicStroke(2f); copy.drawOval(x - 3, y - 3, 6, 6) }
+                    val outer = JBUI.scale(4); val inner = JBUI.scale(3)
+                    if (value.base) copy.fillRect(x - outer, y - outer, outer * 2, outer * 2)
+                    else if (value.head) copy.fillOval(x - outer, y - outer, outer * 2, outer * 2)
+                    else { copy.stroke = BasicStroke(JBUI.scale(2).toFloat()); copy.drawOval(x - inner, y - inner, inner * 2, inner * 2) }
                     copy.dispose()
                 }
             }, BorderLayout.WEST)
@@ -150,14 +152,14 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                             font = smallFont
                         }, BorderLayout.WEST)
                     }
-                    add(JBLabel(value.branch).apply { this.foreground = foreground; font = list.font.deriveFont(Font.BOLD); putClientProperty("html.disable", true) })
+                    add(JBLabel(value.branch).apply { this.foreground = foreground; font = JBFont.create(list.font, false).asBold(); putClientProperty("html.disable", true) })
                     add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
                         isOpaque = false
                         if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply {
                             setState("conflicts", list.font)
                         })
                         if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
-                            this.foreground = JBColor(0xA55A16, 0xE5A04F); font = list.font.deriveFont(list.font.size2D - 2)
+                            this.foreground = ProStackedColors.attentionForeground; font = JBFont.create(list.font, false).lessOn(2f)
                         })
                         add(PullRequestStateBadge().apply {
                             setState(badge, list.font)
@@ -192,9 +194,9 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                                 minimumSize = Dimension(0, preferredSize.height)
                             })
                             if (detail?.additions != null || detail?.deletions != null) add(stat(" · ", muted))
-                            detail?.additions?.let { add(stat("+$it", JBColor(0x267A43, 0x83C795))) }
+                            detail?.additions?.let { add(stat("+$it", ProStackedColors.successForeground)) }
                             if (detail?.additions != null && detail.deletions != null) add(Box.createHorizontalStrut(JBUI.scale(4)))
-                            detail?.deletions?.let { add(stat("−$it", JBColor(0xA6474E, 0xDA979C))) }
+                            detail?.deletions?.let { add(stat("−$it", ProStackedColors.failureForeground)) }
                         })
                     })
                 }

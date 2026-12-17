@@ -1,8 +1,8 @@
 package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PullRequest
 import java.awt.*
@@ -35,7 +35,7 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
         background = if (selected) list.selectionBackground else list.background
         val foreground = if (selected) list.selectionForeground else list.foreground
-        title.font = list.font.deriveFont(Font.PLAIN)
+        title.font = JBFont.create(list.font, false).asPlain()
         title.foreground = foreground
         title.text = pr.title
         title.toolTipText = "#${pr.number} · ${pr.title}"
@@ -46,12 +46,12 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
         metadata.text = "#${pr.number} · ${date?.let { "created $it ·" }.orEmpty()}".trimEnd()
         author.icon = githubAvatar(pr.author, pr.avatarUrl, list)
         author.text = pr.author + worktree(pr)?.let { " · $it" }.orEmpty()
-        metadata.font = list.font.deriveFont(list.font.size2D - 1)
-        metadata.foreground = if (selected) foreground else JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
+        metadata.font = JBFont.create(list.font, false).lessOn(1f)
+        metadata.foreground = if (selected) foreground else ProStackedColors.mutedText
         author.font = metadata.font
         author.foreground = metadata.foreground
         author.toolTipText = metadata.toolTipText
-        comments.font = list.font.deriveFont(list.font.size2D - 1)
+        comments.font = metadata.font
         comments.foreground = foreground
         comments.text = pr.commentCount?.toString() ?: "—"
         comments.toolTipText = pr.commentCount?.let { if (it == 1) "1 comment" else "$it comments" } ?: "Comment count unavailable"

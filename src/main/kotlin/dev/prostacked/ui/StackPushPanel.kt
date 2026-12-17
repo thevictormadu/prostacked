@@ -3,6 +3,7 @@ package dev.prostacked.ui
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -20,7 +21,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
         border = JBUI.Borders.empty(4)
         val intro = JTextArea("Checkout: ${details.branch} · Remote: ${repo.remote} (${repo.slug})\nEvery active layer is pushed and missing pull requests are created.\nChecked PRs will be ready for review; unchecked PRs will be drafts.").apply {
             isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-            font = UIManager.getFont("Label.font"); rows = 4
+            font = JBFont.label(); rows = 4
         }
         add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
             isOpaque = false; add(intro)
@@ -47,12 +48,12 @@ internal class StackPushPanel(private val repo: Repository, private val details:
                         isOpaque = false
                         add(JPanel(BorderLayout(JBUI.scale(5), 0)).apply {
                             isOpaque = false
-                            add(JBLabel(layer.branch).apply { font = font.deriveFont(Font.BOLD); putClientProperty("html.disable", true); toolTipText = layer.branch })
+                            add(JBLabel(layer.branch).apply { font = JBFont.label().asBold(); putClientProperty("html.disable", true); toolTipText = layer.branch })
                             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
                                 isOpaque = false
                                 layer.pr?.let { add(JBLabel("#$it").apply { foreground = UIUtil.getContextHelpForeground() }) }
                                 add(PullRequestStateBadge().apply {
-                                    setState(when { !canSetStackReadiness(layer) -> layer.state; layer.pr == null -> "new PR"; detail.draft == true -> "draft"; detail.draft == null -> "unknown"; else -> row.badge }, UIManager.getFont("Label.font"))
+                                    setState(when { !canSetStackReadiness(layer) -> layer.state; layer.pr == null -> "new PR"; detail.draft == true -> "draft"; detail.draft == null -> "unknown"; else -> row.badge }, JBFont.label())
                                     toolTipText = row.downstackBlocker ?: when (row.badge) {
                                         "not ready" -> detail.mergeBlocker()
                                         "unstable" -> UNSTABLE_HINT
@@ -64,11 +65,11 @@ internal class StackPushPanel(private val repo: Repository, private val details:
                         checkbox?.let { add(it, BorderLayout.EAST) }
                     }, BorderLayout.NORTH)
                     add(JBLabel(layer.title.ifBlank { if (layer.pr == null) "A new draft PR will be created" else "Pull request #${layer.pr}" }).apply {
-                        foreground = UIUtil.getContextHelpForeground(); font = font.deriveFont(font.size2D - 1)
+                        foreground = UIUtil.getContextHelpForeground(); font = JBFont.medium()
                         putClientProperty("html.disable", true); toolTipText = layer.title
                     })
                     add(JBLabel(detail.counts?.text() ?: "File and commit counts unavailable").apply {
-                        foreground = UIUtil.getContextHelpForeground(); font = font.deriveFont(font.size2D - 1)
+                        foreground = UIUtil.getContextHelpForeground(); font = JBFont.medium()
                     }, BorderLayout.SOUTH)
                 })
             })
@@ -77,7 +78,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             isOpaque = false; preferredSize = JBUI.size(500, 30)
             add(node(first = details.layers.isEmpty(), last = true, badge = "base"), BorderLayout.WEST)
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(3))).apply {
-                isOpaque = false; add(JBLabel(details.stack.base)); add(PullRequestStateBadge().apply { setState("base", UIManager.getFont("Label.font")) })
+                isOpaque = false; add(JBLabel(details.stack.base)); add(PullRequestStateBadge().apply { setState("base", JBFont.label()) })
             })
         })
         add(JBScrollPane(layers).apply {
@@ -117,7 +118,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             val copy = g.create() as Graphics2D
             copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             val x = JBUI.scale(7); val y = JBUI.scale(13); val radius = JBUI.scale(4)
-            copy.color = JBColor(0x94999F, 0x60666D)
+            copy.color = ProStackedColors.stackLine
             if (!first) copy.drawLine(x, 0, x, y)
             if (!last) copy.drawLine(x, y, x, height)
             copy.color = stackNodeColor(badge)

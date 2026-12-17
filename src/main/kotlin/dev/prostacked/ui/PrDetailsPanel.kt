@@ -13,6 +13,7 @@ import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.components.*
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
@@ -50,12 +51,13 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private var commitKey: List<Any?>? = null
     private var commitChoices: List<CreationCommit> = emptyList()
     private val previews = linkedMapOf<String, CreationDiffPreview>()
-    private val commitPrefix = JBLabel("Changes from ").apply { font = font.deriveFont(java.awt.Font.BOLD) }
+    private val commitPrefix = JBLabel("Changes from ").apply { font = JBFont.label().asBold() }
     private val older = commitArrow(AllIcons.Actions.MoveDown, "Older commit", 1)
     private val newer = commitArrow(AllIcons.Actions.MoveUp, "Newer commit", -1)
     private var commitPopup: JBPopup? = null
     private val commitSelector = ActionLink("Loading commits…").apply {
-        font = font.deriveFont(java.awt.Font.PLAIN)
+        font = JBFont.create(font, false).asPlain()
+        setDropDownLinkIcon()
         autoHideOnDisable = false
         toolTipText = "Show all PR changes or inspect one commit against its first parent"
         addActionListener { showCommitPicker() }
@@ -312,11 +314,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val index = commitChoices.indexOfFirst { it.sha == preview?.afterSha }
         commitPrefix.text = if (preview == null) "Changes from " else "Changes in "
         commitSelector.text = when {
-            preview != null -> "${preview.afterSha.take(7)} ▾"
+            preview != null -> preview.afterSha.take(7)
             commitLookup != null -> "Loading commits…"
-            commitChoices.isEmpty() -> "Commits unavailable ▾"
-            commitChoices.size == 1 -> "1 commit ▾"
-            else -> "${commitChoices.size} commits ▾"
+            commitChoices.isEmpty() -> "Commits unavailable"
+            commitChoices.size == 1 -> "1 commit"
+            else -> "${commitChoices.size} commits"
         }
         commitSelector.isEnabled = commitLookup == null && !state.busy
         older.isVisible = preview != null

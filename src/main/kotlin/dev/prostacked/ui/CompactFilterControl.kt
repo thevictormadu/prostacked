@@ -2,7 +2,6 @@ package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.ui.popup.JBPopup
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
@@ -41,7 +40,7 @@ internal class CompactFilterControl(
     fun showValue(value: String?) {
         hasValue = value != null
         dropdown.text = value?.let { it.take(16) + if (it.length > 16) "…" else "" } ?: filterName
-        dropdown.foreground = if (value == null) JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
+        dropdown.foreground = if (value == null) ProStackedColors.mutedText
             else UIManager.getColor("Label.foreground")
         dropdown.toolTipText = "$filterName: ${value ?: if (filterName == "Sort") "Recently updated" else "Any"}"
         remove.icon = if (hasValue) AllIcons.General.InlineClose else AllIcons.General.ChevronDown

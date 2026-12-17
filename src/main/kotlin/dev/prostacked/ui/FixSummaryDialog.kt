@@ -5,10 +5,10 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.TerminalFixSummary
 import java.awt.BorderLayout
-import java.awt.Font
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -53,7 +53,7 @@ internal fun aiSummaryPanel(introduction: String, content: List<Pair<String, Str
         content.forEach { (title, text) ->
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 isOpaque = false
-                add(JBLabel(title).apply { font = font.deriveFont(Font.BOLD) }, BorderLayout.NORTH)
+                add(JBLabel(title).apply { font = JBFont.label().asBold() }, BorderLayout.NORTH)
                 add(aiMarkdownView(text), BorderLayout.CENTER)
             })
         }
@@ -81,9 +81,9 @@ internal fun aiSummaryPanel(introduction: String, content: List<Pair<String, Str
 
 internal fun aiMarkdownView(markdown: String) = markdownView(markdown).apply {
     border = JBUI.Borders.empty()
-    font = javax.swing.UIManager.getFont("Label.font")
+    font = JBFont.label()
     val stylesheet = (document as javax.swing.text.html.HTMLDocument).styleSheet
-    val codeBackground = com.intellij.ui.JBColor(0xEFF0F2, 0x343639)
+    val codeBackground = ProStackedColors.codeBackground
     val color = "#%06x".format(codeBackground.rgb and 0xffffff)
     stylesheet.addRule("p { margin-top: 0; margin-bottom: 6px; }")
     stylesheet.addRule("code { font-family: monospace; background-color: $color; }")

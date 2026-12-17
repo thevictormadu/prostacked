@@ -22,12 +22,12 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowContentUiType
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.DocumentAdapter
-import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.popup.AbstractPopup
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
 import java.awt.*
 import java.awt.event.MouseAdapter
@@ -509,22 +509,17 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
     override fun dispose() { automaticRefresh.dispose(); unsubscribe() }
 }
 
-/** Blend with the current theme instead of painting translucent renderer backgrounds. */
+/** Use the platform's focused/unfocused list selection colours. */
 internal open class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
-    override fun getSelectionBackground(): Color {
-        val selection = super.getSelectionBackground() ?: return background
-        val base = background ?: return selection
-        fun blend(base: Int, selected: Int) = (base * 0.6 + selected * 0.4).toInt()
-        return Color(blend(base.red, selection.red), blend(base.green, selection.green), blend(base.blue, selection.blue))
-    }
-    override fun getSelectionForeground(): Color = foreground
+    override fun getSelectionBackground(): Color = UIUtil.getListSelectionBackground(hasFocus())
+    override fun getSelectionForeground(): Color = UIUtil.getListSelectionForeground(hasFocus())
 }
 
 private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {
     border = JBUI.Borders.empty()
     horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
 }
-private fun muted(): Color = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
+private fun muted(): Color = ProStackedColors.mutedText
 /** Keep all filters accessible when the user narrows the tool window. */
 internal class FilterWrapLayout(private val initialWidth: Int = Int.MAX_VALUE) : FlowLayout(LEFT, JBUI.scale(6), JBUI.scale(2)) {
     override fun preferredLayoutSize(target: Container): Dimension {

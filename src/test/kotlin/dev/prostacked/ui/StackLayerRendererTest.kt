@@ -16,14 +16,13 @@ class StackLayerRendererTest {
             val rows = listOf(StackDisplayRow(layer.branch, details, first = true, head = true), StackDisplayRow("main", base = true, last = true))
             val list = SoftSelectionList(DefaultListModel<StackDisplayRow>().apply { addAll(rows) }).apply {
                 background = Color.BLACK
-                selectionBackground = Color(0, 0, 200)
             }
             val renderer = StackLayerRenderer()
             fun descendants(c: Container): List<java.awt.Component> = c.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
             fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
             for (width in listOf(320, 480)) for (selected in listOf(false, true)) rows.forEachIndexed { index, row ->
                 val panel = renderer.getListCellRendererComponent(list, row, index, selected, false) as JPanel
-                assertEquals(if (selected) Color(0, 0, 80) else Color.BLACK, panel.background)
+                assertEquals(if (selected) list.selectionBackground else Color.BLACK, panel.background)
                 panel.setSize(width, panel.preferredSize.height); repeat(3) { layout(panel) }
                 val labels = descendants(panel).filterIsInstance<JLabel>()
                 assertTrue(labels.any { it.text == row.branch })

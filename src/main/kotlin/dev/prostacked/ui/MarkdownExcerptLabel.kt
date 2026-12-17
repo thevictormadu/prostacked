@@ -1,6 +1,5 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import org.commonmark.node.*
@@ -86,7 +85,7 @@ internal class MarkdownExcerptLabel : JBLabel() {
             graphics.font = runFont(run)
             val padding = if (run.code) JBUI.scale(3) else 0
             if (run.code) {
-                graphics.color = JBColor(0xE6E8EB, 0x343639)
+                graphics.color = ProStackedColors.inlineCodeBackground
                 graphics.fillRoundRect(x, 0, runWidth, height, JBUI.scale(5), JBUI.scale(5))
             }
             graphics.color = foreground

@@ -2,6 +2,7 @@ package dev.prostacked.ui
 
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
@@ -68,14 +69,14 @@ internal open class ReviewCommentCard(
                                 avatar: javax.swing.Icon? = null): JComponent {
         val identity = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
             isOpaque = false
-            add(JBLabel(author).apply { icon = avatar; font = font.deriveFont(java.awt.Font.BOLD) })
+            add(JBLabel(author).apply { icon = avatar; font = JBFont.label().asBold() })
             if (status != null) add(JBLabel(status).apply {
-                isOpaque = true; background = JBColor(0xECEDEF, 0x36383D); foreground = JBColor(0x60656D, 0xBDC0C7)
+                isOpaque = true; background = ProStackedColors.neutralBackground; foreground = ProStackedColors.commentStatusForeground
                 border = JBUI.Borders.empty(1, 5)
             })
             if (aiGenerated) add(JBLabel("AI-generated").apply {
                 foreground = AI_TEXT
-                font = font.deriveFont(java.awt.Font.PLAIN, (font.size2D - 2).coerceAtLeast(10f))
+                font = JBFont.small()
                 toolTipText = "Created with AI. Editing or publishing does not change its origin."
                 getAccessibleContext().accessibleDescription = toolTipText
             })
@@ -93,7 +94,7 @@ internal open class ReviewCommentCard(
                 isOpaque = false
                 add(JBLabel(metadata.orEmpty()).apply {
                     foreground = JBColor.GRAY
-                    font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
+                    font = JBFont.medium()
                     border = JBUI.Borders.emptyLeft(6)
                 })
                 severity?.let { add(copilotSeverityBadge(it), BorderLayout.EAST) }
@@ -102,11 +103,11 @@ internal open class ReviewCommentCard(
     }
 
     companion object {
-        val PUBLISHED_ACCENT = JBColor(0xA5A7AB, 0x5A5D63)
-        val AI_ACCENT = JBColor(0x827197, 0x89799E)
+        val PUBLISHED_ACCENT = ProStackedColors.publishedAccent
+        val AI_ACCENT = ProStackedColors.aiAccent
         val AI_TEXT = AI_ACCENT
-        val HUMAN_DRAFT_ACCENT = JBColor(0x9B8058, 0xAB9166)
-        val AI_ASSESSMENT_BACKGROUND = JBColor(0xEEE7FA, 0x30223F)
+        val HUMAN_DRAFT_ACCENT = ProStackedColors.humanDraftAccent
+        val AI_ASSESSMENT_BACKGROUND = ProStackedColors.aiAssessmentBackground
         fun location(anchor: LineAnchor) = if (anchor.startLine == anchor.endLine) "line ${anchor.endLine}" else "lines ${anchor.startLine}–${anchor.endLine}"
         fun timestamp(value: String): String = runCatching {
             DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
@@ -116,13 +117,13 @@ internal open class ReviewCommentCard(
 
 internal fun copilotSeverityBadge(severity: CopilotSeverity) = JBLabel(severity.label).apply {
     val colors = when (severity) {
-        CopilotSeverity.HIGH -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xEEA0A6)
-        CopilotSeverity.MEDIUM -> JBColor(0xFFF2CE, 0x514225) to JBColor(0x806016, 0xE8C46D)
-        CopilotSeverity.LOW -> JBColor(0xE8F0FC, 0x293A50) to JBColor(0x2866A6, 0x8EB7F5)
+        CopilotSeverity.HIGH -> ProStackedColors.failureBackground to ProStackedColors.severityHighForeground
+        CopilotSeverity.MEDIUM -> ProStackedColors.severityMediumBackground to ProStackedColors.severityMediumForeground
+        CopilotSeverity.LOW -> ProStackedColors.severityLowBackground to ProStackedColors.severityLowForeground
     }
     isOpaque = true; background = colors.first; foreground = colors.second
     border = JBUI.Borders.empty(1, 5)
-    font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
+    font = JBFont.medium()
     toolTipText = "GitHub Copilot severity: ${severity.label}. Reported by GitHub."
     getAccessibleContext().accessibleName = "GitHub Copilot severity: ${severity.label}"
 }
@@ -138,7 +139,7 @@ internal fun nestedReplyRow(content: JComponent) = JPanel(BorderLayout()).apply 
     border = BorderFactory.createCompoundBorder(
         JBUI.Borders.empty(4, 16, 0, 0),
         BorderFactory.createCompoundBorder(
-            JBUI.Borders.customLine(JBColor(0xB8BDC5, 0x50545B), 1, 0, 0, 0),
+            JBUI.Borders.customLine(ProStackedColors.replySeparator, 1, 0, 0, 0),
             JBUI.Borders.emptyTop(10),
         ),
     )

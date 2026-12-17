@@ -17,7 +17,7 @@ internal fun commentCardButton(caption: String, primary: Boolean = false, native
     else if (!nativeStyle) {
         isContentAreaFilled = false
         border = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(JBColor.lazy { if (hasFocus()) JBColor(0x3574F0, 0x3574F0) else JBColor.border() }, JBUI.scale(1), true),
+            BorderFactory.createLineBorder(JBColor.lazy { if (hasFocus()) ProStackedColors.focusBorder else JBColor.border() }, JBUI.scale(1), true),
             JBUI.Borders.empty(5, 12))
     }
 }

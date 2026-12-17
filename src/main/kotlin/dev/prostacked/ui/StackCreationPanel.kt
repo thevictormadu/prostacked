@@ -4,10 +4,10 @@ import com.intellij.openapi.Disposable
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PrStack
 import java.awt.BorderLayout
-import java.awt.Font
 import javax.swing.JPanel
 
 internal class StackCreationPanel(
@@ -28,7 +28,7 @@ internal class StackCreationPanel(
 
     init {
         border = JBUI.Borders.empty(10, 12)
-        add(JBLabel("New Stack").apply { font = font.deriveFont(Font.BOLD) }, BorderLayout.NORTH)
+        add(JBLabel("New Stack").apply { font = JBFont.label().asBold() }, BorderLayout.NORTH)
         add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             add(create, BorderLayout.WEST)
             add(status)

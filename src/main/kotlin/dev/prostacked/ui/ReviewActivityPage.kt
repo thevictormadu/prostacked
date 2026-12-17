@@ -5,6 +5,7 @@ import com.intellij.ide.BrowserUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -17,9 +18,9 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
         isOpaque = false
         add(JPanel(BorderLayout(JBUI.scale(16), 0)).apply {
             isOpaque = false
-            add(summaryText(s.pr.title).apply { font = font.deriveFont(Font.BOLD, font.size2D + 8) })
+            add(summaryText(s.pr.title).apply { font = JBFont.label().biggerOn(8f).asBold() })
             add(summaryMuted("#${s.pr.number}").apply {
-                font = font.deriveFont(font.size2D + 4); verticalAlignment = SwingConstants.TOP
+                font = JBFont.label().biggerOn(3f); verticalAlignment = SwingConstants.TOP
                 border = JBUI.Borders.emptyTop(3)
             }, BorderLayout.EAST)
         }, BorderLayout.NORTH)
@@ -29,7 +30,7 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
                 isOpaque = false
                 add(PullRequestStateBadge().apply { setPullRequest(s.pr) }, BorderLayout.WEST)
                 add(summaryText("${s.pr.head} → ${s.pr.base}").apply {
-                    font = font.deriveFont(font.size2D - 1); foreground = UIUtil.getContextHelpForeground()
+                    font = JBFont.medium(); foreground = UIUtil.getContextHelpForeground()
                 })
             })
             add(summaryMuted("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · ${ReviewCommentCard.timestamp(it)}" }.orEmpty()}").apply { icon = githubAvatar(s.pr.author, s.pr.avatarUrl) })
@@ -71,7 +72,7 @@ private fun summaryActivityItem(event: PullRequestActivity) = JPanel(BorderLayou
         isOpaque = false
         add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
             isOpaque = false
-            add(JBLabel(event.author).apply { icon = githubAvatar(event.author, event.avatarUrl); putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD) })
+            add(JBLabel(event.author).apply { icon = githubAvatar(event.author, event.avatarUrl); putClientProperty("html.disable", true); font = JBFont.label().asBold() })
             add(summaryMuted(ReviewCommentCard.timestamp(event.createdAt)), BorderLayout.EAST)
         }, BorderLayout.NORTH)
         add(JPanel(VerticalLayout(JBUI.scale(6))).apply {
@@ -86,19 +87,19 @@ private fun summaryActivityItem(event: PullRequestActivity) = JPanel(BorderLayou
 
 private fun summaryText(value: String) = JBTextArea(value).apply {
     isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-    font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN); border = JBUI.Borders.empty()
+    font = JBFont.label(); border = JBUI.Borders.empty()
 }
-internal fun summaryMarkdown(value: String) = markdownView(value).apply { font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN) }
+internal fun summaryMarkdown(value: String) = markdownView(value).apply { font = JBFont.label() }
 internal fun summaryMuted(value: String) = JBLabel(value).apply {
     putClientProperty("html.disable", true); foreground = UIUtil.getContextHelpForeground()
-    font = font.deriveFont(Font.PLAIN, font.size2D - 1)
+    font = JBFont.medium()
 }
 private fun summarySection(title: String, count: Int? = null) = JPanel(BorderLayout()).apply {
     isOpaque = false; border = JBUI.Borders.empty(14, 0, 6, 0)
     add(JSeparator(), BorderLayout.NORTH)
     add(JPanel(BorderLayout()).apply {
         isOpaque = false; border = JBUI.Borders.emptyTop(14)
-        add(JBLabel(title).apply { font = font.deriveFont(Font.BOLD, font.size2D + 2) })
+        add(JBLabel(title).apply { font = JBFont.label().biggerOn(2f).asBold() })
         count?.let { add(summaryMuted(it.toString()), BorderLayout.EAST) }
     })
 }
