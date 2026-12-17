@@ -8,9 +8,6 @@ import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import javax.swing.*
 
 /** Shared visual structure for private, AI-assisted, and published review comments. */
@@ -109,9 +106,7 @@ internal open class ReviewCommentCard(
         val HUMAN_DRAFT_ACCENT = ProStackedColors.humanDraftAccent
         val AI_ASSESSMENT_BACKGROUND = ProStackedColors.aiAssessmentBackground
         fun location(anchor: LineAnchor) = if (anchor.startLine == anchor.endLine) "line ${anchor.endLine}" else "lines ${anchor.startLine}–${anchor.endLine}"
-        fun timestamp(value: String): String = runCatching {
-            DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
-        }.getOrDefault(value)
+        fun timestamp(value: String): String = friendlyDate(value)
     }
 }
 

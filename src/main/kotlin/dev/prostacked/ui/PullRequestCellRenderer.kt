@@ -83,6 +83,9 @@ internal fun createdMillis(value: String?): Long? = value?.takeIf(String::isNotB
 internal fun relativeDate(millis: Long, now: Long = System.currentTimeMillis()): String =
     DateFormatUtil.formatBetweenDates(millis, now)
 
+/** Relative date for GitHub timestamps (also date-only values); unparseable input is shown as-is. */
+internal fun friendlyDate(value: String?): String = createdMillis(value)?.let { relativeDate(it) } ?: value.orEmpty()
+
 internal fun exactDate(millis: Long): String = java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT)
     .format(Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()))
 

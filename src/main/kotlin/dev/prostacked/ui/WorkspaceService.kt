@@ -1210,7 +1210,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (state.busy || state.offline) return
         val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
         if (current.id in state.activeFixThreads) return
-        if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in Rider's Changes view."); return }
+        if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in the Commit tool window."); return }
         saveWorkspaceDocuments()
         val fixAccount = state.account
         val terminalProvider = selection.provider

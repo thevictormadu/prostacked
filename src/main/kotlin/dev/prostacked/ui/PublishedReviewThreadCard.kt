@@ -82,7 +82,7 @@ internal class PublishedReviewThreadCard(
                     action(if (presentation.analyzing) "Analyzing…" else "Analyze", sparkle = ProStackedIcons.FeedbackAi, running = presentation.analyzing,
                         description = "Assess this published conversation with AI.", run = analyze),
                     action(if (presentation.fixing) "Fix in terminal…" else "Fix", sparkle = ProStackedIcons.FeedbackAi, running = presentation.fixing, enabled = !presentation.fixing,
-                        description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in Rider’s Changes view.", run = fix),
+                        description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in the Commit tool window.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,
                         description = if (canResolve) "${if (thread.resolved) "Reopen" else "Resolve"} this conversation on GitHub. Draft replies are not published."

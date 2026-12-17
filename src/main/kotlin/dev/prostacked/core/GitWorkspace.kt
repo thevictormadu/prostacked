@@ -10,7 +10,7 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
     fun branch(): String = git("symbolic-ref", "--quiet", "HEAD").removePrefix("refs/heads/")
     fun head(): String = git("rev-parse", "HEAD")
     fun dirty(): Boolean = git("status", "--porcelain=v1", "--untracked-files=normal").isNotBlank()
-    fun ensureClean() { check(!dirty()) { "Your checkout has local changes. Commit or shelve them in Rider, then retry. No files were discarded." } }
+    fun ensureClean() { check(!dirty()) { "Your checkout has local changes. Commit or shelve them in the IDE, then retry. No files were discarded." } }
     fun ensureBranch(pr: PullRequest) { check(branch() == pr.head) { "Checkout changed. Check out the PR branch to continue this local action." } }
     fun requirePublishedCheckout(pr: PullRequest) {
         check(branch() == pr.head && head() == pr.headSha) {
