@@ -2,7 +2,8 @@ package dev.prostacked.settings
 
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBIntSpinner
-import com.intellij.openapi.ui.panel.ComponentPanelBuilder
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
@@ -42,8 +43,9 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         add(FormBuilder.createFormBuilder().addLabeledComponent("Provider:", selector).panel, BorderLayout.NORTH)
         AiProvider.entries.forEach { value ->
             val fields = inputs.getValue(value)
-            val note = ComponentPanelBuilder.createCommentComponent("${value.label}: leave blank to discover <code>${value.executable}</code>. " +
-                "Enter an executable path, without quotes or command arguments. Sign in with <code>${value.executable} login</code> in a terminal.", true)
+            val note = JBLabel("<html>${value.label}: leave blank to discover <code>${value.executable}</code>. " +
+                "Enter an executable path, without quotes or command arguments. Sign in with <code>${value.executable} login</code> in a terminal.</html>").apply {
+                componentStyle = UIUtil.ComponentStyle.SMALL; fontColor = UIUtil.FontColor.BRIGHTER; setAllowAutoWrapping(true) }
             cards.add(FormBuilder.createFormBuilder()
                 .addLabeledComponent("Executable:", fields.executable)
                 .addComponentToRightColumn(note, 0)
