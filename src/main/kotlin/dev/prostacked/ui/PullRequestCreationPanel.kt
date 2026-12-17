@@ -319,12 +319,15 @@ internal class PullRequestCreationPanel(
             }
     }
     private fun branches(anchor: JComponent, isHead: Boolean) {
+        popup?.cancel()
         val choices = (if (isHead) options?.heads else options?.bases).orEmpty()
-        picker(anchor, if (isHead) "Head branch" else "Base branch", choices.map { CreationOption(it.ref, it.name) }, emptySet(), false) { selected ->
-            val branch = choices.firstOrNull { "item:${it.ref}" in selected } ?: return@picker
-            if (isHead && !selectHead(branch.name)) return@picker
+        val step = branchPopupStep(if (isHead) "Head branch" else "Base branch", choices, if (isHead) head else base) { branch ->
+            if (isHead && !selectHead(branch.name)) return@branchPopupStep
             if (isHead) head = branch else base = branch
             loadPreview()
+        }
+        popup = JBPopupFactory.getInstance().createListPopup(step).also {
+            Disposer.register(service.project, it); it.showUnderneathOf(anchor)
         }
     }
     private fun metadata(anchor: JComponent, name: String, choices: List<CreationOption>, chosen: MutableSet<String>) {
@@ -435,3 +438,13 @@ internal object SingleLineFilter : javax.swing.text.DocumentFilter() {
     override fun replace(fb: FilterBypass, offset: Int, length: Int, text: String?, attrs: javax.swing.text.AttributeSet?) =
         super.replace(fb, offset, length, flat(text), attrs)
 }
+
+/** Native list popup for branch choice: hover, speed-search filtering and keyboard navigation come from the platform. */
+internal fun branchPopupStep(title: String, choices: List<CreationBranch>, current: CreationBranch?, chosen: (CreationBranch) -> Unit) =
+    object : com.intellij.openapi.ui.popup.util.BaseListPopupStep<CreationBranch>(title, choices) {
+        override fun getTextFor(value: CreationBranch) = value.name
+        override fun getIconFor(value: CreationBranch): Icon = AllIcons.Vcs.Branch
+        override fun isSpeedSearchEnabled() = true
+        override fun getDefaultOptionIndex() = choices.indexOfFirst { it.ref == current?.ref }.coerceAtLeast(0)
+        override fun onChosen(selectedValue: CreationBranch, finalChoice: Boolean) = doFinalStep { chosen(selectedValue) }
+    }

@@ -37,7 +37,7 @@ internal class CreationPickerPanel(options: List<CreationOption>, selected: Set<
                 option.color?.let { hex -> runCatching { Color.decode("#$hex") }.getOrNull() }?.let { color ->
                     add(JPanel().apply { background = color; preferredSize = JBUI.size(12, 12) }, BorderLayout.EAST)
                 }
-                toolTipText = option.description.ifBlank { option.label }
+                toolTipText = option.description.ifBlank { null }
             }
         }
     }
@@ -55,6 +55,13 @@ internal class CreationPickerPanel(options: List<CreationOption>, selected: Set<
             override fun mouseClicked(e: MouseEvent) {
                 val index = list.locationToIndex(e.point)
                 if (SwingUtilities.isLeftMouseButton(e) && index >= 0 && list.getCellBounds(index, index).contains(e.point)) toggle(index)
+            }
+        })
+        // Like platform list popups, the highlighted row follows the mouse.
+        list.addMouseMotionListener(object : MouseAdapter() {
+            override fun mouseMoved(e: MouseEvent) {
+                val index = list.locationToIndex(e.point)
+                if (index >= 0 && list.getCellBounds(index, index).contains(e.point) && index != list.selectedIndex) list.selectedIndex = index
             }
         })
         for (component in listOf(list, search.textEditor)) {

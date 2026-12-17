@@ -30,4 +30,18 @@ class CreationPickerPanelTest {
             assertEquals(setOf("item:refs/heads/feature/api"), chosen); assertTrue(closed)
         }
     }
+    @Test fun `branch popup preselects the current branch and filters by name`() {
+        val main = dev.prostacked.core.CreationBranch("main", "refs/heads/main", true)
+        val api = dev.prostacked.core.CreationBranch("feature/api", "refs/heads/feature/api", true)
+        var chosen: dev.prostacked.core.CreationBranch? = null
+        val step = branchPopupStep("Head branch", listOf(main, api), api) { chosen = it }
+        assertEquals("Head branch", step.title)
+        assertEquals(1, step.defaultOptionIndex)
+        assertEquals("feature/api", step.getTextFor(api))
+        assertTrue(step.isSpeedSearchEnabled)
+        assertEquals(0, branchPopupStep("Base branch", listOf(main, api), null) {}.defaultOptionIndex)
+        step.onChosen(api, true)
+        step.finalRunnable?.run()
+        assertEquals(api, chosen)
+    }
 }
