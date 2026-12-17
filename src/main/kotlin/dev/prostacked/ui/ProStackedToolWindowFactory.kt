@@ -113,9 +113,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
     }
     private val statusLabels = mutableListOf<JBLabel>()
     private val cancelButtons = mutableListOf<JButton>()
-    val pullRequestsPanel = JPanel(CardLayout())
-    private val prBrowserPanel = JPanel(BorderLayout())
-    private val prCreationPanel = PullRequestCreationPanel(service)
+    val pullRequestsPanel = JPanel(BorderLayout())
     private val lists = JPanel(CardLayout())
     private var stackStatus: String? = null
     private var currentStackOnly = false
@@ -188,13 +186,11 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             emptyText.text = "Loading pull requests…"
             accessibleContext.accessibleName = "Pull requests"
         }
-        prBrowserPanel.add(top, BorderLayout.NORTH)
+        pullRequestsPanel.add(top, BorderLayout.NORTH)
         lists.add(listScrollPane(prList), "prs")
         lists.add(listScrollPane(stackList), "stacks")
-        prBrowserPanel.add(lists)
-        prBrowserPanel.add(statusBar(), BorderLayout.SOUTH)
-        pullRequestsPanel.add(prBrowserPanel, "list")
-        pullRequestsPanel.add(prCreationPanel, "create")
+        pullRequestsPanel.add(lists)
+        pullRequestsPanel.add(statusBar(), BorderLayout.SOUTH)
         stackList.cellRenderer = StackListRenderer({ service.state.pulls }, { service.state.stackDetails }) { service.state.branch }
         stackList.fixedCellWidth = 0
         stackList.selectionMode = ListSelectionModel.SINGLE_SELECTION
@@ -282,7 +278,6 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             override fun actionPerformed(e: java.awt.event.ActionEvent) { stackList.selectedValue?.let(service::openStack) }
         })
         unsubscribe = service.listen { state ->
-            (pullRequestsPanel.layout as CardLayout).show(pullRequestsPanel, if (state.creatingPr) "create" else "list")
             createPr.isEnabled = !state.busy && state.repository != null
             cancelButtons.forEach { it.isVisible = state.busy }
             statusLabels.forEach {
@@ -323,7 +318,10 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             val active = service.tabs?.active() ?: service
             active.clearPickerCaches()
             if (service.state.repository == null) connectProject()
-            else active.refresh(filters.needsClosedPullRequests, includeStacks = true)
+            else {
+                active.refresh(filters.needsClosedPullRequests, includeStacks = true)
+                if (active === service) service.tabs?.refreshVisibleChecks()
+            }
         }
     }
 
@@ -519,7 +517,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         stackList.repaint()
         pullRequestsPanel.revalidate()
     }
-    override fun dispose() { automaticRefresh.dispose(); prCreationPanel.dispose(); unsubscribe() }
+    override fun dispose() { automaticRefresh.dispose(); unsubscribe() }
 }
 
 /** Blend with the current theme instead of painting translucent renderer backgrounds. */

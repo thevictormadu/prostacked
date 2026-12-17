@@ -15,6 +15,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
     private var initialized = false
     private val unsubscribe: () -> Unit
     init { unsubscribe = service.listen(::render) }
+    private val stopWatching = service.tabs?.watchReviewEditor(service, this)
     private fun render(state: WorkspaceState) {
         generalComments.update(state)
         state.discussionDraft?.takeIf { state.snapshotFor(tab.key) != null }?.let { id ->
@@ -63,7 +64,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
                 else service.task("Loading job log", { _ -> service.github().jobLog(check.url) }) { showText(service.project, check.name, it) }
             }
         }, demo = service.demo, hasConflicts = s.pr.hasConflicts)
-    override fun dispose() { unsubscribe() }
+    override fun dispose() { stopWatching?.invoke(); unsubscribe() }
 }
 internal fun markdownView(markdown: String) = JEditorPane("text/html", "").apply {
     isEditable = false; isOpaque = false; border = JBUI.Borders.empty(8, 0)

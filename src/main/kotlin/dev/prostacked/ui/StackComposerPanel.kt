@@ -16,6 +16,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
                                   private val excluded: Set<String> = emptySet(), private val singleLayer: Boolean = false,
                                   private val existingStack: dev.prostacked.core.PrStack? = null, service: WorkspaceService? = null) : JPanel(BorderLayout(0, JBUI.scale(10))) {
     val base = JComboBox(branches.toTypedArray()).apply { selectedItem = defaultBase; isEnabled = !singleLayer }
+    private val initialBase = base.selectedItem as? String ?: ""
     val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search branches or type a new branch name" }
     private var counts = emptyMap<String, dev.prostacked.core.StackLayerCounts>()
     private val metrics = service?.let { StackPreviewCounts(this, it, existingStack) { result -> counts = result; layers.repaint() } }
@@ -43,6 +44,8 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
     }
     val plan get() = layerModel.elements().toList()
     val baseBranch get() = base.selectedItem as? String ?: ""
+    fun hasUnsavedChanges() = baseBranch != initialBase || plan.isNotEmpty() || search.text.isNotBlank()
+
     init {
         border = JBUI.Borders.empty(6); preferredSize = JBUI.size(580, 440)
         add(JPanel(BorderLayout(0, JBUI.scale(10))).apply {
@@ -60,8 +63,13 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
                 add(moveUp); add(moveDown); add(removeLayer)
             }, BorderLayout.SOUTH)
         }
-        // Equal columns with a theme-neutral gutter; no Swing split-pane handle or painted divider.
-        add(JPanel(java.awt.GridLayout(1, 2, JBUI.scale(12), 0)).apply {
+        // Stack the lists vertically when the tool window is too narrow for two columns.
+        add(object : JPanel(java.awt.GridLayout(1, 2, JBUI.scale(12), JBUI.scale(10))) {
+            override fun doLayout() {
+                (layout as java.awt.GridLayout).rows = if (!singleLayer && width < JBUI.scale(540)) 2 else 1
+                super.doLayout()
+            }
+        }.apply {
             isOpaque = false
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 add(JBLabel("Local branches"), BorderLayout.NORTH)
@@ -69,8 +77,9 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             })
             add(chosen)
         })
-        add(column(error, JBLabel(if (singleLayer) "Adds a layer above the stack's top branch and checks it out."
-            else "New names create branches. Creating the stack checks out its top layer."), commandFooter), BorderLayout.SOUTH)
+        val hint = if (singleLayer) JBLabel("Adds a layer above the stack's top branch and checks it out.")
+            else JBLabel("Creation checks out the top layer.").apply { border = JBUI.Borders.emptyBottom(6) }
+        add(column(error, hint, commandFooter), BorderLayout.SOUTH)
         available.selectionMode = ListSelectionModel.SINGLE_SELECTION
         available.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) available.selectedValue?.let(::addChoice) }

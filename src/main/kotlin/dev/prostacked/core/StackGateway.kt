@@ -47,7 +47,20 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
     }
     fun create(base: String, branches: List<String>, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
         git.ensureClean(); validateStackPlan(git, base, branches); cancel.check()
-        if (git.branch() != base) git.git("switch", "--", base)
+        val current = git.branch()
+        val otherCheckouts = git.worktrees().filterNot { sameWorktreePath(it.path, repo.root) }
+        otherCheckouts.firstOrNull { it.branch in branches }?.let {
+            error("${it.branch} is checked out in another worktree at ${it.path}. Free that layer before creating the stack.")
+        }
+        // gh stack init rejects a detached HEAD or a checkout belonging to another stack.
+        // It can adopt the first layer directly while --base names the occupied trunk.
+        if (otherCheckouts.any { it.branch == base }) {
+            val first = branches.first()
+            if (current != first) {
+                if (first in git.branches()) git.git("switch", "--", first)
+                else git.git("switch", "--no-track", "-c", first, "refs/heads/$base")
+            }
+        } else if (current != base) git.git("switch", "--", base)
         val command = listOf("gh", "stack", "init", "--base", base) + branches
         progress(displayStackCommand(command))
         runner.run(repo.root, command, cancellation = cancel, onLine = progress).checkedStackOutput("Create local stack")

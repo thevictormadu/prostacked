@@ -9,6 +9,46 @@ class WorkspaceTabsTest {
     private val home = DemoData.state(Path.of("/work/review"))
     private val pr = home.pulls.first()
 
+    @Test fun `creation tabs are temporary and keyed by head until publication`() {
+        val target = WorkspaceTarget(creationHead = pr.head)
+        assertEquals("New PR", target.title)
+        assertFalse(target.restorable)
+        assertEquals(target, WorkspaceTarget(creationHead = pr.head))
+        assertNotEquals(target, WorkspaceTarget(creationHead = "other"))
+        val published = WorkspaceTarget(pr = pr.number)
+        assertNotEquals(target, published)
+        assertTrue(published.restorable)
+        assertEquals("PR #${pr.number}", published.title)
+        assertTrue(WorkspaceTarget.of(home.stacks.first()).restorable)
+    }
+
+    @Test fun `new stack is a single temporary target distinct from local and published stacks`() {
+        val form = WorkspaceTarget(newStack = true)
+        assertEquals("New Stack", form.title)
+        assertEquals(form, WorkspaceTarget(newStack = true))
+        assertFalse(form.restorable)
+        assertNotEquals(form, WorkspaceTarget(creationHead = "main"))
+        val stack = PrStack(null, "main", listOf(StackLayer("bottom", null), StackLayer("top", null)))
+        val local = WorkspaceTarget.of(stack)
+        assertNotEquals(form, local)
+        assertEquals("Stack · top", local.title)
+        assertTrue(local.restorable)
+        val published = stack.copy(number = 360)
+        assertTrue(sameStack(stack, published))
+        assertEquals("Stack #360", WorkspaceTarget.of(published).title)
+    }
+
+    @Test fun `publishing a draft updates the inbox once without replacing other reviews`() {
+        val created = pr.copy(number = 999, draft = true)
+        val form = home.tabInitialState()
+        val after = form.withCreatedPull(created)
+        val inbox = home.withRepositoryChanges(form, after)
+        assertEquals(listOf(created) + home.pulls, inbox.pulls)
+        assertEquals(inbox, inbox.withCreatedPull(created))
+        val other = home.tabInitialState().copy(snapshot = DemoData.snapshot(pr), discussionDraft = "in progress")
+        assertEquals(other.copy(pulls = inbox.pulls), other.withRepositoryChanges(home, inbox))
+    }
+
     @Test fun `background completions keep the destination review and draft private`() {
         val reviewing = home.tabInitialState().copy(snapshot = DemoData.snapshot(pr), busy = true,
             aiReviewRunning = true, selectedDiffPath = "one", discussionDraft = "first")

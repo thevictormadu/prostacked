@@ -31,13 +31,17 @@ internal fun WorkspaceState.tabScope(): String? = repository?.let {
     ReviewSession(it.root.toString(), it.slug, account, 0).storageKey
 }
 
-internal data class WorkspaceTarget(val pr: Int? = null, val stack: Int? = null, val local: List<String>? = null) {
+internal data class WorkspaceTarget(val pr: Int? = null, val stack: Int? = null, val local: List<String>? = null,
+                                    val creationHead: String? = null, val newStack: Boolean = false) {
     companion object {
         fun of(stack: PrStack) = stack.number?.let { WorkspaceTarget(stack = it) }
             ?: WorkspaceTarget(local = listOf(stack.base) + stack.layers.map { it.branch })
     }
     fun resolve(stacks: List<PrStack>) = stacks.firstOrNull { of(it) == this }
+    val restorable get() = creationHead == null && !newStack
     val title get() = when {
+        newStack -> "New Stack"
+        creationHead != null -> "New PR"
         pr != null -> "PR #$pr"
         stack != null -> "Stack #$stack"
         else -> "Stack · ${local?.lastOrNull().orEmpty()}"
@@ -92,8 +96,17 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
     private fun save() {
         if (disposed || restoring || home.project.isDisposed) return
         val name = key ?: return
-        val tabs = manager.contents.mapNotNull { content -> entries[content]?.let { SavedTab(it.target, content.isPinned) } }
+        val tabs = manager.contents.mapNotNull { content ->
+            entries[content]?.target?.takeIf { it.restorable }?.let { SavedTab(it, content.isPinned) }
+        }
         preferences.setValue(name, json.toJson(tabs))
+    }
+
+    fun watchReviewEditor(owner: WorkspaceService, editor: JComponent): (() -> Unit)? =
+        entries.values.firstOrNull { it.session === owner }?.watchEditor(editor)
+
+    fun refreshVisibleChecks() {
+        entries.values.forEach { it.refreshChecks() }
     }
 
     fun active() = entries[manager.selectedContent]?.session ?: home
@@ -114,6 +127,8 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         manager.removeContent(content, true)
     }
 
+    private fun find(target: WorkspaceTarget) = entries.values.firstOrNull { it.target == target }
+
     private fun add(target: WorkspaceTarget, pinned: Boolean = false): Entry {
         val entry = Entry(target)
         entries[entry.content] = entry
@@ -123,9 +138,18 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         return entry
     }
 
+    fun openCreation() = openForm(WorkspaceTarget(creationHead = home.state.branch))
+
+    fun openStackCreation() = openForm(WorkspaceTarget(newStack = true))
+
+    private fun openForm(target: WorkspaceTarget) {
+        val entry = find(target) ?: add(target)
+        entry.show()
+    }
+
     fun openReview(pr: PullRequest, origin: PrStack? = null) {
         val target = WorkspaceTarget(pr = pr.number)
-        val entry = entries.values.firstOrNull { it.target == target } ?: add(target)
+        val entry = find(target) ?: add(target)
         entry.content.description = pr.title
         entry.pr = pr
         entry.origin = origin
@@ -134,7 +158,7 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
 
     fun openStack(stack: PrStack, branch: String?, source: WorkspaceService, resolve: Boolean = false) {
         val target = WorkspaceTarget.of(stack)
-        val entry = entries.values.firstOrNull { it.target == target }
+        val entry = find(target)
             ?: entries.values.firstOrNull { it.session === source && source.state.stack == stack }
             ?: add(target)
         entry.stack = stack
@@ -154,10 +178,14 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
 
     override fun contentRemoveQuery(event: ContentManagerEvent) {
         if (disposed || restoring || home.project.isDisposed) return
-        val state = entries[event.content]?.session?.state ?: return
+        val entry = entries[event.content] ?: return
+        val state = entry.session?.state ?: return
         if ((state.busy && state.openingPr == null) || state.activeFixThreads.isNotEmpty()) {
             event.consume()
-            entries[event.content]?.session?.message("Wait for the operation to finish or cancel it before closing this tab.")
+            entry.session?.message("Wait for the operation to finish or cancel it before closing this tab.")
+        } else if (entry.hasUnsavedForm() && !confirm(home.project, "Discard ${entry.target.title} changes?",
+                "Closing this tab will discard your unsaved changes.", "Discard")) {
+            event.consume()
         }
     }
 
@@ -181,6 +209,49 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         private var view: Disposable? = null
         private var refresh: VisibleWorkspaceRefresh? = null
 
+        fun refreshChecks() {
+            if (session?.state?.showChecks == true && !panel.isShowing) refresh?.refreshNow()
+        }
+
+        fun watchEditor(editor: JComponent) = refresh?.watchEditor(editor)
+
+        fun hasUnsavedForm() = when (val form = view) {
+            is PullRequestCreationPanel -> form.hasUnsavedChanges()
+            is StackCreationPanel -> form.hasUnsavedChanges()
+            else -> false
+        }
+
+        private fun selectHead(name: String): Boolean {
+            val next = WorkspaceTarget(creationHead = name)
+            val existing = find(next)?.takeUnless { it === this }
+            if (existing != null) {
+                existing.show()
+                return false
+            }
+            target = next
+            content.description = "New pull request · $name"
+            return true
+        }
+
+        private fun created(next: WorkspaceTarget, description: String) {
+            val existing = find(next)
+            view?.let { Disposer.dispose(it) }
+            view = null
+            if (existing != null) {
+                existing.show()
+                manager.removeContent(content, true)
+            } else {
+                target = next
+                content.displayName = next.title
+                content.description = description
+                content.isPinnable = true
+                save()
+                panel.removeAll()
+                showDetails(requireNotNull(session))
+                show()
+            }
+        }
+
         fun resolveStack() {
             (view as? StackOverviewPanel)?.requestResolution()
         }
@@ -200,6 +271,43 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
             panel.removeAll()
             val service = WorkspaceService(home.project, home)
             session = service
+            service.listen { state ->
+                content.icon = if (state.busy || state.activeFixThreads.isNotEmpty()) AnimatedIcon.Default.INSTANCE else null
+                state.stack?.let {
+                    val updated = WorkspaceTarget.of(it)
+                    if (target != updated) {
+                        target = updated
+                        content.displayName = updated.title
+                        save()
+                    }
+                    content.description = it.toString()
+                }
+            }
+            if (!target.restorable) {
+                content.isPinnable = false
+                val form = if (target.newStack) {
+                    StackCreationPanel(service) { result ->
+                        stack = result
+                        created(WorkspaceTarget.of(result), result.toString())
+                    }
+                } else {
+                    val head = requireNotNull(target.creationHead)
+                    content.description = "New pull request · $head"
+                    PullRequestCreationPanel(service, head, ::selectHead) { result ->
+                        pr = result
+                        created(WorkspaceTarget(pr = result.number), result.title)
+                    }
+                }
+                view = form
+                panel.add(form)
+                panel.revalidate()
+                panel.repaint()
+                return
+            }
+            showDetails(service)
+        }
+
+        private fun showDetails(service: WorkspaceService) {
             val number = target.pr
             if (number != null) {
                 val cards = JPanel(CardLayout())
@@ -247,24 +355,15 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
                 panel.add(details)
                 service.loadStack(current, branch)
             }
-            service.listen { state ->
-                content.icon = if (state.busy || state.activeFixThreads.isNotEmpty()) AnimatedIcon.Default.INSTANCE else null
-                state.stack?.let {
-                    val updated = WorkspaceTarget.of(it)
-                    if (target != updated) {
-                        target = updated
-                        content.displayName = updated.title
-                        save()
-                    }
-                    content.description = it.toString()
-                }
-            }
             refresh = VisibleWorkspaceRefresh(listOf(panel), schedule = schedule,
                 eligible = { !service.demo && !service.state.busy && !service.state.offline &&
                     (number == null || service.state.snapshot != null) },
-                refresh = { service.refreshInBackground(home.state.pulls.any { it.state != "open" }, number != null, number == null) {
-                    panel.isShowing && session === service
-                } }, cancel = service::cancelBackgroundRefresh)
+                refresh = {
+                    service.refreshInBackground(home.state.pulls.any { it.state != "open" }, number != null, number == null,
+                        checksOnly = number != null && !panel.isShowing && service.state.showChecks) {
+                        session === service && (panel.isShowing || refresh?.isVisible() == true)
+                    }
+                }, cancel = service::cancelBackgroundRefresh)
             panel.revalidate()
             panel.repaint()
         }

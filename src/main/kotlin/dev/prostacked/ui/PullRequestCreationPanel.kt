@@ -22,8 +22,19 @@ import javax.swing.event.DocumentEvent
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 
-internal class PullRequestCreationPanel(private val service: WorkspaceService) : JPanel(CardLayout()), Disposable {
-    private var repository: Repository? = null
+internal data class CreationFormState(
+    val base: String?, val head: String?, val title: String, val body: String,
+    val reviewers: Set<String>, val assignees: Set<String>, val labels: Set<String>,
+)
+
+internal class PullRequestCreationPanel(
+    private val service: WorkspaceService,
+    private val initialHead: String,
+    private val selectHead: (String) -> Boolean,
+    private val created: (PullRequest) -> Unit,
+) : JPanel(CardLayout()), Disposable {
+    private val repository = requireNotNull(service.state.repository)
+    private var initial: CreationFormState? = null
     private var options: PullCreationOptions? = null
     private var preview: PullCreationPreview? = null
     private var existingPull: PullRequest? = null
@@ -33,12 +44,8 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private var base: CreationBranch? = null
     private var head: CreationBranch? = null
     private var disposed = false
-    private var scheduled = false
     private val loading = PrOpeningPanel(
-        back = {
-            if (service.state.busy) service.cancel()
-            service.backToPullRequests()
-        },
+        back = null,
         cancel = service::cancel,
         retry = ::loadOptions,
     )
@@ -52,14 +59,13 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
     private val reviewers = mutableSetOf<String>()
     private val assignees = mutableSetOf<String>()
     private val labels = mutableSetOf<String>()
-    private val back = backButton("Back to PR list", service::backToPullRequests)
     private val baseLink = ActionLink("Choose base ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, false) } }
     private val headLink = ActionLink("Choose head ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, true) } }
     private val existingPullLink = ActionLink("").apply {
         autoHideOnDisable = false; isVisible = false
         addActionListener {
             existingPull?.takeIf { !service.state.busy }?.let { pr ->
-                service.backToPullRequests(); service.openReview(pr)
+                service.openReview(pr)
             }
         }
     }
@@ -77,7 +83,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         addActionListener { showCommits() }
     }
     private val commitSubject = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
-    private val files = changedFilesTree(service.project, { repository?.root }).apply { isRootVisible = false }
+    private val files = changedFilesTree(service.project, { repository.root }).apply { isRootVisible = false }
     private val title = JBTextField().apply {
         emptyText.text = "Pull request title"; accessibleContext.accessibleName = "Pull request title"
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
@@ -88,7 +94,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
         emptyText.text = "Description"; accessibleContext.accessibleName = "Pull request description"
     }
-    private val generate = JButton(ProStackedIcons.GenerateAi).apply {
+    private val generate = JButton(ProStackedIcons.FeedbackAi).apply {
         toolTipText = "Generate a description with your selected AI provider"; accessibleContext.accessibleName = "Generate PR description"
         isOpaque = false; isContentAreaFilled = false; isBorderPainted = false
         margin = JBUI.emptyInsets(); border = JBUI.Borders.empty(4)
@@ -124,7 +130,6 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         add(editor, "form")
         editor.add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             isOpaque = false; border = JBUI.Borders.emptyBottom(10)
-            add(backNavigationRow(back))
             add(JBLabel("New Pull Request").apply { font = font.deriveFont(Font.BOLD) })
             add(CreationBranchRow(baseLink, headLink))
             add(existingPullWarning)
@@ -183,32 +188,25 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         })
         files.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "previewFile")
         files.actionMap.put("previewFile", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) = openFile() })
-        unsubscribe = service.listen { state ->
-            if (state.creatingPr && !disposed) {
-                if (repository != state.repository) { reset(); repository = state.repository }
-                if (!state.busy && !scheduled) {
-                    scheduled = true
-                    showLoading()
-                    SwingUtilities.invokeLater {
-                        if (!disposed && service.state.creatingPr) {
-                            if (service.state.busy) scheduled = false else loadOptions()
-                        }
-                    }
-                }
-                refreshControls()
-            } else scheduled = false
-        }
+        unsubscribe = service.listen { if (!disposed) refreshControls() }
+        showLoading()
+        SwingUtilities.invokeLater { if (!disposed) loadOptions() }
     }
+
+    private fun formState() = CreationFormState(base?.name, head?.name, title.text, description.text,
+        reviewers.toSet(), assignees.toSet(), labels.toSet())
+
+    fun hasUnsavedChanges() = initial?.let { it != formState() } == true
+
     private fun metadataRow(label: String, link: ActionLink) = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
         add(JBLabel(label).apply { preferredSize = JBUI.size(75, preferredSize.height); foreground = UIUtil.getContextHelpForeground() }, BorderLayout.WEST)
         add(link.apply { icon = AllIcons.Actions.Edit; horizontalAlignment = SwingConstants.LEFT })
     }
-    private fun current(repo: Repository) = !disposed && service.state.creatingPr && service.state.repository == repo
+    private fun current(repo: Repository) = !disposed && service.state.repository == repo
     private fun loadOptions() {
-        val repo = repository ?: return
+        val repo = repository
         if (service.state.busy) return
-        scheduled = true
         showLoading()
         duplicateChecked = false; existingPull = null
         val account = service.state.account
@@ -220,13 +218,19 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             if (!current(repo)) return@task
             options = result
             base = result.bases.firstOrNull { it.name == base?.name } ?: result.bases.firstOrNull { it.name == result.defaultBase } ?: result.bases.firstOrNull()
-            head = result.heads.firstOrNull { it.name == head?.name } ?: result.heads.firstOrNull { it.name == service.state.branch } ?: result.heads.firstOrNull { it.name != base?.name }
-            if (title.text.isBlank()) title.text = head?.name?.substringAfterLast('/')?.replace('-', ' ').orEmpty()
+            val requested = head?.name ?: initialHead
+            val candidate = result.heads.firstOrNull { it.name == requested }
+                ?: result.heads.firstOrNull { it.name != base?.name }
+            head = candidate?.takeIf { selectHead(it.name) }
+            if (initial == null) {
+                title.text = head?.name?.substringAfterLast('/')?.replace('-', ' ').orEmpty()
+                initial = formState()
+            }
             loadPreview()
         }
     }
     private fun loadPreview() {
-        val repo = repository ?: return
+        val repo = repository
         val b = base; val h = head
         preview = null; displayed = null; lastPreviewedPath = null
         existingPull = null; duplicateChecked = false
@@ -268,11 +272,11 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         commits.isEnabled = !busy && preview != null
         commitSubject.text = selected?.subject.orEmpty(); commitSubject.toolTipText = selected?.subject; commitSubject.isVisible = selected != null
         for (control in listOf(baseLink, headLink, reviewerLink, assigneeLink, labelLink)) control.isEnabled = !busy && options != null
-        back.isEnabled = !busy; retry.isEnabled = !busy
+        retry.isEnabled = !busy
         title.isEditable = !busy; description.isEditable = !busy
         progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
-        generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.GenerateAi
+        generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.FeedbackAi
         val request = request()
         val problem = request?.let { runCatching { it.validate() }.exceptionOrNull()?.message }
         existingPullLink.text = existingPull?.let { "#${it.number}" }.orEmpty()
@@ -316,6 +320,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         val choices = (if (isHead) options?.heads else options?.bases).orEmpty()
         picker(anchor, if (isHead) "Head branch" else "Base branch", choices.map { CreationOption(it.ref, it.name) }, emptySet(), false) { selected ->
             val branch = choices.firstOrNull { "item:${it.ref}" in selected } ?: return@picker
+            if (isHead && !selectHead(branch.name)) return@picker
             if (isHead) head = branch else base = branch
             loadPreview()
         }
@@ -330,16 +335,16 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             options?.labels.orEmpty().filter { it.selectionKey() in labels }.map { it.id })
     }
     private fun create(asDraft: Boolean) {
-        val repo = repository ?: return; val request = request(asDraft) ?: return
+        val repo = repository; val request = request(asDraft) ?: return
         if (!create.isEnabled) return
-        service.createPullRequest(repo, request, ::reset) { existing ->
+        service.createPullRequest(repo, request, created) { existing ->
             if (current(repo) && head?.name == request.preview.head.name && base?.name == request.preview.base.name) {
                 existingPull = existing; duplicateChecked = true; refreshControls()
             }
         }
     }
     private fun generateDescription() {
-        val repo = repository ?: return; val comparison = preview ?: return
+        val repo = repository; val comparison = preview ?: return
         if (description.text.isNotBlank() && !confirm(service.project, "Generate description", "Replace the current description with an AI-generated draft?", "Generate")) return
         val tools = ProStackedToolSettings.get().state
         val provider = tools.provider; val aiOptions = tools.options().copy()
@@ -358,7 +363,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             .show(service.project, commits)
     }
     private fun selectCommit(commit: CreationCommit?) {
-        val repo = repository ?: return; val comparison = preview ?: return
+        val repo = repository; val comparison = preview ?: return
         if (service.state.busy) return
         if (commit == null) { showComparison(comparison.allChanges()); return }
         service.task("Loading commit ${commit.shortSha}", { token ->
@@ -392,7 +397,7 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
         openFile(file)
     }
     private fun openFile(file: ChangedFile) {
-        val repo = repository ?: return; val comparison = displayed ?: return; val full = preview ?: return
+        val repo = repository; val comparison = displayed ?: return; val full = preview ?: return
         if (service.state.busy) return
         service.task("Loading comparison diff", { token ->
             if (service.demo) "// Before\n" to "// ${file.path}\n// Proposed change\n"
@@ -408,11 +413,6 @@ internal class PullRequestCreationPanel(private val service: WorkspaceService) :
             request.putUserData(com.intellij.diff.util.DiffUserDataKeys.FORCE_READ_ONLY, true)
             com.intellij.diff.DiffManager.getInstance().showDiff(service.project, request)
         }
-    }
-    private fun reset() {
-        existingPull = null; duplicateChecked = false
-        options = null; preview = null; displayed = null; lastPreviewedPath = null; base = null; head = null; scheduled = false
-        title.text = ""; description.text = ""; reviewers.clear(); assignees.clear(); labels.clear()
     }
     override fun dispose() { disposed = true; popup?.cancel(); unsubscribe() }
 }

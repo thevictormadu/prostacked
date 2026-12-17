@@ -32,7 +32,7 @@ internal data class WorkspaceState(
     val worktrees: List<PrWorktree> = emptyList(),
     val branch: String = "", val busy: Boolean = false, val message: String = "Choose a repository, then refresh.",
     val assessments: Map<String, Assessment> = emptyMap(), val revision: Int = 0, val offline: Boolean = false,
-    val showChecks: Boolean = false, val reviewDetails: Boolean = false, val selectedDiffPath: String? = null, val creatingPr: Boolean = false,
+    val showChecks: Boolean = false, val reviewDetails: Boolean = false, val selectedDiffPath: String? = null,
     val discussionDraft: String? = null, val showDrafts: Boolean = false, val stackOrigin: PrStack? = null, val stackSelection: String? = null,
     val inspection: CommitInspection? = null,
     val reviewCommentTarget: ReviewCommentTarget? = null,
@@ -54,6 +54,9 @@ internal class WorkspaceHost(project: Project) : Disposable {
     val home = WorkspaceService(project)
     override fun dispose() = home.dispose()
 }
+
+internal fun WorkspaceState.withCreatedPull(pr: PullRequest) =
+    copy(pulls = listOf(pr) + pulls.filterNot { it.number == pr.number })
 
 internal class WorkspaceService(val project: Project, private val home: WorkspaceService? = null) : Disposable {
     var tabs: WorkspaceTabs? = home?.tabs
@@ -357,7 +360,8 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     )
 
     /** Read visible details independently so a failed request leaves the last good data in place. */
-    fun refreshInBackground(all: Boolean, reviewVisible: Boolean, stackVisible: Boolean, stillVisible: () -> Boolean) {
+    fun refreshInBackground(all: Boolean, reviewVisible: Boolean, stackVisible: Boolean,
+                            checksOnly: Boolean = false, stillVisible: () -> Boolean) {
         val before = state; val repo = before.repository ?: return
         if (demo || before.busy || before.offline || backgroundRefresh != null || !stillVisible()) return
         val token = Cancellation(); backgroundRefresh = token
@@ -369,6 +373,14 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                         runner.run(root, arguments, input, token, timeout, onLine)
                 }
                 val api = GitHubGateway(repo.root, readRunner)
+                if (checksOnly) {
+                    val old = requireNotNull(before.snapshot)
+                    val latest = api.pull(repo, old.pr.number)
+                    val review = if (old.matchesRevision(latest)) {
+                        old.copy(pr = latest.copy(baseSha = old.pr.baseSha), checks = api.checks(repo, latest))
+                    } else ReviewLoader(repo, runner, token).load(old.pr.number, latest)
+                    return@runCatching BackgroundUpdate(before.pulls.withReadiness(latest), before.stacks, review, null)
+                }
                 val pulls = runCatching { api.pulls(repo, if (all) "all" else "open") }.getOrDefault(before.pulls)
                 token.check()
                 val review = before.snapshot?.takeIf { reviewVisible }?.let { old ->
@@ -742,12 +754,8 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             else "Check out ${layer.branch} in the current working tree?"
         if (confirm(project, "Checkout branch", prompt, "Checkout here")) checkout()
     }
-    fun backToPullRequests() {
-        if (state.openingPr != null && state.busy) cancel()
-        change { it.copy(reviewDetails = false, openingPr = null, creatingPr = false) }
-    }
     fun pullCreation(repo: Repository) = PullRequestCreation(repo, runner, github(repo))
-    fun createPullRequest(repo: Repository, request: PullCreationRequest, complete: () -> Unit, onExisting: (PullRequest) -> Unit = {}) {
+    fun createPullRequest(repo: Repository, request: PullCreationRequest, complete: (PullRequest) -> Unit, onExisting: (PullRequest) -> Unit = {}) {
         if (state.repository != repo || state.busy || state.offline) return
         task("Creating pull request", { token ->
             try {
@@ -769,12 +777,13 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 message("A pull request already exists: #${result.pr.number}. Open it or select different branches.")
                 return@task
             }
-            complete()
-            change { it.copy(creatingPr = false, pulls = listOf(result.pr) + it.pulls.filterNot { old -> old.number == result.pr.number }) }
+            // Publish the returned PR immediately, even if GitHub's list endpoint still lags.
+            change { it.withCreatedPull(result.pr) }
+            if (!demo) (home ?: this).let { inbox -> inbox.loadStackMembership(inbox.state) }
             notify(if (demo) "Demo pull request created" else "Pull request #${result.pr.number} created",
                 (listOf("${repo.slug} · ${result.pr.title}") + result.warnings).joinToString("\n"),
-                if (result.warnings.isEmpty()) NotificationType.INFORMATION else NotificationType.WARNING,
-                "Open pull request") { if (state.repository == repo) openReview(result.pr) }
+                if (result.warnings.isEmpty()) NotificationType.INFORMATION else NotificationType.WARNING)
+            complete(result.pr)
         }
     }
     fun setFileViewed(tab: ReviewTabKey, path: String, viewed: Boolean) {

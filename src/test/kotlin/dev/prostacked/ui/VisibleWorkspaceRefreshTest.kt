@@ -8,6 +8,69 @@ import javax.swing.SwingUtilities
 import kotlin.test.*
 
 class VisibleWorkspaceRefreshTest {
+    @Test fun `visible checks keep the PR timer alive while the inbox is selected`() {
+        SwingUtilities.invokeAndWait {
+            var toolShowing = true
+            var polls = 0
+            var cancelled = 0
+            val schedule = RefreshSchedule()
+            val timer = VisibleWorkspaceRefresh(emptyList(), { true }, { polls++ }, { cancelled++ }, { toolShowing },
+                schedule = schedule)
+            val editor = object : JPanel() { override fun isShowing() = true }
+            val listeners = editor.hierarchyListeners.size
+            val stop = timer.watchEditor(editor)
+            assertEquals(1, polls)
+            toolShowing = false
+            timer.updateVisibility()
+            timer.tick()
+            assertEquals(2, polls)
+            assertEquals(0, cancelled)
+            schedule.interval = RefreshInterval.OFF
+            timer.tick()
+            assertEquals(2, polls)
+            timer.refreshNow()
+            assertEquals(3, polls)
+            assertFalse(timer.running)
+            schedule.interval = RefreshInterval.MINUTE
+            timer.tick()
+            assertEquals(4, polls)
+            stop()
+            timer.refreshNow()
+            assertEquals(4, polls)
+            assertFalse(timer.running)
+            assertEquals(listeners, editor.hierarchyListeners.size)
+            timer.dispose()
+        }
+    }
+
+    @Test fun `check refresh keeps inbox metadata and never applies readiness to another revision`() {
+        val pr = DemoData.state(Path.of("/tmp/demo")).pulls.first().copy(checksStatus = "PENDING", commentCount = 7)
+        val latest = pr.copy(checksStatus = "SUCCESS", commentCount = null, mergeable = "clean", reviewDecision = "APPROVED")
+        val old = DemoData.snapshot(pr).copy(publishedBaseSha = pr.baseSha)
+        assertTrue(old.matchesRevision(latest))
+        val updated = listOf(pr).withReadiness(latest).single()
+        assertEquals("SUCCESS", updated.checksStatus)
+        assertEquals(7, updated.commentCount)
+        for (other in listOf(latest.copy(headSha = "different"), latest.copy(baseSha = "different"), latest.copy(number = 999))) {
+            assertFalse(old.matchesRevision(other))
+            assertEquals(pr, listOf(pr).withReadiness(other).single())
+        }
+    }
+
+    @Test fun `concurrent inbox refresh cannot discard completed checks or roll back list data`() {
+        val state = DemoData.state(Path.of("/tmp/demo"))
+        val pr = state.pulls.first()
+        val old = DemoData.snapshot(pr).copy(publishedBaseSha = pr.baseSha, checks = listOf(CheckResult("CI", "queued", "", "")))
+        val expected = state.copy(snapshot = old, showChecks = true)
+        val current = expected.copy(pulls = listOf(pr.copy(checksStatus = "SUCCESS", commentCount = 8)))
+        val passed = old.copy(checks = listOf(CheckResult("CI", "completed", "success", "")))
+        val result = refreshedWorkspaceLists(expected, current, expected.pulls, expected.stacks, passed)
+        assertEquals(passed, result.snapshot)
+        assertEquals(current.pulls, result.pulls)
+        val pushed = current.copy(pulls = listOf(pr.copy(headSha = "new")))
+        assertSame(pushed, refreshedWorkspaceLists(expected, pushed, expected.pulls, expected.stacks, passed))
+    }
+
     @Test fun `opening triggers immediate load and hidden construction does not`() {
         SwingUtilities.invokeAndWait {
             var visible = false

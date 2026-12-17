@@ -46,6 +46,38 @@ class StackComposerLayoutTest {
         }
     }
 
+    @Test fun `stack form keeps base and layers across tab changes and narrow layouts`() {
+        SwingUtilities.invokeAndWait {
+            val form = StackComposerPanel(listOf("main", "release", "one", "two"), "main")
+            val tabs = javax.swing.JTabbedPane()
+            tabs.addTab("New Stack", form)
+            tabs.addTab("ProStacked", javax.swing.JPanel())
+            assertEquals(false, form.hasUnsavedChanges())
+            form.search.text = "feature/new"
+            assertTrue(form.hasUnsavedChanges())
+            form.search.text = ""
+            form.base.selectedItem = "release"
+            assertTrue(form.hasUnsavedChanges())
+            form.addChoice("two")
+            form.addChoice("one")
+            tabs.selectedIndex = 1
+            tabs.selectedIndex = 0
+            fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
+            for (width in listOf(400, 660)) {
+                form.setSize(width, 720)
+                repeat(3) { layout(form) }
+                fun bounds(c: Container) = SwingUtilities.convertRectangle(c.parent, c.bounds, form)
+                val available = bounds(form.available)
+                val preview = bounds(form.layers)
+                assertTrue(available.height > 0 && preview.height > 0)
+                if (width == 400) assertTrue(preview.y > available.y)
+                else assertTrue(preview.x > available.x)
+                assertEquals("release", form.baseBranch)
+                assertEquals(listOf("two", "one"), form.plan)
+            }
+        }
+    }
+
     @Test fun `long branch names cannot wrap the base selector under search`() {
         SwingUtilities.invokeAndWait {
             val panel = StackComposerPanel(listOf("main", "feature/" + "long-branch-name-".repeat(12)), "main")

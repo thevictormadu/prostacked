@@ -9,7 +9,7 @@ import javax.swing.Timer
 
 /** EDT-owned timer. Only the visible panel polls, and only while automatic refresh is enabled. */
 internal class VisibleWorkspaceRefresh(
-    private val surfaces: List<JComponent>,
+    surfaces: List<JComponent>,
     private val eligible: () -> Boolean,
     private val refresh: () -> Unit,
     private val cancel: () -> Unit,
@@ -17,6 +17,23 @@ internal class VisibleWorkspaceRefresh(
     private val onShown: () -> Unit = {},
     private val schedule: RefreshSchedule = RefreshSchedule(),
 ) : Disposable {
+    private val panels = surfaces.toList()
+    private val editors = mutableSetOf<JComponent>()
+    internal fun isVisible() = !disposed && (visible() || editors.any { it.isShowing })
+
+    // The editor can remain on Checks when its tool-window tab is hidden.
+    fun watchEditor(editor: JComponent): () -> Unit {
+        if (disposed) return {}
+        editors.add(editor)
+        editor.addHierarchyListener(listener)
+        updateVisibility()
+        return {
+            editors.remove(editor)
+            editor.removeHierarchyListener(listener)
+            updateVisibility()
+        }
+    }
+
     private var disposed = false
     private var showing = false
     private val timer = Timer(schedule.interval.seconds * 1000) { tick() }
@@ -25,7 +42,7 @@ internal class VisibleWorkspaceRefresh(
         timer.delay = schedule.interval.seconds * 1000
         timer.initialDelay = timer.delay
         if (schedule.interval == RefreshInterval.OFF) cancel()
-        else if (showing && visible()) timer.start()
+        else if (showing && isVisible()) timer.start()
     }
     internal val delayMillis get() = timer.delay
     private val listener = HierarchyListener { event ->
@@ -33,10 +50,10 @@ internal class VisibleWorkspaceRefresh(
             javax.swing.SwingUtilities.invokeLater { updateVisibility() }
     }
     internal val running get() = timer.isRunning
-    init { surfaces.forEach { it.addHierarchyListener(listener) }; updateVisibility() }
+    init { panels.forEach { it.addHierarchyListener(listener) }; updateVisibility() }
     internal fun updateVisibility() {
         if (disposed) return
-        val next = visible()
+        val next = isVisible()
         if (showing == next) return
         showing = next
         if (showing) {
@@ -51,12 +68,28 @@ internal class VisibleWorkspaceRefresh(
         }
     }
     internal fun tick() {
-        if (!disposed && timer.isRunning && visible() && eligible()) refresh()
+        if (timer.isRunning) refreshNow()
+    }
+    fun refreshNow() {
+        if (isVisible() && eligible()) refresh()
     }
     override fun dispose() {
         disposed = true; unsubscribe(); timer.stop(); cancel()
-        surfaces.forEach { it.removeHierarchyListener(listener) }
+        (panels + editors).forEach { it.removeHierarchyListener(listener) }
+        editors.clear()
     }
+}
+
+internal fun ReviewSnapshot.matchesRevision(latest: PullRequest) =
+    pr.number == latest.number && pr.head == latest.head && pr.headSha == latest.headSha &&
+        pr.base == latest.base && publishedBaseSha == latest.baseSha
+
+// The inbox has list-only metadata such as comment counts. Keep it when the editor polls one PR.
+internal fun List<PullRequest>.withReadiness(latest: PullRequest) = map { row ->
+    if (row.number != latest.number || row.headSha != latest.headSha || row.baseSha != latest.baseSha ||
+        row.base != latest.base || row.state != latest.state || latest.checksStatus.isBlank()) row
+    else row.copy(checksStatus = latest.checksStatus, mergeable = latest.mergeable,
+        reviewDecision = latest.reviewDecision, onlyOptionalCheckIssues = latest.onlyOptionalCheckIssues)
 }
 
 /** Keep navigation changes made during a read, but discard results after a foreground update. */
@@ -65,9 +98,17 @@ internal fun refreshedWorkspaceLists(
     pulls: List<PullRequest>, stacks: List<PrStack>,
     review: ReviewSnapshot? = null, details: StackDetails? = null,
 ): WorkspaceState {
-    if (current.busy || current.offline ||
-        (current !== expected && current != expected.copy(selectedDiffPath = current.selectedDiffPath))) return current
-    var next = current.copy(pulls = pulls, stacks = stacks)
+    if (current.busy || current.offline) return current
+    // A simultaneous inbox poll can replace the shared lists while the editor is reading checks.
+    val listsChanged = current.pulls != expected.pulls || current.stacks != expected.stacks
+    if (listsChanged && review == null) return current
+    if (current !== expected && current != expected.copy(selectedDiffPath = current.selectedDiffPath,
+            pulls = current.pulls, stacks = current.stacks)) return current
+    if (listsChanged && review != null && current.pulls.any {
+            it.number == review.pr.number && (it.headSha != review.pr.headSha || it.base != review.pr.base ||
+                (review.publishedBaseSha != null && it.baseSha != review.publishedBaseSha))
+        }) return current
+    var next = if (listsChanged) current else current.copy(pulls = pulls, stacks = stacks)
     val old = current.snapshot
     if (review != null && old != null && old.pr.number == review.pr.number && review != old) {
         val path = DiffFileNavigation(old.files, current.selectedDiffPath)

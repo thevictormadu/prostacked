@@ -256,6 +256,37 @@ class StackWorkflowTest {
         gateway.create("main", listOf("brand-new"), Cancellation())
         assertEquals("main", git.branch()); assertTrue(listOf("gh", "stack", "init", "--base", "main", "brand-new") in calls)
     }
+    @Test fun `stack init adopts a layer without checking out the base in a second worktree`() {
+        val git = repo()
+        val linked = temp.resolveSibling(temp.fileName.toString() + "-composer")
+        git.git("worktree", "add", linked.toString(), "two")
+        try {
+            val calls = mutableListOf<List<String>>()
+            val runner = fake(commands = calls)
+            val gateway = StackGateway(Repository(linked, "acme", "app"), runner, GitHubGateway(linked, runner))
+            val checkout = GitWorkspace(linked, runner)
+            checkout.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "unrelated stack")
+            val original = git.head()
+            gateway.create("main", listOf("one"), Cancellation())
+            assertEquals("one", checkout.branch())
+            assertEquals(listOf("gh", "stack", "init", "--base", "main", "one"), calls.single())
+            checkout.git("switch", "two")
+            gateway.create("main", listOf("new-layer", "next"), Cancellation())
+            assertEquals("new-layer", checkout.branch())
+            assertEquals(original, checkout.head())
+            assertEquals(listOf("gh", "stack", "init", "--base", "main", "new-layer", "next"), calls.last())
+            assertEquals("main", git.branch())
+            assertEquals(original, git.head())
+            assertFailsWith<IllegalStateException> {
+                gateway.create("one", listOf("main"), Cancellation())
+            }
+            assertEquals(2, calls.size)
+            assertEquals("new-layer", checkout.branch())
+        } finally {
+            git.git("worktree", "remove", linked.toString())
+        }
+    }
+
     @Test fun `rebase recovery is scoped to the stack recorded in the journal`() {
         val git = repo(); val journal = git.commonDir().resolve("gh-stack-rebase-state")
         Files.writeString(journal, """{"originalBranch":"unrelated","stackTrunk":"main"}""")

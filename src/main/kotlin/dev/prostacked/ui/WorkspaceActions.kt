@@ -322,9 +322,9 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
     }
     fun createPr() {
         if (service.state.repository == null || service.state.busy || service.state.offline) return
-        service.change { it.copy(creatingPr = true, reviewDetails = false) }
+        service.tabs?.openCreation()
     }
-    fun createStack() = StackWorkspaceActions(service).create()
+    fun createStack() { service.tabs?.openStackCreation() }
     fun openStackFromGitHub() {
         val repo = service.state.repository ?: return
         if (service.state.busy || service.state.offline || service.demo) return
