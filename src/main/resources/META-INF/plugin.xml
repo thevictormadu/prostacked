@@ -47,6 +47,7 @@
       <li>Colours, fonts, icons and list selection now follow your IDE theme and scale on HiDPI screens.</li>
       <li>Settings use the standard IDE layout, with file choosers and inline checks for executable paths.</li>
       <li>Empty pull request and stack lists link straight to Create and Refresh.</li>
+      <li>Cleaner inbox: aligned status columns, badges only for Draft/Merged/Closed, relative dates, "Name: value" filter labels, and Settings in the tool window ⋮ menu.</li>
       <li>Check out a stack from the banner when GitHub CLI is missing local tracking, even if a layer is already checked out.</li>
       <li>Expand merged layers in the stack view and optionally delete local branches during Sync or after a confirmed PR or stack merge.</li>
       <li>Rebase warnings now follow the pull request's current base after lower layers merge.</li>

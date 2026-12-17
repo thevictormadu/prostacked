@@ -24,7 +24,7 @@ internal class PullRequestStateBadge : JLabel() {
         setState(pr.displayState(), baseFont)
 
     fun setState(state: String, baseFont: Font) {
-        text = state.uppercase()
+        text = state.replaceFirstChar(Char::uppercaseChar)
         toolTipText = UNSTABLE_HINT.takeIf { state == "unstable" }
         font = JBFont.create(baseFont, false).asPlain().lessOn(3f)
         val colors = when (state) {

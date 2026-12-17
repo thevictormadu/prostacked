@@ -24,8 +24,9 @@ class GroupedPullRequestRendererTest {
             }
             val first = list.getCellBounds(0, 0)
             val second = list.getCellBounds(1, 1)
-            assertTrue(stackHeaderLinkHit(group, prs[0], Point(12, 10), first, list.font))
-            assertFalse(stackHeaderLinkHit(group, prs[0], Point(12, stackHeaderHeight(list.font) + 10), first, list.font))
+            assertTrue(stackHeaderLinkHit(group, prs[0], Point(stackHeaderLinkX() + 4, 10), first, list.font))
+            assertFalse(stackHeaderLinkHit(group, prs[0], Point(12, 10), first, list.font), "The chevron toggles; it is not the link")
+            assertFalse(stackHeaderLinkHit(group, prs[0], Point(stackHeaderLinkX() + 4, stackHeaderHeight(list.font) + 10), first, list.font))
             assertFalse(stackHeaderLinkHit(group, prs[1], Point(12, second.y + 10), second, list.font))
             assertFalse(stackHeaderLinkHit(group, prs[0], Point(400, 10), first, list.font))
             val image = BufferedImage(list.width, list.height, BufferedImage.TYPE_INT_RGB)

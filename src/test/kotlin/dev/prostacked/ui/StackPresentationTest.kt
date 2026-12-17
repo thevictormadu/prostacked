@@ -32,8 +32,8 @@ class StackPresentationTest {
                 val row = StackDisplayRow(layer.branch, detail)
                 val cell = StackLayerRenderer().getListCellRendererComponent(JList(), row, 0, false, false)
                 val text = labels(cell as Container).map { it.text }
-                assertEquals(state == "DIRTY", "CONFLICTS" in text)
-                assertContains(text, if (state == "DIRTY") "NOT READY" else "READY")
+                assertEquals(state == "DIRTY", "Conflicts" in text)
+                assertContains(text, if (state == "DIRTY") "Not ready" else "Ready")
             }
         }
     }

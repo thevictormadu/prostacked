@@ -13,6 +13,7 @@ import javax.swing.UIManager
 internal class CompactFilterControl(
     private val filterName: String,
     popup: (JComponent) -> JBPopup,
+    private val defaultValue: String? = null,
     clear: () -> Unit,
 ) : JPanel(BorderLayout(JBUI.scale(1), 0)) {
     private var hasValue = false
@@ -39,10 +40,11 @@ internal class CompactFilterControl(
     }
     fun showValue(value: String?) {
         hasValue = value != null
-        dropdown.text = value?.let { it.take(16) + if (it.length > 16) "…" else "" } ?: filterName
+        // "Name: value" makes each active filter self-describing, like the IDE's VCS log filters.
+        dropdown.text = (value?.let { it.take(16) + if (it.length > 16) "…" else "" } ?: defaultValue)?.let { "$filterName: $it" } ?: filterName
         dropdown.foreground = if (value == null) ProStackedColors.mutedText
             else UIManager.getColor("Label.foreground")
-        dropdown.toolTipText = "$filterName: ${value ?: if (filterName == "Sort") "Recently updated" else "Any"}"
+        dropdown.toolTipText = "$filterName: ${value ?: defaultValue ?: if (filterName == "Sort") "Recently updated" else "Any"}"
         remove.icon = if (hasValue) AllIcons.General.InlineClose else AllIcons.General.ChevronDown
         remove.toolTipText = if (hasValue) "Clear ${filterName.lowercase()} filter" else "Choose ${filterName.lowercase()}"
         remove.accessibleContext.accessibleName = remove.toolTipText

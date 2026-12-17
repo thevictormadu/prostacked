@@ -11,11 +11,14 @@ import javax.swing.*
 
 internal fun stackHeaderHeight(font: Font) = JBLabel().getFontMetrics(font).height + JBUI.scale(12)
 
+/** The collapse chevron leads the header, as in IDE trees; the stack link starts after it. */
+internal fun stackHeaderLinkX() = JBUI.scale(8) + AllIcons.General.ChevronDown.iconWidth + JBUI.scale(4)
+
 internal fun stackHeaderLinkHit(group: InboxGroup?, pr: PullRequest, point: Point, bounds: Rectangle, font: Font): Boolean {
     if (group == null || group.visible.firstOrNull()?.number != pr.number || !bounds.contains(point)) return false
     val metrics = JBLabel().getFontMetrics(font)
     return point.y - bounds.y in JBUI.scale(6) until JBUI.scale(6) + metrics.height &&
-        point.x - bounds.x in JBUI.scale(8) until JBUI.scale(8) + metrics.stringWidth(group.title)
+        point.x - bounds.x in stackHeaderLinkX() until stackHeaderLinkX() + metrics.stringWidth(group.title)
 }
 
 internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val collapsed: (InboxGroup) -> Boolean = { false }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
@@ -32,13 +35,14 @@ internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = {
                 background = list.background
                 border = JBUI.Borders.empty(6, 8)
                 preferredSize = Dimension(0, stackHeaderHeight(list.font))
+                add(JBLabel(if (collapsed(group)) AllIcons.General.ChevronRight else AllIcons.General.ChevronDown).apply {
+                    border = JBUI.Borders.emptyRight(4)
+                })
                 add(ActionLink(group.title).apply {
                     font = list.font
                     toolTipText = "Open ${group.title} in a new tab"
                 })
                 add(JBLabel(" · ${group.countLabel}").apply {
-                    icon = if (collapsed(group)) AllIcons.General.ChevronRight else AllIcons.General.ChevronDown
-                    horizontalTextPosition = SwingConstants.LEADING
                     font = JBFont.create(list.font, false).lessOn(1f)
                     foreground = ProStackedColors.mutedText
                 })

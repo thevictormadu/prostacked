@@ -36,7 +36,9 @@ class PullRequestCellRendererTest {
                 cell.setSize(520, 52)
                 layoutTree(cell)
                 val labels = descendants(cell).filterIsInstance<JLabel>()
-                assertTrue(labels.any { it.text == state.uppercase() })
+                val badge = labels.single { it is PullRequestStateBadge }
+                if (state == "open") assertFalse(badge.isVisible, "Open is the inbox default and needs no badge")
+                else assertEquals(state.replaceFirstChar(Char::uppercaseChar), badge.text)
                 assertTrue(labels.any { it.text?.startsWith("#${pr.number}") == true })
                 val icon = labels.firstOrNull { it.icon is MergeIndicator }
                 when (index) {
@@ -75,15 +77,37 @@ class PullRequestCellRendererTest {
                 fun centre(label: JLabel) = SwingUtilities.convertPoint(label, label.width / 2, label.height / 2, cell)
                 val icon = centre(labels.single { it.icon is MergeIndicator })
                 val title = centre(labels.single { it.text == pr.title })
-                val badge = centre(labels.single { it.text == "OPEN" })
                 val comments = centre(labels.single { it.text == "2" })
                 assertEquals("Checks are failing", list.pullRequestToolTip(icon))
                 assertEquals("#8 · Pricing", list.pullRequestToolTip(title))
-                assertNull(list.pullRequestToolTip(badge))
                 assertEquals("2 comments", list.pullRequestToolTip(comments))
                 assertNull(list.pullRequestToolTip(java.awt.Point(10, 190)))
             }
         }
+    }
+
+    @Test fun `trailing icon and comment slots align across rows and zero comments are hidden`() {
+        SwingUtilities.invokeAndWait {
+            val list = JList<PullRequest>().apply { font = Font(Font.DIALOG, Font.PLAIN, 13) }
+            fun pr(number: Int, draft: Boolean, mergeable: String, comments: Int) = PullRequest(number, "Title $number", "", "alex", "h", "main", "head", "base",
+                "open", draft, "", "", "acme/app", mergeable = mergeable, commentCount = comments)
+            val rows = listOf(pr(1, false, "clean", 2), pr(2, false, "", 14), pr(3, true, "", 0)).mapIndexed { index, value ->
+                val cell = PullRequestCellRenderer().getListCellRendererComponent(list, value, index, false, false) as JPanel
+                cell.setSize(520, 52); layoutTree(cell)
+                descendants(cell).filterIsInstance<JLabel>().let { labels -> labels.single { it.parent.components.lastOrNull() === it && it.parent.components.any { c -> c is PullRequestStateBadge } } to cell }
+            }
+            val commentX = rows.map { (label, cell) -> SwingUtilities.convertPoint(label, 0, 0, cell).x }
+            assertEquals(1, commentX.distinct().size, "Comment counts must share one column: $commentX")
+            val zero = rows.last().first
+            assertEquals("", zero.text); assertNull(zero.icon)
+        }
+    }
+    @Test fun `created dates are relative with the exact date kept in the tooltip`() {
+        val now = java.time.Instant.parse("2026-12-17T12:00:00Z").toEpochMilli()
+        val created = createdMillis("2026-12-14T12:00:00Z")!!
+        assertEquals(createdMillis("2026-12-14"), java.time.Instant.parse("2026-12-14T00:00:00Z").toEpochMilli())
+        assertNull(createdMillis("not a date"))
+        assertContains(relativeDate(created, now), "3 days")
     }
 
     private fun layoutTree(component: Container) {

@@ -57,8 +57,8 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.setTitleActions(listOf(
             actions.getAction("ProStacked.New"),
             workspaceRefreshAction(actions.getAction("ProStacked.Refresh"), schedule),
-            actions.getAction("ProStacked.Settings"),
         ))
+        toolWindow.setAdditionalGearActions(DefaultActionGroup(actions.getAction("ProStacked.Settings")))
     }
 }
 
@@ -71,6 +71,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
     private val stackList = SoftSelectionList(stacks)
     private val search = SearchTextField(false).apply {
         textEditor.emptyText.text = "Search pull requests and stacks"
+        com.intellij.ui.components.TextComponentEmptyText.setupPlaceholderVisibility(textEditor)
         textEditor.accessibleContext.accessibleName = "Search pull requests and stacks"
         toolTipText = "Search by title, number, branch, or author"
     }
@@ -81,20 +82,20 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
     private var groupByStack = true
     private var type = InboxType.ALL
     private val collapsed = mutableSetOf<String>()
-    private val typeFilter = CompactFilterControl("All", { anchor ->
+    private val typeFilter = CompactFilterControl("Show", { anchor ->
         val menu = DefaultActionGroup()
         InboxType.entries.forEach { item ->
             menu.add(checkedOption(item.label, type == item) { selectType(item) })
         }
-        popup("Type", menu, anchor)
-    }) { selectType(InboxType.ALL) }
+        popup("Show", menu, anchor)
+    }, InboxType.ALL.label) { selectType(InboxType.ALL) }
 
     private fun selectType(value: InboxType) {
         type = value
         persistInbox()
         renderLists(service.state)
     }
-    private val grouping = CompactFilterControl("Group by", { anchor ->
+    private val grouping = CompactFilterControl("Group", { anchor ->
         val options = DefaultActionGroup()
         options.add(checkedOption("Stack", groupByStack) { setGrouping(it) })
         popup("Group by", options, anchor)
@@ -123,7 +124,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         }
         popup("Status", options, anchor)
     }) { stackStatus = null; renderLists(service.state) }
-    private val stackScopeFilter = CompactFilterControl("All stacks", { anchor ->
+    private val stackScopeFilter = CompactFilterControl("Scope", { anchor ->
         val options = DefaultActionGroup()
         options.add(checkedOption("All stacks", !currentStackOnly) { currentStackOnly = false; renderLists(service.state) })
         options.add(checkedOption("Current stack", currentStackOnly) { selected ->
@@ -131,7 +132,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             renderLists(service.state)
         })
         popup("Scope", options, anchor)
-    }) { currentStackOnly = false; renderLists(service.state) }
+    }, "All stacks") { currentStackOnly = false; renderLists(service.state) }
     private val automaticRefresh = VisibleWorkspaceRefresh(
         listOf(pullRequestsPanel), schedule = schedule,
         eligible = { !service.demo && !service.state.busy && !service.state.offline && service.state.repository != null },
