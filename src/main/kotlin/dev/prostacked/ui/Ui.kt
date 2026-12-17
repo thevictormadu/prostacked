@@ -43,7 +43,7 @@ internal fun showText(project: Project, title: String, body: String) {
 internal fun com.intellij.util.ui.StatusText.withAction(owner: JComponent, link: String, actionId: String) = apply {
     appendSecondaryText(link, com.intellij.ui.SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
         com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction(actionId)?.let { action ->
-            com.intellij.openapi.actionSystem.ex.ActionUtil.invokeAction(action, owner, "ProStackedEmptyState", null, null)
+            com.intellij.openapi.actionSystem.ActionManager.getInstance().tryToExecute(action, null, owner, "ProStackedEmptyState", true)
         }
     }
 }

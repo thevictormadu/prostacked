@@ -2,8 +2,8 @@ package dev.prostacked.settings
 
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBIntSpinner
-import com.intellij.ui.dsl.builder.AlignX
-import com.intellij.ui.dsl.builder.panel
+import com.intellij.openapi.ui.panel.ComponentPanelBuilder
+import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
@@ -39,18 +39,20 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
     var provider = AiProvider.COPILOT; private set
     init {
         selector.addActionListener { select(selector.selectedItem as AiProvider) }
-        add(panel { row("Provider:") { cell(selector) } }, BorderLayout.NORTH)
+        add(FormBuilder.createFormBuilder().addLabeledComponent("Provider:", selector).panel, BorderLayout.NORTH)
         AiProvider.entries.forEach { value ->
             val fields = inputs.getValue(value)
-            cards.add(panel {
-                row("Executable:") { cell(fields.executable).align(AlignX.FILL)
-                    .comment("${value.label}: leave blank to discover <code>${value.executable}</code>. Enter an executable path, without quotes or command arguments. Sign in with <code>${value.executable} login</code> in a terminal.") }
-                row("Model:") { cell(fields.model).align(AlignX.FILL) }
-                row("Timeout per request (minutes):") { cell(fields.timeout) }
-                row("Maximum findings per review:") { cell(fields.findings) }
-                row("Maximum files per review batch:") { cell(fields.files) }
-                row("Target source characters per batch:") { cell(fields.characters) }
-            }, value.name)
+            val note = ComponentPanelBuilder.createCommentComponent("${value.label}: leave blank to discover <code>${value.executable}</code>. " +
+                "Enter an executable path, without quotes or command arguments. Sign in with <code>${value.executable} login</code> in a terminal.", true)
+            cards.add(FormBuilder.createFormBuilder()
+                .addLabeledComponent("Executable:", fields.executable)
+                .addComponentToRightColumn(note, 0)
+                .addLabeledComponent("Model:", fields.model)
+                .addLabeledComponent("Timeout per request (minutes):", fields.timeout)
+                .addLabeledComponent("Maximum findings per review:", fields.findings)
+                .addLabeledComponent("Maximum files per review batch:", fields.files)
+                .addLabeledComponent("Target source characters per batch:", fields.characters)
+                .panel, value.name)
         }
         add(cards)
         select(AiProvider.COPILOT)
