@@ -89,14 +89,18 @@ internal fun friendlyDate(value: String?): String = createdMillis(value)?.let { 
 internal fun exactDate(millis: Long): String = java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT)
     .format(Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()))
 
+internal fun JList<PullRequest>.pullRequestToolTip(point: Point): String? = rendererToolTip(point)
+
 // List renderers are painted offscreen. Lay out the hovered row to hit-test its nested labels.
-internal fun JList<PullRequest>.pullRequestToolTip(point: Point): String? {
+// With inherit, the nearest enclosing tooltip answers for undecorated children.
+internal fun <T> JList<T>.rendererToolTip(point: Point, inherit: Boolean = false): String? {
     val index = locationToIndex(point)
     if (index < 0) return null
     val bounds = getCellBounds(index, index)?.takeIf { it.contains(point) } ?: return null
     val row = cellRenderer.getListCellRendererComponent(this, model.getElementAt(index), index, isSelectedIndex(index), false)
     row.setSize(bounds.size)
     var target = row
+    var inherited = (row as? JComponent)?.toolTipText
     var x = point.x - bounds.x
     var y = point.y - bounds.y
     while (target is Container) {
@@ -106,6 +110,7 @@ internal fun JList<PullRequest>.pullRequestToolTip(point: Point): String? {
         x -= child.x
         y -= child.y
         target = child
+        (child as? JComponent)?.toolTipText?.let { inherited = it }
     }
-    return (target as? JComponent)?.toolTipText
+    return if (inherit) inherited else (target as? JComponent)?.toolTipText
 }

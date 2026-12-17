@@ -98,25 +98,86 @@ internal fun stackOverviewRows(rows: List<StackDisplayRow>, expandedGroups: Set<
     }
 }
 
+internal data class LayerStatus(val kind: MergeIndicator, val explanation: String)
+
+internal fun checksDescription(status: String): String = when (status.uppercase()) {
+    "SUCCESS" -> "Checks passed"
+    "FAILURE", "ERROR" -> "Checks failed"
+    "PENDING", "EXPECTED" -> "Checks pending"
+    else -> "Checks unavailable or not configured"
+}
+
+/** The inbox's readiness mark for a layer; badges cover drafts, merged, closed and local branches. */
+internal fun StackDisplayRow.status(): LayerStatus? {
+    val detail = details ?: return null
+    if (base || mergedCount > 0 || detail.layer.pr == null) return null
+    val failing = detail.checks.uppercase() in setOf("FAILURE", "ERROR")
+    val pending = detail.checks.uppercase() in setOf("PENDING", "EXPECTED")
+    return when (badge) {
+        "blocked downstack" -> LayerStatus(MergeIndicator.WAITING, requireNotNull(downstackBlocker))
+        "unstable" -> LayerStatus(MergeIndicator.READY, UNSTABLE_HINT)
+        "ready" -> LayerStatus(MergeIndicator.READY, listOf("Ready to merge",
+            if (detail.onlyOptionalCheckIssues) detail.checks.optionalCheckMessage() else checksDescription(detail.checks)).joinToString(" · "))
+        "draft" -> if (failing) LayerStatus(MergeIndicator.BLOCKED, "Draft · Checks failed") else null
+        "not ready" -> {
+            val problems = buildList {
+                if (detail.hasConflicts) add("Merge conflicts")
+                if (detail.reviewDecision == "CHANGES_REQUESTED") add("Reviewers requested changes")
+                if (failing && !detail.onlyOptionalCheckIssues) add("Checks are failing")
+                if (detail.mergeState.equals("behind", true)) add("Branch is behind its base")
+            }
+            val waiting = buildList {
+                if (pending && !detail.onlyOptionalCheckIssues) add("Checks pending")
+                if (detail.reviewDecision == "REVIEW_REQUIRED") add("Required approval pending")
+            }
+            when {
+                problems.isNotEmpty() -> LayerStatus(MergeIndicator.BLOCKED, (problems + waiting).joinToString(" · "))
+                waiting.isNotEmpty() -> LayerStatus(MergeIndicator.WAITING, waiting.joinToString(" · "))
+                else -> LayerStatus(MergeIndicator.BLOCKED, detail.mergeBlocker()?.removeSuffix(".") ?: "Not ready to merge")
+            }
+        }
+        else -> null
+    }
+}
+
+/** Header summary: how much of the stack can merge, without zero-value noise. */
+internal fun stackSummary(stack: PrStack, details: StackDetails?, rows: List<StackDisplayRow>): String {
+    val layers = rows.filter { !it.base && it.mergedCount == 0 }
+    val merged = layers.count { it.badge == "merged" }
+    val active = layers.filter { it.badge != "merged" && it.badge != "closed" }
+    val drafts = active.count { it.badge == "draft" }
+    fun count(n: Int, word: String) = "$n $word" + if (n == 1) "" else "s"
+    val lead = if (details == null || active.isEmpty()) "${count(stack.layers.size, "layer")} on ${stack.base}"
+        else "${active.count { it.badge == "ready" || it.badge == "unstable" }} of ${active.size} ready · on ${stack.base}"
+    return listOfNotNull(lead, if (details != null && merged > 0) "$merged merged" else null,
+        if (drafts > 0) count(drafts, "draft") else null).joinToString(" · ")
+}
+
+private val VISIBLE_BADGES = setOf("draft", "merged", "closed", "unstable", "local")
+
 internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
     override fun getListCellRendererComponent(list: JList<out StackDisplayRow>, value: StackDisplayRow, index: Int, selected: Boolean, focus: Boolean): Component {
         val foreground = if (selected) list.selectionForeground else list.foreground
+        val muted = if (selected) list.selectionForeground else ProStackedColors.mutedText
         val detail = value.details
         val badge = value.badge
-        val smallFont = JBFont.create(list.font, false).asPlain().lessOn(2f)
+        val smallFont = JBFont.create(list.font, false).asPlain().lessOn(1f)
+        val top = JBUI.scale(if (value.base) 5 else 8)
         val nodeX = JBUI.scale(6)
-        val nodeY = JBUI.scale(8) + list.getFontMetrics(list.font).height / 2
-        return object : JPanel(BorderLayout(JBUI.scale(4), 0)) {
-            override fun getToolTipText(event: java.awt.event.MouseEvent): String? {
-                if (value.head && event.point.distance(insets.left + nodeX.toDouble(), nodeY.toDouble()) <= JBUI.scale(7))
-                    return "Currently checked out"
-                return super.getToolTipText(event)
-            }
-        }.apply {
+        val nodeY = top + list.getFontMetrics(list.font).height / 2
+        return JPanel(BorderLayout(JBUI.scale(4), 0)).apply {
             isOpaque = true; background = list.rowBackground(index, selected)
             border = JBUI.Borders.empty(0, 4, 0, 10)
             add(object : JComponent() {
-                init { preferredSize = JBUI.size(15, 1) }
+                init {
+                    preferredSize = JBUI.size(15, 1)
+                    toolTipText = when {
+                        value.head -> "Currently checked out"
+                        value.base -> "Base branch"
+                        value.mergedCount > 0 -> null
+                        else -> badge.replaceFirstChar(Char::uppercaseChar)
+                    }
+                }
                 override fun paintComponent(g: Graphics) {
                     val copy = g.create() as Graphics2D
                     copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
@@ -142,73 +203,82 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                 toolTipText = if (value.expanded) "Collapse merged layers" else "Show merged layers"
                 return@apply
             }
-            val labels = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(4))).apply {
-                isOpaque = false; border = JBUI.Borders.empty(8, 0, 10, 0)
-                add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                    isOpaque = false
-                    detail?.layer?.pr?.let { number ->
-                        add(JBLabel("#$number").apply {
-                            this.foreground = JBColor.GRAY
-                            font = smallFont
-                        }, BorderLayout.WEST)
-                    }
-                    add(JBLabel(value.branch).apply { this.foreground = foreground; font = JBFont.create(list.font, false).asBold(); putClientProperty("html.disable", true) })
-                    add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0)).apply {
-                        isOpaque = false
-                        if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply {
-                            setState("conflicts", list.font)
-                        })
-                        if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
-                            this.foreground = ProStackedColors.attentionForeground; font = JBFont.create(list.font, false).lessOn(2f)
-                        })
-                        add(PullRequestStateBadge().apply {
-                            setState(badge, list.font)
-                            border = JBUI.Borders.empty(0, 4)
-                        })
-                    }, BorderLayout.EAST)
-                })
-                if (!value.base) {
-                    add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                        isOpaque = false
-                        add(JBLabel(detail?.layer?.title.orEmpty().ifBlank {
-                            if (detail?.layer?.pr == null) "Local branch · no pull request" else "Pull request #${detail.layer.pr}"
-                        }).apply {
-                            this.foreground = JBColor.GRAY
-                            font = smallFont
-                            putClientProperty("html.disable", true)
-                        })
-                        if (detail?.layer?.pr != null) add(StackChecksBadge(detail.checks, list.font), BorderLayout.EAST)
-                    })
-                    add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                        isOpaque = false
-                        add(JPanel().apply {
-                            isOpaque = false
-                            layout = BoxLayout(this, BoxLayout.X_AXIS)
-                            fun stat(text: String, color: Color) = JBLabel(text).apply {
-                                this.foreground = color
-                                font = smallFont
-                                maximumSize = preferredSize
-                            }
-                            val muted = if (selected) list.selectionForeground else JBColor.GRAY
-                            add(stat(detail?.counts?.text(compact = true) ?: "Counts unavailable", muted).apply {
-                                minimumSize = Dimension(0, preferredSize.height)
-                            })
-                            if (detail?.additions != null || detail?.deletions != null) add(stat(" · ", muted))
-                            detail?.additions?.let { add(stat("+$it", ProStackedColors.successForeground)) }
-                            if (detail?.additions != null && detail.deletions != null) add(Box.createHorizontalStrut(JBUI.scale(4)))
-                            detail?.deletions?.let { add(stat("−$it", ProStackedColors.failureForeground)) }
-                        })
-                    })
-                }
+            fun current() = JBLabel("Current", AllIcons.Vcs.Branch, SwingConstants.LEADING).apply {
+                this.foreground = muted; font = smallFont; iconTextGap = JBUI.scale(2)
+                toolTipText = "Currently checked out"
+            }
+            val labels = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(3))).apply {
+                isOpaque = false; border = JBUI.Borders.empty(top, 0, if (value.base) 5 else 10, 0)
             }
             add(labels)
-            preferredSize = Dimension(0, labels.preferredSize.height)
-            val checkHint = when {
-                badge == "unstable" -> " · $UNSTABLE_HINT"
-                detail?.onlyOptionalCheckIssues == true -> " · ${detail.checks.optionalCheckMessage()}"
-                else -> ""
+            if (value.base) {
+                labels.add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                    isOpaque = false
+                    add(JBLabel(value.branch, AllIcons.Vcs.Branch, SwingConstants.LEADING).apply {
+                        this.foreground = muted; putClientProperty("html.disable", true)
+                        toolTipText = "Base branch · ${value.branch}"; minimumSize = Dimension(0, preferredSize.height)
+                    })
+                    if (value.head) add(current(), BorderLayout.EAST)
+                })
+                preferredSize = Dimension(0, labels.preferredSize.height)
+                toolTipText = "Base branch · ${value.branch}"
+                return@apply
             }
-            toolTipText = value.downstackBlocker ?: (value.branch + checkHint + (if (badge == "not ready") " · ${detail?.mergeBlocker()}" else "") + if (detail?.repairReason != null) " · ${detail.repairReason}" else if (detail?.needsRebase == true) " · Behind its local parent or last-fetched remote base" else "")
+            val layer = detail?.layer
+            val title = layer?.title.orEmpty().ifBlank { value.branch }
+            val status = value.status()
+            labels.add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JBLabel(title).apply {
+                    this.foreground = foreground; font = JBFont.create(list.font, false).asBold()
+                    putClientProperty("html.disable", true); minimumSize = Dimension(0, preferredSize.height)
+                    toolTipText = listOfNotNull(layer?.pr?.let { "#$it" }, title).joinToString(" · ")
+                })
+                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
+                    isOpaque = false
+                    if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply { setState("conflicts", list.font); toolTipText = "Merge conflicts with its base" })
+                    if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
+                        this.foreground = ProStackedColors.attentionForeground; font = smallFont
+                        toolTipText = detail.repairReason ?: "Behind its local parent or last-fetched remote base"
+                    })
+                    if (badge in VISIBLE_BADGES) add(PullRequestStateBadge().apply {
+                        setState(badge, list.font)
+                        if (badge == "local") toolTipText = "Local branch without a pull request"
+                    })
+                    // A fixed slot keeps the marks aligned whether or not a layer has one.
+                    add(JBLabel(status?.kind).apply { preferredSize = JBUI.size(16, 16); toolTipText = status?.explanation })
+                }, BorderLayout.EAST)
+            })
+            labels.add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                val meta = when {
+                    layer?.pr == null -> "Local branch · no pull request".takeIf { title == value.branch } ?: value.branch
+                    title == value.branch -> "#${layer.pr}"
+                    else -> "#${layer.pr} · ${value.branch}"
+                }
+                add(JBLabel(meta).apply {
+                    this.foreground = muted; font = smallFont; putClientProperty("html.disable", true)
+                    minimumSize = Dimension(0, preferredSize.height); toolTipText = "Branch · ${value.branch}"
+                })
+                if (value.head) add(current(), BorderLayout.EAST)
+            })
+            labels.add(JPanel().apply {
+                isOpaque = false
+                layout = BoxLayout(this, BoxLayout.X_AXIS)
+                fun stat(text: String, color: Color, tip: String?) = JBLabel(text).apply {
+                    this.foreground = color; font = smallFont; maximumSize = preferredSize; toolTipText = tip
+                }
+                val counts = detail?.counts
+                add(stat(counts?.text(compact = true) ?: "Counts unavailable", muted, counts?.text(compact = false)).apply {
+                    minimumSize = Dimension(0, preferredSize.height)
+                })
+                if (detail?.additions != null || detail?.deletions != null) add(stat(" · ", muted, null))
+                detail?.additions?.let { add(stat("+$it", ProStackedColors.successForeground, if (it == 1) "1 line added" else "$it lines added")) }
+                if (detail?.additions != null && detail.deletions != null) add(Box.createHorizontalStrut(JBUI.scale(4)))
+                detail?.deletions?.let { add(stat("−$it", ProStackedColors.failureForeground, if (it == 1) "1 line deleted" else "$it lines deleted")) }
+            })
+            preferredSize = Dimension(0, labels.preferredSize.height)
+            toolTipText = value.downstackBlocker ?: listOfNotNull(value.branch, status?.explanation, detail?.repairReason).joinToString(" · ")
         }
     }
 }

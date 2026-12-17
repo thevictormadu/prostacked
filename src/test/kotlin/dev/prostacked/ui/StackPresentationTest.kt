@@ -31,9 +31,9 @@ class StackPresentationTest {
                 val detail = StackLayerDetails(layer, draft = false, mergeState = state, checks = "SUCCESS")
                 val row = StackDisplayRow(layer.branch, detail)
                 val cell = StackLayerRenderer().getListCellRendererComponent(JList(), row, 0, false, false)
-                val text = labels(cell as Container).map { it.text }
-                assertEquals(state == "DIRTY", "Conflicts" in text)
-                assertContains(text, if (state == "DIRTY") "Not ready" else "Ready")
+                val labels = labels(cell as Container)
+                assertEquals(state == "DIRTY", "Conflicts" in labels.map { it.text })
+                assertTrue(labels.any { it.icon == if (state == "DIRTY") MergeIndicator.BLOCKED else MergeIndicator.READY })
             }
         }
     }
@@ -106,9 +106,9 @@ class StackPresentationTest {
             rows.forEachIndexed { i, row ->
                 val cell = cells[i]
                 cell.setSize(image.width, cell.preferredSize.height); layout(cell)
-                val title = labels(cell).single { it.text == row.branch }
-                assertTrue(title.width > 100, "Branch name should have readable space")
-                if (!row.base) assertTrue(labels(cell).any { it is StackChecksBadge && it.text == "Checks" && it.toolTipText == "Checks failed" })
+                val title = labels(cell).single { it.text == (row.details?.layer?.title ?: row.branch) }
+                assertTrue(title.width > 100, "Title should have readable space")
+                if (!row.base) assertTrue(labels(cell).any { it.icon == MergeIndicator.BLOCKED && it.toolTipText.orEmpty().contains("ail") })
                 val g = graphics.create(0, y, cell.width, cell.height); cell.paint(g); g.dispose()
                 y += cell.height
             }
