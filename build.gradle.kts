@@ -88,10 +88,12 @@ intellijPlatform {
 }
 
 tasks.runIde {
-    systemProperty("prostacked.demo", providers.gradleProperty("demo").getOrElse("false"))
     providers.gradleProperty("liveRoot").orNull?.let { args(it) }
     if (providers.gradleProperty("demo").getOrElse("false").toBoolean()) {
-        args(project.layout.projectDirectory.dir("demo-project").asFile.absolutePath)
+        // Demo data applies only to this folder; other projects opened in the sandbox use real GitHub data.
+        val demoProject = project.layout.projectDirectory.dir("demo-project").asFile.absolutePath
+        systemProperty("prostacked.demo", demoProject)
+        args(demoProject)
     }
 }
 

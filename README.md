@@ -55,7 +55,7 @@ On macOS, use the application's `Contents` directory, for example `/Applications
 
 This launches a separate sandbox with sample data; demo mode does not call AI, mutate real branches, or publish to GitHub. Complete IDE onboarding/licensing if prompted. The convenience script `./scripts/preview.sh` currently defaults to Rider on macOS and accepts `RIDER_HOME`; that script default does not define the plugin's product scope.
 
-For a real repository, omit `-Pdemo=true` and open the repository in the sandbox. ProStacked uses the project's first Git root when multiple roots exist.
+Sample data applies only to the bundled `demo-project`; other repositories opened in the same sandbox use real GitHub data. You can also omit `-Pdemo=true` and open your repository directly. ProStacked uses the project's first Git root when multiple roots exist.
 
 ```sh
 ./gradlew test buildPlugin verifyPluginProjectConfiguration -PlocalPlatform="/path/to/IDE"
