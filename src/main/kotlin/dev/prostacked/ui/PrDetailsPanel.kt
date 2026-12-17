@@ -106,7 +106,6 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private var updatingTabs = false
     private val publishReview = JButton("Submit review").apply {
         addActionListener { actions.publish(this) }
-        cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
         putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
         isOpaque = false
         toolTipText = "Choose comments, add a summary, and submit your review to GitHub"

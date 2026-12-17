@@ -41,14 +41,14 @@ The ZIP contains the release notes from `src/main/resources/META-INF/plugin.xml`
 
 - Set the new version in `build.gradle.kts` and update the model discovery client version in `ReviewModels.kt`. Keep the plugin ID `dev.prostacked`.
 - Replace the change notes in `plugin.xml`. Check that the user guide, support links, vendor contact and AI data disclosures are current.
-- With JDK 25, run the following from the repository root.
+- With JDK 21 or newer, run the following from the repository root.
 
 ```sh
 ./gradlew test buildPlugin verifyPluginProjectConfiguration
 ./gradlew verifyPlugin -PverifyBaseline=true
 ```
 
-Inspect `build/reports/tests/test` and `build/reports/pluginVerifier`. The baseline covers Rider and IntelliJ IDEA 2026.3.1. The minimum supported build is 263.8311.190. Check newer releases separately as they become available.
+Inspect `build/reports/tests/test` and `build/reports/pluginVerifier`. The baseline covers IntelliJ IDEA 2025.1–2025.3, Rider 2025.1, and IntelliJ IDEA and Rider 2026.3.1. The minimum supported build is 251 (2025.1). Check newer releases separately as they become available.
 
 For a manual smoke test, use **Settings → Plugins → gear menu → Install Plugin from Disk**, select the new ZIP and restart the IDE. Check the plugin logo, PR and stack tabs, diff navigation, file picker and refresh interval menu.
 

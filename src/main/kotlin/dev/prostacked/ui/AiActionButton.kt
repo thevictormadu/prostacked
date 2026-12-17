@@ -9,7 +9,6 @@ internal class AiActionButton(caption: String, sparkle: Icon, private val runnin
     init {
         isOpaque = false
         putClientProperty("JButton.paintShadow", false)
-        cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
         icon = animation.icon
         if (running) disabledIcon = animation.icon
         addActionListener { action() }

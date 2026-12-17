@@ -35,17 +35,20 @@
     <h3>Manage the PR lifecycle</h3>
     <p>Create draft or ready pull requests, assign reviewers and assignees, add labels, request reviews, and close, reopen, or merge PRs. Merge actions respect GitHub's reported readiness. PR and stack lists refresh automatically while ProStacked is visible.</p>
 
-    <p><b>Requirements:</b> a compatible IntelliJ Platform 2026.3.1 or newer IDE with Git and Terminal support, a local GitHub.com repository, Git, and authenticated GitHub CLI. Stack operations require <code>gh-stack</code>. AI features require an installed and authenticated Copilot CLI or Codex CLI and use the selected provider's account and data policies.</p>
+    <p><b>Requirements:</b> a compatible IntelliJ Platform 2025.1 or newer IDE with Git and Terminal support, a local GitHub.com repository, Git, and authenticated GitHub CLI. Stack operations require <code>gh-stack</code>. AI features require an installed and authenticated Copilot CLI or Codex CLI and use the selected provider's account and data policies.</p>
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
-    <p>The plugin now appears as <b>ProStacked - GitHub PRs, Stacks &amp; AI Review</b> in the plugin manager. The IDE tool window is still called ProStacked.</p>
+    <p>ProStacked now supports <b>2025.1 and newer</b> JetBrains IDEs.</p>
     <ul>
+      <li>New <b>Git | ProStacked</b> menu. Refresh, New Pull Request, New Stack, Submit Review, Cancel Operation and Settings are now available from Find Action and can be given keyboard shortcuts.</li>
+      <li>The tool window toolbar now uses standard IDE buttons, and the status bar's Cancel button follows the IDE style.</li>
       <li>Check out a stack from the banner when GitHub CLI is missing local tracking, even if a layer is already checked out.</li>
       <li>Expand merged layers in the stack view and optionally delete local branches during Sync or after a confirmed PR or stack merge.</li>
       <li>Rebase warnings now follow the pull request's current base after lower layers merge.</li>
     </ul>
   ]]></change-notes>
+  <resource-bundle>messages.ProStackedBundle</resource-bundle>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.vcs</depends>
   <depends optional="true" config-file="vcs-plugin.xml">com.intellij.platform.vcs</depends>
@@ -59,4 +62,30 @@
     <postStartupActivity implementation="dev.prostacked.ui.DemoStartup"/>
     <notificationGroup id="ProStacked" displayType="BALLOON"/>
   </extensions>
+  <actions>
+    <action id="ProStacked.Refresh" class="dev.prostacked.ui.RefreshWorkspaceAction" icon="AllIcons.Actions.Refresh"/>
+    <action id="ProStacked.NewPullRequest" class="dev.prostacked.ui.NewPullRequestAction" icon="AllIcons.Vcs.Vendors.Github"/>
+    <action id="ProStacked.NewStack" class="dev.prostacked.ui.NewStackAction" icon="AllIcons.Vcs.Branch"/>
+    <action id="ProStacked.ShowDrafts" class="dev.prostacked.ui.ShowDraftsAction" icon="/icons/reviewComments.svg"/>
+    <action id="ProStacked.SubmitReview" class="dev.prostacked.ui.SubmitReviewAction" icon="/icons/publishComments.svg"/>
+    <action id="ProStacked.CancelOperation" class="dev.prostacked.ui.CancelOperationAction" icon="AllIcons.Actions.Suspend"/>
+    <action id="ProStacked.Settings" class="dev.prostacked.ui.OpenSettingsAction" icon="AllIcons.General.Settings"/>
+    <group id="ProStacked.New" popup="true" icon="AllIcons.General.Add">
+      <reference ref="ProStacked.NewPullRequest"/>
+      <reference ref="ProStacked.NewStack"/>
+    </group>
+    <group id="ProStacked.MainGroup" popup="true" icon="/icons/prostacked.svg">
+      <reference ref="ProStacked.Refresh"/>
+      <separator/>
+      <reference ref="ProStacked.NewPullRequest"/>
+      <reference ref="ProStacked.NewStack"/>
+      <separator/>
+      <reference ref="ProStacked.ShowDrafts"/>
+      <reference ref="ProStacked.SubmitReview"/>
+      <reference ref="ProStacked.CancelOperation"/>
+      <separator/>
+      <reference ref="ProStacked.Settings"/>
+      <add-to-group group-id="Git.MainMenu" anchor="last"/>
+    </group>
+  </actions>
 </idea-plugin>

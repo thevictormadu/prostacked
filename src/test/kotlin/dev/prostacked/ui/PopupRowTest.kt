@@ -18,25 +18,6 @@ class PopupRowTest {
         return visit(row)
     }
 
-    @Test fun `hover leaves the check beside the saved interval and only Off has a divider`() {
-        SwingUtilities.invokeAndWait {
-            val menu = RefreshIntervalStep(RefreshSchedule(30))
-            val renderer = menu.renderer()
-            val list = JList(menu.values.toTypedArray())
-            for (value in menu.values) {
-                val active = value == RefreshInterval.MINUTE
-                val row = renderer.getListCellRendererComponent(list, value, value.ordinal, active, false)
-                val parts = layout(row)
-                assertEquals(value == RefreshInterval.OFF, parts.any { it is JSeparator })
-                val labels = parts.filterIsInstance<JLabel>()
-                val title = labels.single { it.text == menu.getTextFor(value) }
-                val mark = labels.singleOrNull { it.icon === AllIcons.Actions.Checked }
-                assertEquals(value == RefreshInterval.HALF_MINUTE, mark != null)
-                if (mark != null) assertTrue(SwingUtilities.convertPoint(mark, 0, 0, row).x >= title.x + title.width)
-            }
-        }
-    }
-
     @Test fun `a deep project path leaves the folder name and arrow visible`() {
         SwingUtilities.invokeAndWait {
             val root = Path.of("project")

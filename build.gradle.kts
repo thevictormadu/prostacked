@@ -3,6 +3,7 @@ import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 plugins {
     kotlin("jvm") version "2.4.21"
     id("org.jetbrains.intellij.platform") version "2.20.1"
+    id("com.gradleup.shadow") version "9.6.1" apply false
 }
 group = "dev.prostacked"
 version = "0.3.0"
@@ -10,16 +11,30 @@ repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }
 }
-val baselineVersion = "2026.3.1"
+// Compile against the oldest supported platform so newer-only APIs fail at build time.
+val minimumVersion = "2025.1"
+// Newest platform verified in CI.
+val latestVersion = "2026.3.1"
+// IDEs ship their own, sometimes stripped, jsvg. Relocate ours so neither copy can shadow the other.
+val jsvg: Configuration by configurations.creating { isTransitive = false }
+val shadedJsvg = tasks.register<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadedJsvg") {
+    configurations.set(listOf(jsvg))
+    archiveBaseName.set("jsvg-relocated")
+    archiveClassifier.set("")
+    destinationDirectory.set(layout.buildDirectory.dir("shaded"))
+    relocate("com.github.weisj.jsvg", "dev.prostacked.shaded.jsvg")
+    exclude("META-INF/versions/**/module-info.class", "module-info.class")
+}
 dependencies {
+    jsvg("com.github.weisj:jsvg:2.2.0")
     intellijPlatform {
         val platformPath = providers.gradleProperty("localPlatform").orNull
-        if (platformPath != null) local(platformPath) else rider(baselineVersion)
+        if (platformPath != null) local(platformPath) else intellijIdeaCommunity(minimumVersion)
         bundledPlugin("Git4Idea")
         bundledPlugin("org.jetbrains.plugins.terminal")
         pluginVerifier()
     }
-    implementation("com.github.weisj:jsvg:2.2.0")
+    implementation(files(shadedJsvg))
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("org.commonmark:commonmark:0.24.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
@@ -30,28 +45,40 @@ dependencies {
     testRuntimeOnly("junit:junit:4.13.2")
 }
 kotlin {
-    jvmToolchain(25)
+    jvmToolchain(21)
     compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
-        // Match the supported IntelliJ Platform 263 SDK baseline.
-        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4)
-        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_4)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+        // Without compatibility bridges, overriding platform interfaces doesn't call their internal default methods.
+        jvmDefault.set(org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode.NO_COMPATIBILITY)
+        // 2025.1 bundles Kotlin stdlib 2.1.10; never call newer stdlib APIs.
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1)
+        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_1)
     }
 }
-java { sourceCompatibility = JavaVersion.VERSION_25; targetCompatibility = JavaVersion.VERSION_25 }
-tasks.test { useJUnitPlatform() }
+java { sourceCompatibility = JavaVersion.VERSION_21; targetCompatibility = JavaVersion.VERSION_21 }
+tasks.test {
+    useJUnitPlatform()
+    // Newer platforms need a newer runtime, e.g. -PlocalPlatform=<IDE>/Contents -PtestJavaVersion=25.
+    providers.gradleProperty("testJavaVersion").orNull?.let { version ->
+        javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(version.toInt())) })
+    }
+}
 intellijPlatform {
     pluginConfiguration {
         name = "ProStacked - GitHub PRs, Stacks & AI Review"
         version = project.version.toString()
-        ideaVersion { sinceBuild = "263.8311.190" }
+        ideaVersion { sinceBuild = "251" }
     }
     pluginVerification {
         ides {
             when {
                 providers.gradleProperty("verifyBaseline").orNull == "true" -> {
                     current()
-                    create(IntelliJPlatformType.IntellijIdea, baselineVersion)
+                    create(IntelliJPlatformType.IntellijIdeaCommunity, "2025.2")
+                    create(IntelliJPlatformType.IntellijIdea, "2025.3")
+                    create(IntelliJPlatformType.Rider, "2025.1")
+                    create(IntelliJPlatformType.IntellijIdea, latestVersion)
+                    create(IntelliJPlatformType.Rider, latestVersion)
                 }
                 providers.gradleProperty("localPlatform").isPresent -> current()
                 else -> recommended()

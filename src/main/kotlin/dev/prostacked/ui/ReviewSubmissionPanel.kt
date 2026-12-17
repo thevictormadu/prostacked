@@ -5,7 +5,6 @@ import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
-import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Graphics
@@ -82,7 +81,7 @@ internal class ReviewSubmissionPanel(
     }
     val submitButton = JButton("Submit review").apply {
         putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
-        isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        isOpaque = false
     }
     private val error = JBTextArea().apply {
         isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
@@ -113,7 +112,6 @@ internal class ReviewSubmissionPanel(
             }.apply {
                 isBorderPainted = false; isContentAreaFilled = false
                 isOpaque = false; border = JBUI.Borders.empty(); margin = JBUI.emptyInsets()
-                cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 toolTipText = "Close review preview"; accessibleContext.accessibleName = toolTipText
                 addActionListener { close() }
             }, BorderLayout.EAST)

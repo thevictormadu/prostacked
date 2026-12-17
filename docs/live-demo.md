@@ -35,4 +35,4 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21) ./gradlew liveIntegration \
 
 This opt-in task requires the PR's published branch/head and a clean worktree. It reads actual GitHub files, threads, checks, activity and stacks, calls the production Copilot runner, validates anchors, saves private drafts and confirms the checkout is unchanged. It consumes a Copilot request. It is never run by normal `test` or `check` tasks and never publishes comments. Reports and drafts are under ignored `build/reports/live-integration/`; they are separate from IDE drafts. Use the UI review action to populate the IDE's draft store.
 
-Prerequisites on another machine: JDK 25, Rider, GitHub CLI (`gh auth login`), Copilot CLI (`copilot login`), and `gh extension install github/gh-stack`. The fixtures can be checked out using `gh stack checkout 2` in a separate clone/worktree.
+Prerequisites on another machine: JDK 21 or newer, a 2025.1+ JetBrains IDE, GitHub CLI (`gh auth login`), Copilot CLI (`copilot login`), and `gh extension install github/gh-stack`. The fixtures can be checked out using `gh stack checkout 2` in a separate clone/worktree.

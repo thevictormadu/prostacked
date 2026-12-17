@@ -59,8 +59,8 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
                 }
                 is com.intellij.diff.tools.fragmented.UnifiedDiffViewer -> {
                     val caret = viewer.editor.caretModel.logicalPosition
-                    val mapped = viewer.transferLineFromOnesideStrict(caret.line) ?: return
-                    mapped.second to com.intellij.diff.util.LineCol(mapped.second.select(mapped.first), caret.column)
+                    val mapped = unifiedSourceLine(viewer, caret.line) ?: return
+                    mapped.second to com.intellij.diff.util.LineCol(mapped.first, caret.column)
                 }
                 else -> return
             }

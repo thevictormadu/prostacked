@@ -33,7 +33,7 @@ internal class StackPushPanel(private val repo: Repository, private val details:
             val detail = requireNotNull(row.details)
             val layer = detail.layer
             val checkbox = if (canSetStackReadiness(layer)) JCheckBox("Ready for review", layer.pr != null && detail.draft == false).apply {
-                isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                isOpaque = false
                 isEnabled = layer.pr == null || detail.draft != null
                 accessibleContext.accessibleName = "Ready for review: ${layer.branch}"
                 addActionListener { refreshCommands() }

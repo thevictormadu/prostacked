@@ -5,7 +5,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.notification.NotificationGroupManager
@@ -52,6 +51,9 @@ internal data class WorkspaceState(
 @Service(Service.Level.PROJECT)
 internal class WorkspaceHost(project: Project) : Disposable {
     val home = WorkspaceService(project)
+    /** Set while the tool window content exists; registered actions use it to reach the inbox. */
+    var browser: BrowserPanel? = null
+    var schedule: RefreshSchedule? = null
     override fun dispose() = home.dispose()
 }
 
@@ -883,12 +885,13 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val key = ReviewTabKey(repo.root.toString(), repo.slug, pr?.number, kind, state.account)
         lastEditor = kind
         val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr, this) }
-        FileEditorManager.getInstance(project).requestOpenFile(file, FileEditorOpenRequest.withFocus(focus))
-            .whenComplete { _, error ->
-                if (error != null && error !is java.util.concurrent.CancellationException) edt {
-                    notify("Could not open review tab", error.message ?: file.name, NotificationType.ERROR)
-                }
-            }
+        try {
+            FileEditorManager.getInstance(project).openFile(file, focus)
+        } catch (error: ProcessCanceledException) {
+            throw error
+        } catch (error: Exception) {
+            notify("Could not open review tab", error.message ?: file.name, NotificationType.ERROR)
+        }
     }
     fun loadDiff(snapshot: ReviewSnapshot, file: ChangedFile, done: (Result<Pair<String, String>>) -> Unit): Job {
         val repo = requireNotNull(state.repository)

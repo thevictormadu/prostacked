@@ -48,8 +48,7 @@ internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Pa
                               fileBackground: (String) -> Color? = { null }) = object : Tree() {
     override fun getToolTipText(event: java.awt.event.MouseEvent): String? {
         val path = getClosestPathForLocation(event.x, event.y) ?: return null
-        val bounds = (ui as? com.intellij.ui.tree.ui.DefaultTreeUI)?.getActualPathBounds(this, path)
-            ?: getPathBounds(path) ?: return null
+        val bounds = getPathBounds(path) ?: return null
         if (!bounds.contains(event.point)) return null
         val renderer = cellRenderer as? ChangedFilesRenderer ?: return super.getToolTipText(event)
         val row = getRowForPath(path)

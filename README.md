@@ -22,9 +22,9 @@ AI-generated comments remain private drafts until you publish them. AI is option
 
 ProStacked targets the **IntelliJ Platform**, including IntelliJ IDEA and Rider; it is not designed as a Rider-only plugin. An IDE must provide the required Platform/VCS, Git (`Git4Idea`), and Terminal plugins and compatible APIs.
 
-The current descriptor declares a minimum platform build of **263.8311.190** (2026.3.1). The December 12, 2026 release checks passed all 244 tests and the Plugin Verifier reported binary compatibility with **IntelliJ IDEA 2026.3.1 (263.8311.190)** and **Rider 2026.3.1 (263.8311.205)**. The verifier reported deprecated, scheduled-for-removal, and experimental API usages; these need maintenance as the platform evolves.
+ProStacked supports **2025.1 (build 251) and newer**, including IntelliJ IDEA, Rider, PyCharm, WebStorm, GoLand and other IDEs that bundle Git and Terminal. The plugin compiles against IntelliJ IDEA Community 2025.1, so newer-only APIs fail at build time, and CI runs the JetBrains Plugin Verifier against 2025.1, 2025.2, 2025.3, Rider 2025.1, and the 2026.3.1 IntelliJ IDEA and Rider releases.
 
-The default SDK is Rider 2026.3.1, with Java 25 and Kotlin 2.4 compilation targets. Earlier IDE releases are not supported by this package. The descriptor follows JetBrains’ current recommendation to omit an upper build limit; later versions remain subject to compatibility verification rather than a blanket testing claim. See [Marketplace publishing](docs/marketplace-release.md).
+Compilation targets Java 21 and Kotlin API level 2.1, matching what 2025.1 bundles. The descriptor follows JetBrains’ recommendation to omit an upper build limit; later versions remain subject to compatibility verification rather than a blanket testing claim. See [Marketplace publishing](docs/marketplace-release.md).
 
 
 ## Install and connect
@@ -43,7 +43,7 @@ Follow [Your first review](docs/user-guide.md#your-first-review) for a walkthrou
 
 ## Preview and develop
 
-Building requires **JDK 25**. Set `JAVA_HOME` to that JDK. On macOS, the verified Rider installation provides one at `/Applications/Rider.app/Contents/jbr/Contents/Home`. Run against your chosen local IDE installation:
+Building requires **JDK 21 or newer** in `JAVA_HOME`; Gradle provisions the JDK 21 toolchain if needed. On macOS, any 2025.1+ IDE provides one at `/Applications/<IDE>.app/Contents/jbr/Contents/Home`. Run against your chosen local IDE installation:
 
 ```sh
 ./gradlew runIde -Pdemo=true -PlocalPlatform="/path/to/IDE"

@@ -117,21 +117,18 @@ class VisibleWorkspaceRefreshTest {
             var saved = 60
             val schedule = RefreshSchedule(saved) { saved = it }
             val timer = VisibleWorkspaceRefresh(emptyList(), { true }, {}, {}, { true }, schedule = schedule)
-            fun checkMenu(menu: RefreshIntervalStep, expected: RefreshInterval) {
-                assertTrue(menu.values.all { menu.getIconFor(it) == null })
-                assertEquals(expected, menu.values.single { menu.checkmark(it) != null })
-                assertEquals(expected, menu.values[menu.defaultOptionIndex])
+            fun checkMenu(menu: List<RefreshIntervalAction>, expected: RefreshInterval) {
+                assertEquals(expected, menu.single { it.selected() }.interval)
             }
-            checkMenu(RefreshIntervalStep(schedule), RefreshInterval.MINUTE)
+            checkMenu(refreshIntervalActions(schedule), RefreshInterval.MINUTE)
             try {
                 for (interval in RefreshInterval.entries + RefreshInterval.TWO_MINUTES) {
-                    val menu = RefreshIntervalStep(schedule)
-                    menu.onChosen(menu.values[interval.ordinal], true)
+                    refreshIntervalActions(schedule)[interval.ordinal].choose()
                     assertEquals(interval.seconds, saved)
                     assertEquals(interval != RefreshInterval.OFF, timer.running)
                     assertEquals(saved * 1000, timer.delayMillis)
-                    checkMenu(RefreshIntervalStep(schedule), interval)
-                    checkMenu(RefreshIntervalStep(RefreshSchedule(saved)), interval)
+                    checkMenu(refreshIntervalActions(schedule), interval)
+                    checkMenu(refreshIntervalActions(RefreshSchedule(saved)), interval)
                 }
             } finally {
                 timer.dispose()

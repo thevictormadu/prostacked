@@ -13,6 +13,29 @@ import kotlin.test.*
 class TerminalReleaseTest {
     @TempDir lateinit var root: Path
 
+    @Test fun `terminal connector accepts the process type of the running platform`() {
+        assumeTrue(!com.intellij.openapi.util.SystemInfo.isWindows)
+        val process = com.intellij.execution.configurations.PtyCommandLine(listOf("/bin/echo", "prostacked-ok"))
+            .withConsoleMode(false).createProcess()
+        val constructor = ptyConnectorConstructor(process)
+        if (constructor != null) {
+            assertTrue(constructor.parameterTypes[0].isInstance(process))
+            process.destroy()
+            return
+        }
+        // Older platforms only accept PtyProcess; a plain-process fallback must still stream output.
+        val connector = ptyConnector(process)
+        try {
+            val output = StringBuilder(); val buffer = CharArray(256)
+            while (!output.contains("prostacked-ok")) {
+                val read = connector.read(buffer, 0, buffer.size)
+                if (read < 0) break
+                output.append(buffer, 0, read)
+            }
+            assertContains(output, "prostacked-ok")
+        } finally { connector.close() }
+    }
+
     @Test fun `fix waits for completion then leaves a working shell with output intact`() {
         assumeTrue(Files.isExecutable(Path.of("/bin/sh")))
         val receipt = root.resolve("fix completion.json")

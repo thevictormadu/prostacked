@@ -6,6 +6,8 @@ import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.ui.awt.RelativePoint
 import java.awt.datatransfer.StringSelection
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.ListPopup
@@ -24,6 +26,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.popup.AbstractPopup
 import com.intellij.ui.components.*
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.*
@@ -33,8 +36,6 @@ import java.nio.file.Path
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 
-// Inherit the platform defaults without generating bridges to deprecated factory methods.
-@JvmDefaultWithoutCompatibility
 class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
         val service = WorkspaceService.get(project)
@@ -48,13 +49,15 @@ class ProStackedToolWindowFactory : ToolWindowFactory, DumbAware {
         val tabs = WorkspaceTabs(service, toolWindow, browser.pullRequestsPanel, schedule)
         Disposer.register(toolWindow.disposable, tabs)
         toolWindow.setContentUiType(ToolWindowContentUiType.TABBED, null)
+        val host = project.getService(WorkspaceHost::class.java)
+        host.browser = browser
+        host.schedule = schedule
+        Disposer.register(toolWindow.disposable) { host.browser = null; host.schedule = null }
+        val actions = ActionManager.getInstance()
         toolWindow.setTitleActions(listOf(
-            workspaceRefreshAction(project, browser.refreshAction(), schedule),
-            object : DumbAwareAction("ProStacked Settings", "Configure CLI paths and project review preferences", AllIcons.General.Settings) {
-                override fun actionPerformed(event: AnActionEvent) {
-                    com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.ProStackedConfigurable::class.java)
-                }
-            },
+            actions.getAction("ProStacked.New"),
+            workspaceRefreshAction(actions.getAction("ProStacked.Refresh"), schedule),
+            actions.getAction("ProStacked.Settings"),
         ))
     }
 }
@@ -104,15 +107,8 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
     }
     private var filters = PullRequestFilter()
     private val filterControls = linkedMapOf<String, CompactFilterControl>()
-    private val createPr = createIconButton("Create", ::showCreateMenu)
-    private fun showCreateMenu() {
-        val menu = DefaultActionGroup()
-        menu.add(checkedOption("New pull request…", false, !service.state.offline) { WorkspaceActions(service).createPr() })
-        menu.add(checkedOption("New stack…", false) { WorkspaceActions(service).createStack() })
-        popup("Create", menu, createPr).showUnderneathOf(createPr)
-    }
     private val statusLabels = mutableListOf<JBLabel>()
-    private val cancelButtons = mutableListOf<JButton>()
+    private val cancelToolbars = mutableListOf<ActionToolbar>()
     val pullRequestsPanel = JPanel(BorderLayout())
     private val lists = JPanel(CardLayout())
     private var stackStatus: String? = null
@@ -166,11 +162,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
 
         val top = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(10, 12, 4, 12)
-            add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                isOpaque = false
-                add(search, BorderLayout.CENTER)
-                add(createPr, BorderLayout.EAST)
-            }, BorderLayout.NORTH)
+            add(search, BorderLayout.NORTH)
             add(filterRow, BorderLayout.CENTER)
         }
         prList.apply {
@@ -278,8 +270,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             override fun actionPerformed(e: java.awt.event.ActionEvent) { stackList.selectedValue?.let(service::openStack) }
         })
         unsubscribe = service.listen { state ->
-            createPr.isEnabled = !state.busy && state.repository != null
-            cancelButtons.forEach { it.isVisible = state.busy }
+            cancelToolbars.forEach { it.component.isVisible = state.busy }
             statusLabels.forEach {
                 it.icon = if (state.busy) com.intellij.ui.AnimatedIcon.Default.INSTANCE else null
                 it.text = when {
@@ -308,20 +299,13 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         else service.message("No Git repository found. Open or initialize a Git repository, then refresh ProStacked.")
     }
 
-    fun refreshAction() = object : DumbAwareAction("Refresh workspace", "Reload pull requests, stacks, and the active review", AllIcons.Actions.Refresh) {
-        override fun getActionUpdateThread() = ActionUpdateThread.EDT
-        override fun update(e: AnActionEvent) {
-            e.presentation.text = schedule.interval.tooltip
-            e.presentation.isEnabled = service.tabs?.active()?.state?.busy != true && !service.state.busy
-        }
-        override fun actionPerformed(e: AnActionEvent) {
-            val active = service.tabs?.active() ?: service
-            active.clearPickerCaches()
-            if (service.state.repository == null) connectProject()
-            else {
-                active.refresh(filters.needsClosedPullRequests, includeStacks = true)
-                if (active === service) service.tabs?.refreshVisibleChecks()
-            }
+    fun refreshNow() {
+        val active = service.tabs?.active() ?: service
+        active.clearPickerCaches()
+        if (service.state.repository == null) connectProject()
+        else {
+            active.refresh(filters.needsClosedPullRequests, includeStacks = true)
+            if (active === service) service.tabs?.refreshVisibleChecks()
         }
     }
 
@@ -344,24 +328,29 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             .show(RelativePoint(prList, point))
     }
 
-    private fun statusBar() = JPanel(BorderLayout()).apply {
-        border = JBUI.Borders.empty(5, 12)
+    private fun statusBar(): JPanel = JPanel(BorderLayout()).apply strip@{
+        border = JBUI.Borders.empty(2, 12, 2, 6)
         val label = JBLabel().apply {
             foreground = muted()
-            font = font.deriveFont(font.size2D - 1)
-            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            font = JBFont.small()
             addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(e: MouseEvent) { showText(service.project, "Workspace status", service.state.message) }
+                override fun mouseClicked(e: MouseEvent) {
+                    JBPopupFactory.getInstance().createMessage(service.state.message)
+                        .showUnderneathOf(this@apply)
+                }
             })
         }
         statusLabels.add(label)
         add(label)
-        add(flatButton("", "Cancel current operation") { service.cancel() }.apply {
-            icon = AllIcons.Actions.Cancel
-            accessibleContext.accessibleName = "Cancel current operation"
-            isVisible = false
-            cancelButtons.add(this)
-        }, BorderLayout.EAST)
+        val cancel = ActionManager.getInstance().createActionToolbar("ProStacked.Status",
+            DefaultActionGroup(ActionManager.getInstance().getAction("ProStacked.CancelOperation")), true).apply {
+            targetComponent = this@strip
+            component.isOpaque = false
+            component.border = JBUI.Borders.empty()
+            component.isVisible = false
+        }
+        cancelToolbars.add(cancel)
+        add(cancel.component, BorderLayout.EAST)
     }
 
     private fun applyFilters(next: PullRequestFilter) {
@@ -536,25 +525,6 @@ private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {
     horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
 }
 private fun muted(): Color = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
-private fun flatButton(text: String, tooltip: String, action: () -> Unit) = button(text, action).apply {
-    isContentAreaFilled = false
-    isBorderPainted = false
-    border = JBUI.Borders.empty(4, 3)
-    margin = JBUI.emptyInsets()
-    toolTipText = tooltip
-    cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-}
-
-private fun createIconButton(tooltip: String, action: () -> Unit) = flatButton("", tooltip, action).apply {
-    icon = AllIcons.General.Add
-    border = JBUI.Borders.empty()
-    iconTextGap = 0
-    // Bypass the IDE's minimum text-button width for this icon-only action.
-    preferredSize = Dimension(icon.iconWidth, icon.iconHeight)
-    minimumSize = preferredSize
-    accessibleContext.accessibleName = tooltip
-}
-
 /** Keep all filters accessible when the user narrows the tool window. */
 internal class FilterWrapLayout(private val initialWidth: Int = Int.MAX_VALUE) : FlowLayout(LEFT, JBUI.scale(6), JBUI.scale(2)) {
     override fun preferredLayoutSize(target: Container): Dimension {

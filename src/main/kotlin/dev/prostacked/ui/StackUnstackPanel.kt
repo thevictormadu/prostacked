@@ -53,7 +53,7 @@ internal class StackUnstackPanel(private val repo: Repository, private val previ
             add(commandPreview(commands))
         }, BorderLayout.SOUTH)
         listOf(github, closePulls, deleteRemote, deleteLocal).forEach { box ->
-            box.isOpaque = false; box.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            box.isOpaque = false
             box.addActionListener { refresh() }
         }
         closePulls.isEnabled = preview.openPulls.isNotEmpty(); deleteRemote.isEnabled = preview.remoteHeads.isNotEmpty(); deleteLocal.isEnabled = preview.localHeads.isNotEmpty()

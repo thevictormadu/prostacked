@@ -67,7 +67,6 @@ internal class PublishedReviewCommentCard(
             isOpaque = false; isContentAreaFilled = false; isBorderPainted = false
             border = JBUI.Borders.empty(); margin = JBUI.emptyInsets()
             putClientProperty("JButton.paintShadow", false)
-            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
             icon = com.intellij.util.IconUtil.scale(AllIcons.Actions.Close, null, 1.5f)
             toolTipText = "Cancel editing"; accessibleContext.accessibleName = toolTipText
             isEnabled = enabled
