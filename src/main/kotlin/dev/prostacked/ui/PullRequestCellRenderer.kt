@@ -35,7 +35,7 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
         }, BorderLayout.SOUTH)
     }
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
-        background = if (selected) list.selectionBackground else list.background
+        background = list.rowBackground(index, selected)
         val foreground = if (selected) list.selectionForeground else list.foreground
         title.font = JBFont.create(list.font, false).asPlain()
         title.foreground = foreground
@@ -98,8 +98,8 @@ internal fun JList<PullRequest>.pullRequestToolTip(point: Point): String? {
     var y = point.y - bounds.y
     while (target is Container) {
         target.doLayout()
-        val child = target.getComponentAt(x, y) ?: break
-        if (child === target) break
+        // Shared renderers keep stale bounds on hidden children, so only visible ones can be hovered.
+        val child = target.components.firstOrNull { it.isVisible && it.bounds.contains(x, y) } ?: break
         x -= child.x
         y -= child.y
         target = child

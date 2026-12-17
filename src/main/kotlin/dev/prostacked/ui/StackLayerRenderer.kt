@@ -113,7 +113,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                 return super.getToolTipText(event)
             }
         }.apply {
-            isOpaque = true; background = if (selected) list.selectionBackground else list.background
+            isOpaque = true; background = list.rowBackground(index, selected)
             border = JBUI.Borders.empty(0, 4, 0, 10)
             add(object : JComponent() {
                 init { preferredSize = JBUI.size(15, 1) }

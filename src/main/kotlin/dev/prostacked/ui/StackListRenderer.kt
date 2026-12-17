@@ -48,7 +48,7 @@ internal class StackListRenderer(
 ) : ListCellRenderer<PrStack> {
     override fun getListCellRendererComponent(list: JList<out PrStack>, value: PrStack, index: Int, selected: Boolean, focus: Boolean): Component =
         JPanel(BorderLayout(JBUI.scale(8), JBUI.scale(4))).apply {
-            border = JBUI.Borders.empty(9, 12); background = if (selected) list.selectionBackground else list.background
+            border = JBUI.Borders.empty(9, 12); background = list.rowBackground(index, selected)
             add(JBLabel(value.layers.lastOrNull()?.title?.takeIf { it.isNotBlank() } ?: value.layers.lastOrNull()?.branch ?: "Empty stack").apply {
                 foreground = if (selected) list.selectionForeground else list.foreground; font = JBFont.create(list.font, false).asBold(); putClientProperty("html.disable", true)
             })

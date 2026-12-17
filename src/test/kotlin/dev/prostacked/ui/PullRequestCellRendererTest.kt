@@ -86,6 +86,32 @@ class PullRequestCellRendererTest {
         }
     }
 
+    @Test fun `hidden badges from earlier rows do not swallow status and badge tooltips`() {
+        SwingUtilities.invokeAndWait {
+            val draft = PullRequest(9, "Draft", "", "alex", "d", "main", "head", "base", "open", true, "", "", "acme/app", commentCount = 1)
+            val open = PullRequest(8, "Pricing", "", "alex", "pricing", "main", "head", "base",
+                "open", false, "", "", "acme/app", mergeable = "clean", checksStatus = "FAILURE", commentCount = 2)
+            val list = JList(arrayOf(draft, open)).apply { cellRenderer = PullRequestCellRenderer(); fixedCellWidth = 0; setSize(500, 200) }
+            fun tipAt(row: Int, pick: (List<JLabel>) -> JLabel): String? {
+                val bounds = list.getCellBounds(row, row)
+                val cell = list.cellRenderer.getListCellRendererComponent(list, list.model.getElementAt(row), row, false, false) as Container
+                cell.setSize(bounds.size); layoutTree(cell)
+                val label = pick(descendants(cell).filterIsInstance<JLabel>())
+                val point = SwingUtilities.convertPoint(label, label.width / 2, label.height / 2, cell).apply { translate(bounds.x, bounds.y) }
+                return list.pullRequestToolTip(point)
+            }
+            assertEquals("Draft pull request: not ready for review", tipAt(0) { labels -> labels.single { it is PullRequestStateBadge } })
+            // The open row hides its badge; the draft row's stale badge bounds must not hide the status icon tooltip.
+            assertEquals("Checks are failing", tipAt(1) { labels -> labels.single { it.icon is MergeIndicator } })
+        }
+    }
+    @Test fun `hovered rows use the platform hover background and selection still wins`() {
+        val list = JList(arrayOf("a", "b")).apply { background = Color.WHITE; selectionBackground = Color.BLUE }
+        list.putClientProperty(HOVERED_ROW, 1)
+        assertEquals(Color.WHITE, list.rowBackground(0, false))
+        assertEquals(com.intellij.util.ui.JBUI.CurrentTheme.List.Hover.background(false), list.rowBackground(1, false))
+        assertEquals(Color.BLUE, list.rowBackground(1, true))
+    }
     @Test fun `trailing icon and comment slots align across rows and zero comments are hidden`() {
         SwingUtilities.invokeAndWait {
             val list = JList<PullRequest>().apply { font = Font(Font.DIALOG, Font.PLAIN, 13) }

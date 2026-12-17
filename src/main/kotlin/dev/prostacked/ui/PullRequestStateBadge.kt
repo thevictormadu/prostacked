@@ -25,7 +25,14 @@ internal class PullRequestStateBadge : JLabel() {
 
     fun setState(state: String, baseFont: Font) {
         text = state.replaceFirstChar(Char::uppercaseChar)
-        toolTipText = UNSTABLE_HINT.takeIf { state == "unstable" }
+        toolTipText = when (state) {
+            "unstable" -> UNSTABLE_HINT
+            "draft" -> "Draft pull request: not ready for review"
+            "open" -> "Open pull request"
+            "merged" -> "Merged"
+            "closed" -> "Closed without merging"
+            else -> null
+        }
         font = JBFont.create(baseFont, false).asPlain().lessOn(3f)
         val colors = when (state) {
             "ready", "open" -> ProStackedColors.successBackground to ProStackedColors.successForeground

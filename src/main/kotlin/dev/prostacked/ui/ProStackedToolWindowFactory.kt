@@ -513,10 +513,32 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
     override fun dispose() { automaticRefresh.dispose(); unsubscribe() }
 }
 
-/** Use the platform's focused/unfocused list selection colours. */
+/** Use the platform's focused/unfocused list selection colours and highlight the row under the mouse. */
 internal open class SoftSelectionList<T>(model: ListModel<T>) : JBList<T>(model) {
+    init {
+        val hover = object : java.awt.event.MouseAdapter() {
+            override fun mouseMoved(e: MouseEvent) = setHovered(locationToIndex(e.point).takeIf { it >= 0 && getCellBounds(it, it)?.contains(e.point) == true } ?: -1)
+            override fun mouseExited(e: MouseEvent) = setHovered(-1)
+        }
+        addMouseListener(hover); addMouseMotionListener(hover)
+    }
+    private fun setHovered(index: Int) {
+        val previous = getClientProperty(HOVERED_ROW) as? Int ?: -1
+        if (previous == index) return
+        putClientProperty(HOVERED_ROW, index)
+        for (row in listOf(previous, index)) if (row in 0 until model.size) getCellBounds(row, row)?.let(::repaint)
+    }
     override fun getSelectionBackground(): Color = UIUtil.getListSelectionBackground(hasFocus())
     override fun getSelectionForeground(): Color = UIUtil.getListSelectionForeground(hasFocus())
+}
+
+internal const val HOVERED_ROW = "ProStacked.hoveredRow"
+
+/** Row background shared by list renderers: selection wins, then the platform hover colour. */
+internal fun JList<*>.rowBackground(index: Int, selected: Boolean): Color = when {
+    selected -> selectionBackground
+    index >= 0 && getClientProperty(HOVERED_ROW) == index -> JBUI.CurrentTheme.List.Hover.background(hasFocus())
+    else -> background
 }
 
 private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {
