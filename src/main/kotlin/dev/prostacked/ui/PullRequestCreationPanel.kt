@@ -86,10 +86,17 @@ internal class PullRequestCreationPanel(
     }
     private val commitSubject = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
     private val files = changedFilesTree(service.project, { repository.root }).apply { isRootVisible = false }
-    private val title = JBTextField().apply {
+    // Wraps long titles instead of scrolling them out of view; line breaks are not allowed in a PR title.
+    private val title = JBTextArea().apply {
         emptyText.text = "Pull request title"; accessibleContext.accessibleName = "Pull request title"
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
-        font = JBFont.label().biggerOn(2f).asBold()
+        lineWrap = true; wrapStyleWord = true
+        font = JBFont.label().biggerOn(1f).asBold()
+        (document as javax.swing.text.AbstractDocument).documentFilter = SingleLineFilter
+        setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, null)
+        setFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, null)
+        inputMap.put(KeyStroke.getKeyStroke("ENTER"), "focusDescription")
+        actionMap.put("focusDescription", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) = transferFocus() })
     }
     private val description = JBTextArea(4, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = JBFont.label()
@@ -119,7 +126,7 @@ internal class PullRequestCreationPanel(
     }
     private val retry = ActionLink("Refresh").apply { addActionListener { loadOptions() } }
     private val status = JBTextArea().apply {
-        isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
+        isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true; border = JBUI.Borders.empty()
         font = JBFont.medium(); foreground = UIUtil.getContextHelpForeground()
     }
     private val progress = JBLabel()
@@ -132,7 +139,6 @@ internal class PullRequestCreationPanel(
         add(editor, "form")
         editor.add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             isOpaque = false; border = JBUI.Borders.emptyBottom(10)
-            add(JBLabel("New Pull Request").apply { font = JBFont.label().asBold() })
             add(CreationBranchRow(baseLink, headLink))
             add(existingPullWarning)
             add(JPanel(BorderLayout()).apply {
@@ -146,34 +152,28 @@ internal class PullRequestCreationPanel(
             })
             add(commitSubject)
         }, BorderLayout.NORTH)
-        val form = ReviewPage().apply {
-            border = JBUI.Borders.empty(12, 0, 0, 0); isOpaque = false
-            add(title)
+        // The description takes the space left between the title and the metadata rows.
+        val form = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+            border = JBUI.Borders.emptyTop(12); isOpaque = false
+            add(title, BorderLayout.NORTH)
             add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                add(description)
+                add(JBScrollPane(description).apply {
+                    border = JBUI.Borders.empty(); isOpaque = false; viewport.isOpaque = false
+                    horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+                })
                 add(JPanel(BorderLayout()).apply {
                     isOpaque = false; add(generate, BorderLayout.NORTH)
                 }, BorderLayout.EAST)
             })
-            add(JSeparator()); add(metadataRow("Reviewers", reviewerLink)); add(metadataRow("Assignees", assigneeLink)); add(metadataRow("Labels", labelLink))
+            add(JPanel(VerticalLayout(0)).apply {
+                isOpaque = false
+                add(JSeparator()); add(metadataRow("Reviewers", reviewerLink)); add(metadataRow("Assignees", assigneeLink)); add(metadataRow("Labels", labelLink))
+            }, BorderLayout.SOUTH)
         }
         editor.add(com.intellij.ui.OnePixelSplitter(true, 0.5f).apply {
             firstComponent = JBScrollPane(files).apply { border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 85) }
-            secondComponent = JBScrollPane(form).apply {
-                border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 210)
-                isOpaque = false; viewport.isOpaque = false
-                verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER
-                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-                // Keep trackpad/wheel navigation for shorter panels without painting a bar.
-                isWheelScrollingEnabled = false
-                addMouseWheelListener { event ->
-                    val bar = verticalScrollBar
-                    val step = form.getScrollableUnitIncrement(viewport.viewRect, SwingConstants.VERTICAL, if (event.preciseWheelRotation < 0) -1 else 1)
-                    bar.value += (event.preciseWheelRotation * event.scrollAmount * step).toInt()
-                    event.consume()
-                }
-            }
+            secondComponent = form.apply { minimumSize = JBUI.size(50, 210) }
             border = JBUI.Borders.empty()
         })
         editor.add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
@@ -276,7 +276,7 @@ internal class PullRequestCreationPanel(
         for (control in listOf(baseLink, headLink, reviewerLink, assigneeLink, labelLink)) control.isEnabled = !busy && options != null
         retry.isEnabled = !busy
         title.isEditable = !busy; description.isEditable = !busy
-        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; cancel.isVisible = busy
+        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; progress.isVisible = busy; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
         generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.FeedbackAi
         val request = request()
@@ -427,3 +427,11 @@ internal fun demoCreationPreview(base: CreationBranch, head: CreationBranch) = P
     listOf(CreationCommit("a1b2c3d", "Add input validation", "Alex", "2026-12-10T10:00:00Z"),
         CreationCommit("b2c3d4e", "Cover invalid inputs", "Alex", "2026-12-10T11:00:00Z")),
     listOf(ChangedFile("src/AuthService.cs", null, "modified", 12, 3, null), ChangedFile("tests/AuthServiceTests.cs", null, "added", 25, 0, null)))
+
+internal object SingleLineFilter : javax.swing.text.DocumentFilter() {
+    private fun flat(text: String?) = text?.replace(Regex("\\s*[\\r\\n]+\\s*"), " ")
+    override fun insertString(fb: FilterBypass, offset: Int, text: String?, attrs: javax.swing.text.AttributeSet?) =
+        super.insertString(fb, offset, flat(text), attrs)
+    override fun replace(fb: FilterBypass, offset: Int, length: Int, text: String?, attrs: javax.swing.text.AttributeSet?) =
+        super.replace(fb, offset, length, flat(text), attrs)
+}
