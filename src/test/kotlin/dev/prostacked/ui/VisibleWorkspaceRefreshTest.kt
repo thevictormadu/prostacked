@@ -71,6 +71,24 @@ class VisibleWorkspaceRefreshTest {
         assertSame(pushed, refreshedWorkspaceLists(expected, pushed, expected.pulls, expected.stacks, passed))
     }
 
+    @Test fun `inbox poll racing another tab's update merges instead of discarding fresh rows`() {
+        val state = DemoData.state(Path.of("/tmp/demo"))
+        val (first, second) = state.pulls.take(2)
+        val expected = state
+        val created = first.copy(number = 9999, title = "Just created")
+        val tabUpdated = first.copy(checksStatus = "FAILURE")
+        val current = expected.copy(message = "Opened PR", pulls = listOf(created) + expected.pulls.map {
+            if (it.number == first.number) tabUpdated else it
+        })
+        val fetched = expected.pulls.map { if (it.number == second.number) it.copy(checksStatus = "SUCCESS") else it }
+        val result = refreshedWorkspaceLists(expected, current, fetched, expected.stacks)
+        assertEquals(created, result.pulls.first())
+        assertEquals(tabUpdated, result.pulls.single { it.number == first.number })
+        assertEquals("SUCCESS", result.pulls.single { it.number == second.number }.checksStatus)
+        val removed = current.copy(pulls = current.pulls.filterNot { it.number == second.number })
+        assertTrue(refreshedWorkspaceLists(expected, removed, fetched, expected.stacks).pulls.none { it.number == second.number })
+    }
+
     @Test fun `opening triggers immediate load and hidden construction does not`() {
         SwingUtilities.invokeAndWait {
             var visible = false
