@@ -83,12 +83,15 @@ internal class CommentListRow : JPanel(BorderLayout(0, JBUI.scale(4))) {
 }
 
 private class CommentStatusBadge(status: String, baseFont: Font, muted: Boolean) : JBLabel(status) {
-    private val fill = if (status == "Resolved" && !muted) ProStackedColors.successBackground else ProStackedColors.neutralBackground
+    private val failure = status in setOf("Publish failed", "Needs recheck") && !muted
+    private val fill = if (status == "Resolved" && !muted) ProStackedColors.successBackground
+        else if (failure) ProStackedColors.failureBackground else ProStackedColors.neutralBackground
     init {
         isOpaque = false
         font = baseFont
         border = JBUI.Borders.empty(1, 5)
-        foreground = if (status == "Resolved" && !muted) ProStackedColors.successForeground else ProStackedColors.neutralForeground
+        foreground = if (status == "Resolved" && !muted) ProStackedColors.successForeground
+            else if (failure) ProStackedColors.failureForeground else ProStackedColors.neutralForeground
     }
     override fun paintComponent(g: Graphics) {
         val graphics = g.create() as Graphics2D

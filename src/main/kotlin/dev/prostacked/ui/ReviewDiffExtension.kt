@@ -178,7 +178,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     cards[id]?.panel?.draft?.threadId?.let { threadPanels[it]?.revealReplies() }
                     val first = displayLine(target.side, target.startLine)
                     if (first in 0..line) e.selectionModel.setSelection(e.document.getLineStartOffset(first), e.document.getLineEndOffset(line))
-                    cards[id]?.panel?.focusCard()
+                    cards[id]?.panel?.let { if (target.edit) it.startEditing() else it.focusCard() }
                 }
             }
         }

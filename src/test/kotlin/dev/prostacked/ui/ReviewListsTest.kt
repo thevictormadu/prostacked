@@ -43,7 +43,11 @@ class ReviewListsTest {
             fun tooltip(x: Int) = list.getToolTipText(MouseEvent(list, MouseEvent.MOUSE_MOVED,
                 System.currentTimeMillis(), 0, x, bounds.y + bounds.height / 2, 0, false))
             assertEquals("Include draft in review", tooltip(4))
-            assertNull(tooltip(80), "The checkbox tooltip must not cover the comment preview")
+            assertEquals(ai.anchor!!.path, tooltip(80), "The preview shows the full path, not the checkbox tooltip")
+            val summary = descendants(panel).filterIsInstance<JLabel>().single { it.text.endsWith("included in review") }
+            assertEquals("1 of 2 included in review", summary.text)
+            val selectAll = descendants(panel).filterIsInstance<com.intellij.ui.components.ActionLink>().single()
+            assertEquals("Select all", selectAll.text)
             assertFalse(ai.id in progress.choice(rows, snapshot.pr.headSha).ids)
             click(4)
             assertTrue(ai.id in progress.choice(rows, snapshot.pr.headSha).ids)
@@ -58,7 +62,17 @@ class ReviewListsTest {
             list.selectedIndex = rows.indexOfFirst { it.id == stale.id }
             list.actionMap.get("includeDraft").actionPerformed(ActionEvent(list, 0, ""))
             assertFalse(stale.id in progress.choice(rows, snapshot.pr.headSha).ids)
-            assertTrue(descendants(panel).filterIsInstance<JButton>().isEmpty(), "No separate draft action buttons")
+            assertTrue(descendants(panel).filterIsInstance<JButton>().all { it is com.intellij.ui.components.ActionLink }, "No separate draft action buttons")
+            refresh(); selectAll.doClick(); refresh()
+            assertTrue(listOf(human.id, ai.id).all { it in progress.choice(rows, snapshot.pr.headSha).ids })
+            assertFalse(stale.id in progress.choice(rows, snapshot.pr.headSha).ids, "Drafts needing recheck stay excluded")
+            assertEquals("Select none", selectAll.text)
+            selectAll.doClick(); refresh()
+            assertTrue(progress.choice(rows, snapshot.pr.headSha).ids.none { it in setOf(human.id, ai.id) })
+            val file = human.anchor!!.path.substringAfterLast('/')
+            assertEquals("$file:1", draftListDetails(human, snapshot))
+            assertEquals("AI draft · $file:2–4 · base", draftListDetails(ai.copy(anchor = ai.anchor!!.copy(side = DiffSide.LEFT, startLine = 2, endLine = 4)), snapshot))
+            assertEquals(listOf("Needs recheck"), draftStatuses(rows.single { it.id == stale.id }))
         }
     }
 

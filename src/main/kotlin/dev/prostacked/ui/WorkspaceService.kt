@@ -842,7 +842,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     fun clearSubmittedProgress(key: ReviewSession, submitted: Set<String>) = edt {
         progress.update(key) { it.copy(summary = "", event = "COMMENT", selection = it.selection - submitted, draftId = it.draftId?.takeUnless(submitted::contains)) }
     }
-    fun navigateDraft(draft: ReviewDraft) {
+    fun navigateDraft(draft: ReviewDraft, edit: Boolean = false) {
         val snapshot = state.snapshot ?: return
         if (drafts().none { it.id == draft.id }) return
         progress.update(session()) { it.copy(draftId = draft.id) }
@@ -857,7 +857,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             return
         }
         val thread = snapshot.threads.firstOrNull { it.id == draft.threadId }
-        val target = draftTarget(snapshot, draft)
+        val target = draftTarget(snapshot, draft)?.copy(edit = edit)
         val file = snapshot.files.firstOrNull { it.path == target?.path }
         if (file != null) openDiff(file, focus = true, target = target)
         else if (thread != null) ThreadDialog(this, thread).show()

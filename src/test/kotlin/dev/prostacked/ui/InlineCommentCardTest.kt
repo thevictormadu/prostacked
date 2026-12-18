@@ -131,6 +131,18 @@ class InlineCommentCardTest {
             assertTrue(descendants(InlineCommentCard(base, { null }, true, {}, {}, { null }, {})).filterIsInstance<JLabel>().any { it.text.endsWith("(base)") })
         }
     }
+    @Test fun `saved draft header is one line with a tinted pending pill and can be reopened for editing`() {
+        SwingUtilities.invokeAndWait {
+            val saved = draft().copy(body = "good")
+            val card = InlineCommentCard(saved, { "code" }, false, {}, {}, { null }, {})
+            val pending = descendants(card).filterIsInstance<JLabel>().single { it.text == "Pending" }
+            val location = descendants(card).filterIsInstance<JLabel>().single { it.text == ReviewCommentCard.location(saved.anchor!!) }
+            assertSame(pending.parent, location.parent, "Status and location share the header row")
+            assertNotEquals(ProStackedColors.neutralBackground.rgb, pending.background.rgb)
+            card.startEditing()
+            assertTrue(descendants(card).filterIsInstance<JLabel>().any { it.text == "Edit comment" })
+        }
+    }
     private fun buttonForPreview() = commentCardButton("Add comment")
     private fun button(root: Container, text: String) = descendants(root).filterIsInstance<AbstractButton>().first { it.text == text }
     private fun closeEditor(root: Container) = descendants(root).filterIsInstance<com.intellij.ui.InplaceButton>().first { it.accessibleContext.accessibleName == "Cancel editing" }

@@ -164,12 +164,24 @@ internal class InlineCommentCard(
                         render()
                     } }
                 })
-            add(commentHeader("You", label, draft.aiGenerated, draft.anchor?.let(ReviewCommentCard::location), actions), BorderLayout.NORTH)
+            val accent = when (draft.state) {
+                DraftState.FAILED, DraftState.NEEDS_RECHECK -> ProStackedColors.failureForeground
+                DraftState.PUBLISHED -> null
+                else -> if (draft.aiGenerated) AI_ACCENT else HUMAN_DRAFT_ACCENT
+            }
+            add(commentHeader("You", label, draft.aiGenerated,
+                draft.anchor?.let { ReviewCommentCard.location(it) + if (it.side == DiffSide.LEFT) " (base)" else "" },
+                actions, statusAccent = accent), BorderLayout.NORTH)
             renderedCode = code()
             add(inlineCommentBody(draft.body, renderedCode, draft.anchor))
             (notice ?: draft.error)?.let { add(prose(it), BorderLayout.SOUTH) }
         }
         revalidate(); repaint(); resized()
+    }
+    /** Opens the saved draft for editing, e.g. from the Drafts list context menu. */
+    fun startEditing() {
+        if (editing || !active || draft.state in setOf(DraftState.PUBLISHING, DraftState.PUBLISHED)) { focusCard(); return }
+        editing = true; editor.text = draft.body; render(); focusEditor()
     }
     private fun confirm(owner: JComponent, message: String, caption: String, action: () -> Unit) {
         val expected = draft

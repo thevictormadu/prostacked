@@ -90,7 +90,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     }
     private val checks = CheckStatusPanel(service::openChecks)
     private val reviewerStatus = ReviewerStatusPanel(service::openSummary, PrConflictActions(service, this))
-    private val drafts = DraftQueuePanel(service::navigateDraft) { draft, included ->
+    private val drafts = DraftQueuePanel(service::navigateDraft, { service.navigateDraft(it, edit = true) }, service::remove) { draft, included ->
         val snapshot = service.state.snapshot ?: return@DraftQueuePanel
         val rows = currentDrafts(snapshot, service.drafts())
         service.progress.update(service.session()) { previous ->

@@ -61,41 +61,52 @@ internal open class ReviewCommentCard(
             JBUI.Borders.customLine(accent, 0, if (nestedReply) 2 else 3, 0, 0), JBUI.Borders.empty(10))
     }
 
+    /**
+     * Single-line header: author, status pill, AI origin and muted metadata, with actions on the right.
+     * HorizontalLayout has no leading gap, so the header aligns with the comment body.
+     */
     protected fun commentHeader(author: String, status: String?, aiGenerated: Boolean, metadata: String?,
                                 actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null,
-                                avatar: javax.swing.Icon? = null): JComponent {
-        val identity = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                                avatar: javax.swing.Icon? = null, statusAccent: Color? = null): JComponent {
+        val identity = JPanel(com.intellij.ui.components.panels.HorizontalLayout(JBUI.scale(6))).apply {
             isOpaque = false
             add(JBLabel(author).apply { icon = avatar; font = JBFont.label().asBold() })
-            if (status != null) add(JBLabel(status).apply {
-                isOpaque = true; background = ProStackedColors.neutralBackground; foreground = ProStackedColors.commentStatusForeground
-                border = JBUI.Borders.empty(1, 5)
-            })
+            if (status != null) add(statusPill(status, statusAccent))
             if (aiGenerated) add(JBLabel("AI-generated").apply {
                 foreground = AI_TEXT
                 font = JBFont.small()
                 toolTipText = "Created with AI. Editing or publishing does not change its origin."
                 getAccessibleContext().accessibleDescription = toolTipText
             })
+            if (!metadata.isNullOrBlank()) add(JBLabel(metadata).apply {
+                foreground = ProStackedColors.mutedText
+                font = JBFont.medium()
+            })
+            severity?.let { add(copilotSeverityBadge(it)) }
         }
-        return JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+        return JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
-            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                isOpaque = false
-                add(identity)
-                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
-                    isOpaque = false; actions.forEach(::add)
-                }, BorderLayout.EAST)
-            }, BorderLayout.NORTH)
-            if (!metadata.isNullOrBlank() || severity != null) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                isOpaque = false
-                add(JBLabel(metadata.orEmpty()).apply {
-                    foreground = JBColor.GRAY
-                    font = JBFont.medium()
-                    border = JBUI.Borders.emptyLeft(6)
-                })
-                severity?.let { add(copilotSeverityBadge(it), BorderLayout.EAST) }
-            }, BorderLayout.SOUTH)
+            add(identity)
+            if (actions.isNotEmpty()) add(JPanel(com.intellij.ui.components.panels.HorizontalLayout(JBUI.scale(8))).apply {
+                isOpaque = false; actions.forEach(::add)
+            }, BorderLayout.EAST)
+        }
+    }
+
+    /** Draft pills take the card's accent so they read as local state, not a generic tag. */
+    private fun statusPill(status: String, accent: Color?) = JBLabel(status).apply {
+        isOpaque = true
+        border = JBUI.Borders.empty(1, 5)
+        if (accent == null) {
+            background = ProStackedColors.neutralBackground; foreground = ProStackedColors.commentStatusForeground
+        } else {
+            val card = this@ReviewCommentCard
+            background = JBColor.lazy {
+                val surface = card.background
+                fun mix(a: Int, b: Int) = (a * 0.22 + b * 0.78).toInt()
+                Color(mix(accent.red, surface.red), mix(accent.green, surface.green), mix(accent.blue, surface.blue))
+            }
+            foreground = JBColor.lazy { UIManager.getColor("Label.foreground") ?: JBColor.foreground() }
         }
     }
 
