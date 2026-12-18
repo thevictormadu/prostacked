@@ -46,6 +46,7 @@ internal data class WorkspaceState(
     val pausedConflict: ResolutionPlan? = null,
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
     val operationLabel: String? = null, val operationKind: OperationKind? = null, val stackFeedback: StackOperationFeedback? = null,
+    val setup: SetupIssue? = null,
 )
 
 @Service(Service.Level.PROJECT)
@@ -344,12 +345,17 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 cache.write(repo, account, pulls, stacks)
                 WorkspaceState(repo, account, pulls, stacks, branch = runCatching { GitWorkspace(root, runner).branch() }.getOrDefault("Detached HEAD"), message = "Ready for manual review. Open a PR to read its published changes.")
             } catch (e: Exception) {
-                if (cached == null) throw e
+                if (cached == null) {
+                    if (e is java.util.concurrent.CancellationException) throw e
+                    val issue = diagnoseSetup(root, runner) ?: throw e
+                    return@task WorkspaceState(setup = issue, message = "${issue.title}. ${issue.detail}")
+                }
                 WorkspaceState(Repository(root, cached.owner, cached.name, cached.remote), cached.account, cached.pulls, cached.stacks,
                     branch = runCatching { GitWorkspace(root, runner).branch() }.getOrDefault("Detached HEAD"), offline = true,
                     message = "Offline cache · ${e.message}. Private drafts remain available; reconnect before publishing.")
             }
         }) { loaded ->
+            if (loaded.setup != null) { change { loaded }; return@task }
             change { loaded.copy(activeFixThreads = it.activeFixThreads, activeFixProviders = it.activeFixProviders, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher(); refreshWorktrees()
             if (!loaded.offline) loadStackMembership(loaded)
         }

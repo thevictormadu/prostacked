@@ -6,7 +6,7 @@
 
 1. Install the plugin ZIP through **Settings → Plugins → gear menu → Install Plugin from Disk**, then restart if prompted. See the README for compatibility and build instructions.
 2. Open a local clone of a GitHub.com repository in your IDE. ProStacked uses the project Git root; for multiple roots it currently selects the first.
-3. Install Git and GitHub CLI and run `gh auth login` in your terminal. Use an account with access to the repository.
+3. Install Git and GitHub CLI and run `gh auth login` in your terminal. Use an account with access to the repository. If something is missing, the empty inbox says what and offers a fix: an install link, **Sign in with gh auth login…** (opens a Terminal tab and refreshes after you sign in), or help adding a GitHub remote, plus **Retry**.
 4. For stack authoring, install the extension with `gh extension install github/gh-stack`.
 5. For AI features, install and authenticate **Copilot CLI** or **Codex CLI**. Neither is required for ordinary PR browsing and manual reviews.
 6. Open **View → Tool Windows → ProStacked**. Choose **ProStacked Settings…** from the tool window ⋮ menu to open **Settings → Tools → ProStacked**. Use **Check Connection** to check manual review requirements. Configure optional stack and AI tools when you use them.

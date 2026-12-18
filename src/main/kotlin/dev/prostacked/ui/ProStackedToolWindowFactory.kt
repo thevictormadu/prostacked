@@ -300,6 +300,30 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         else service.message("No Git repository found. Open or initialize a Git repository, then refresh ProStacked.")
     }
 
+    /** First-run guidance in the empty inbox, with a fix for each missing prerequisite and a retry. */
+    private fun showSetup(issue: dev.prostacked.core.SetupIssue) {
+        val link = com.intellij.ui.SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES
+        prList.emptyText.clear()
+        prList.emptyText.appendLine(issue.title, com.intellij.ui.SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES, null)
+        prList.emptyText.appendLine(issue.detail, com.intellij.ui.SimpleTextAttributes.GRAYED_ATTRIBUTES, null)
+        when (issue) {
+            dev.prostacked.core.SetupIssue.GH_MISSING -> {
+                prList.emptyText.appendLine("Install GitHub CLI", link) { com.intellij.ide.BrowserUtil.browse("https://cli.github.com") }
+                prList.emptyText.appendLine("Set its path in Settings", link) {
+                    com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(service.project, dev.prostacked.settings.ProStackedConfigurable::class.java)
+                }
+            }
+            dev.prostacked.core.SetupIssue.SIGNED_OUT -> prList.emptyText.appendLine("Sign in with gh auth login…", link) {
+                runCatching { SetupTerminal.signIn(service.project, projectRoot() ?: Path.of(System.getProperty("user.home")), service.runner, ::refreshNow) }
+                    .onFailure { service.message(it.message ?: "Could not open the terminal. Run gh auth login, then refresh.") }
+            }
+            dev.prostacked.core.SetupIssue.NOT_GITHUB -> prList.emptyText.appendLine("How to add a GitHub remote", link) {
+                com.intellij.ide.BrowserUtil.browse("https://docs.github.com/en/get-started/getting-started-with-git/managing-remote-repositories")
+            }
+        }
+        prList.emptyText.appendLine("Retry", link) { refreshNow() }
+    }
+
     fun refreshNow() {
         val active = service.tabs?.active() ?: service
         active.clearPickerCaches()
@@ -487,6 +511,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         }
         when {
             state.busy -> prList.emptyText.text = dev.prostacked.ProStackedBundle.message("empty.prs.loading")
+            state.setup != null -> showSetup(state.setup)
             state.repository == null -> prList.emptyText.setText(if (state.message.startsWith("No Git repository")) dev.prostacked.ProStackedBundle.message("empty.prs.noGit") else dev.prostacked.ProStackedBundle.message("empty.prs.notLoaded"))
                 .withAction(prList, dev.prostacked.ProStackedBundle.message("empty.refresh"), "ProStacked.Refresh")
             state.pulls.isEmpty() -> prList.emptyText.setText(dev.prostacked.ProStackedBundle.message("empty.prs.none"))

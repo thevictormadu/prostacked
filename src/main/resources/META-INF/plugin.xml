@@ -46,6 +46,7 @@
       <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
       <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
       <li>Profile pictures in the Author filter, the Request review picker, the New PR reviewer and assignee pickers (with an avatar stack for your selection), and the Drafts list. Teams use a team icon; AI drafts keep the AI icon.</li>
+      <li>First-run setup check: if GitHub CLI is missing, you aren't signed in, or the repository has no GitHub.com remote, the inbox explains the problem and offers a fix and Retry.</li>
       <li>Review shortcuts: Next/Previous Changed File (Ctrl+Alt+Shift+] / [) and Next/Previous Review Comment (Ctrl+Alt+Shift+. / ,), covering unresolved threads and your drafts.</li>
       <li>Status bar shows the open PR for your current branch, with its merge status. Click it to open the review.</li>
       <li>Notifications when your review is requested, your PR is approved or gets a changes request, or checks fail on your PR. Each has an Open link and can be muted under Settings › Notifications › ProStacked Activity.</li>
