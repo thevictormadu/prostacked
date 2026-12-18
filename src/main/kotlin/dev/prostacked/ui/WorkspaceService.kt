@@ -388,6 +388,21 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
     fun cancelBackgroundRefresh() { backgroundRefresh?.cancel(); backgroundRefresh = null }
 
+    private var rateLimitNotice: java.time.Instant? = null
+    /** True while GitHub's rate limit is low; automatic refresh waits for the reset so manual actions keep a reserve. */
+    fun rateLimitPaused(): Boolean {
+        val owner = home ?: this
+        val low = GitHubRateLimits.low() ?: return false
+        if (owner.rateLimitNotice != low.reset) {
+            owner.rateLimitNotice = low.reset
+            val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(low.reset)
+            notify("GitHub rate limit is low",
+                "${low.remaining} of ${low.limit} ${low.resource} requests left until $time. Automatic refresh is paused until then; manual refresh still works.",
+                NotificationType.WARNING)
+        }
+        return true
+    }
+
     private data class BackgroundUpdate(
         val pulls: List<PullRequest>, val stacks: List<PrStack>, val review: ReviewSnapshot?, val details: StackDetails?,
     )
@@ -397,6 +412,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                             checksOnly: Boolean = false, stillVisible: () -> Boolean) {
         val before = state; val repo = before.repository ?: return
         if (demo || before.busy || before.offline || backgroundRefresh != null || !stillVisible()) return
+        if (rateLimitPaused()) return
         val token = Cancellation(); backgroundRefresh = token
         scope.launch {
             val result = runCatching {
@@ -474,6 +490,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     assessments = if (current.snapshot?.pr?.headSha == snapshot?.pr?.headSha) current.assessments else emptyMap(),
                     revision = current.revision + 1)
             }
+            rateLimitPaused()
             stackReadError?.let { notify("Stack refresh incomplete", "Pull requests were refreshed, but the previous stack list was retained.\n$it", NotificationType.WARNING) }
             selected?.let(::refreshStackDetails)
         }

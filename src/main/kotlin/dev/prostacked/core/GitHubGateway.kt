@@ -16,7 +16,19 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         val args = mutableListOf("gh", "api", "--hostname", "github.com", "-X", method, endpoint,
             "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10")
         if (body != null) args.addAll(listOf("--input", "-"))
-        val result = runner.run(root, args, body?.let(json::toJson)).checked("GitHub $method ${endpoint.substringBefore('?')}")
+        // Headers give rate-limit state; GET responses are revalidated with their ETag, and a 304 costs no quota.
+        args.add("-i")
+        val cacheKey = endpoint.takeIf { method == "GET" }
+        val cached = cacheKey?.let(GitHubRateLimits.responses::get)
+        if (cached != null) args.addAll(listOf("-H", "If-None-Match: ${cached.etag}"))
+        val raw = runner.run(root, args, body?.let(json::toJson))
+        val response = parseGhResponse(raw.stdout)
+        GitHubRateLimits.record(response.headers)
+        val result = if (response.status == 304 && cached != null) cached.body
+        else raw.copy(stdout = response.body).checked("GitHub $method ${endpoint.substringBefore('?')}").also { text ->
+            val etag = response.headers["etag"]
+            if (cacheKey != null && etag != null) GitHubRateLimits.responses.put(cacheKey, etag, text)
+        }
         return if (result.isBlank()) JsonObject() else JsonParser.parseString(result)
     }
     fun pages(endpoint: String, collection: String? = null): List<JsonObject> {
