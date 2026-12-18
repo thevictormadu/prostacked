@@ -68,16 +68,17 @@ internal class CommentListRow : JPanel(BorderLayout(0, JBUI.scale(4))) {
         val radius = JBUI.scale(10)
         graphics.color = cardFill
         graphics.fillRoundRect(x, y, cardWidth, cardHeight, radius, radius)
-        val accent = cardAccent
-        if (accent == null) {
-            graphics.color = cardOutline
-            graphics.drawRoundRect(x, y, cardWidth, cardHeight, radius, radius)
-        } else {
-            graphics.clip(java.awt.geom.RoundRectangle2D.Float(x.toFloat(), y.toFloat(),
+        // Accent cards keep the outline so drafts match published comment cards.
+        cardAccent?.let { accent ->
+            val clipped = graphics.create() as Graphics2D
+            clipped.clip(java.awt.geom.RoundRectangle2D.Float(x.toFloat(), y.toFloat(),
                 cardWidth.toFloat(), cardHeight.toFloat(), radius.toFloat(), radius.toFloat()))
-            graphics.color = accent
-            graphics.fillRect(x, y, JBUI.scale(3), cardHeight)
+            clipped.color = accent
+            clipped.fillRect(x, y, JBUI.scale(3), cardHeight)
+            clipped.dispose()
         }
+        graphics.color = cardOutline
+        graphics.drawRoundRect(x, y, cardWidth, cardHeight, radius, radius)
         graphics.dispose()
     }
 }
