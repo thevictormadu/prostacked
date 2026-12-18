@@ -28,7 +28,7 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
         minimumSize = Dimension(0, preferredSize.height)
     }
     private val number = ActionLink("").apply {
-        font = JBFont.label()
+        font = JBFont.label().asPlain()
         foreground = UIUtil.getContextHelpForeground()
         toolTipText = "View on GitHub · Right-click for actions"
         addActionListener { openBrowser() }
