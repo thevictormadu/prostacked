@@ -28,4 +28,25 @@ object DiffAnchors {
             "A multiline comment must stay within one diff hunk."
         }
     }
+    /** Base lines that were removed; unchanged base lines are commented on from the head side instead. */
+    fun deletedLines(patch: String): Set<Int> {
+        val deleted = mutableSetOf<Int>()
+        var old = 0; var inHunk = false
+        patch.lineSequence().forEach { line ->
+            val match = hunk.matchEntire(line)
+            if (match != null) { old = match.groupValues[1].toInt(); inHunk = true }
+            else if (inHunk && line.isNotEmpty()) when (line[0]) {
+                ' ' -> old++
+                '-' -> deleted.add(old++)
+            }
+        }
+        return deleted
+    }
+    /** New comments follow GitHub's review UI: head-side lines, or deleted lines on the base side. */
+    fun validateNew(anchor: LineAnchor, file: ChangedFile) {
+        validate(anchor, file)
+        if (anchor.side == DiffSide.LEFT) require((anchor.startLine..anchor.endLine).all { it in deletedLines(file.patch.orEmpty()) }) {
+            "Comment on unchanged lines from the changed side."
+        }
+    }
 }

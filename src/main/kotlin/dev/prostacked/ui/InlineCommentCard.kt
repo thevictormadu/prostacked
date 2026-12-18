@@ -30,8 +30,11 @@ internal class InlineCommentCard(
     private var renderedCode: String? = null
     private val editor = JBTextArea(initial.body, 3, 0).apply {
         lineWrap = true; wrapStyleWord = true; font = JBFont.label()
-        emptyText.text = initial.anchor?.let { "Comment on ${ReviewCommentCard.location(it)}…" }
-            ?: if (initial.kind == DraftKind.GENERAL) "Write a comment on this pull request…" else "Write a reply…"
+        emptyText.text = when (initial.kind) {
+            DraftKind.GENERAL -> "Write a comment on this pull request…"
+            DraftKind.REPLY -> "Write a reply…"
+            else -> "Leave a comment…"
+        }
         border = JBUI.Borders.empty(4)
         isOpaque = false
         cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.TEXT_CURSOR)
@@ -78,27 +81,39 @@ internal class InlineCommentCard(
         removeAll(); saveButton = null
         setDraftEmphasis(draft)
         if (editing) {
-            val close = commentCardButton("").apply {
-                icon = com.intellij.util.IconUtil.scale(AllIcons.Actions.Close, null, 1.5f)
-                preferredSize = JBUI.size(28, 28)
-                toolTipText = "Cancel editing (Esc)"
+            val close = com.intellij.ui.InplaceButton(com.intellij.openapi.ui.popup.IconButton("Cancel editing (Esc)",
+                AllIcons.Actions.Close, AllIcons.Actions.CloseHovered)) { cancelEditing() }.apply {
                 getAccessibleContext().accessibleName = "Cancel editing"
-                border = JBUI.Borders.empty(3)
-                addActionListener { cancelEditing() }
             }
-            add(if (draft.aiGenerated) commentHeader("You", "Pending", true, draft.anchor?.let(ReviewCommentCard::location), listOf(close))
-                else JPanel(BorderLayout()).apply { isOpaque = false; add(close, BorderLayout.EAST) }, BorderLayout.NORTH)
+            val title = when {
+                saved -> "Edit comment"
+                draft.kind == DraftKind.REPLY -> "Reply"
+                draft.kind == DraftKind.GENERAL -> "Comment"
+                else -> draft.anchor?.let { "Comment on ${ReviewCommentCard.location(it)}" + if (it.side == DiffSide.LEFT) " (base)" else "" } ?: "Comment"
+            }
+            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                    isOpaque = false
+                    add(JBLabel(title).apply { font = JBFont.label().asBold() })
+                    if (draft.aiGenerated) add(JBLabel("AI-generated").apply { foreground = AI_TEXT; font = JBFont.small() })
+                })
+                add(close, BorderLayout.EAST)
+            }, BorderLayout.NORTH)
             add(JBScrollPane(editor).apply { border = JBUI.Borders.empty(); isOpaque = false; viewport.isOpaque = false })
             val primary = commentCardButton(if (saved) "Save" else "Save draft", primary = true).apply {
                 saveButton = this; isEnabled = active && editor.text.isNotBlank()
+                toolTipText = "Saved comments stay Pending until you publish."
                 addActionListener { attempt {
                     val updated = draft.edit(editor.text)
                     save(updated); draft = updated; saved = true; editing = false; notice = null; render()
                 } }
             }
-            val suggest = ActionLink("Suggest a change").apply { autoHideOnDisable = false;
-                isEnabled = active && code() != null
-                toolTipText = if (code() == null) "Suggestions require lines on the published right-hand side." else "Insert a suggestion block containing the selected code."
+            val suggest = ActionLink("Suggest a change").apply {
+                // Suggestions only apply to head-side code, so hide the link rather than show a dead control.
+                isVisible = draft.kind != DraftKind.GENERAL && code() != null
+                isEnabled = active
+                toolTipText = "Insert a suggestion block containing the selected code."
                 addActionListener {
                     val selectedCode = code()
                     if (active && selectedCode != null) {
@@ -108,19 +123,22 @@ internal class InlineCommentCard(
                     }
                 }
             }
-            val controls = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-                isOpaque = false
-                if (draft.kind != DraftKind.GENERAL) add(suggest, BorderLayout.WEST)
-                add(primary, BorderLayout.EAST)
-            }
+            val shortcut = if (com.intellij.openapi.util.SystemInfo.isMac) "⌘↩" else "Ctrl+Enter"
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 isOpaque = false
-                border = BorderFactory.createCompoundBorder(JBUI.Borders.customLine(JBColor.border(), 1, 0, 0, 0), JBUI.Borders.emptyTop(10))
-                add(controls, BorderLayout.NORTH)
-                add(JBLabel(notice ?: "Saved comments stay Pending until you publish.").apply {
-                    foreground = JBColor.GRAY
-                    font = JBFont.small()
-                }, BorderLayout.SOUTH)
+                border = BorderFactory.createCompoundBorder(JBUI.Borders.customLine(JBColor.border(), 1, 0, 0, 0), JBUI.Borders.emptyTop(8))
+                add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+                    isOpaque = false
+                    add(suggest, BorderLayout.WEST)
+                    add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, JBUI.scale(10), 0)).apply {
+                        isOpaque = false
+                        add(JBLabel("$shortcut Save · Esc Cancel").apply {
+                            foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground(); font = JBFont.small()
+                        })
+                        add(primary)
+                    }, BorderLayout.EAST)
+                }, BorderLayout.NORTH)
+                notice?.let { add(JBLabel(it).apply { foreground = ProStackedColors.failureForeground; font = JBFont.small() }, BorderLayout.SOUTH) }
             }, BorderLayout.SOUTH)
         } else {
             val label = when (draft.state) {

@@ -44,6 +44,15 @@ class CoreTest {
         assertEquals(setOf(1,2,3), ranges[DiffSide.LEFT]); assertEquals(setOf(1,2,3,4), ranges[DiffSide.RIGHT])
         DiffAnchors.validate(draft().anchor!!, ChangedFile("a.txt", null, "modified", 2,1,patch))
     }
+    @Test fun `new base-side comments are limited to deleted lines`() {
+        val file = ChangedFile("a.txt", null, "modified", 1, 1, "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c")
+        DiffAnchors.validateNew(LineAnchor("head", "a.txt", DiffSide.LEFT, 2, 2), file)
+        DiffAnchors.validateNew(LineAnchor("head", "a.txt", DiffSide.RIGHT, 1, 3), file)
+        assertFails { DiffAnchors.validateNew(LineAnchor("head", "a.txt", DiffSide.LEFT, 1, 1), file) }
+        assertFails { DiffAnchors.validateNew(LineAnchor("head", "a.txt", DiffSide.LEFT, 2, 3), file) }
+        // Threads GitHub already placed on unchanged base lines keep validating.
+        DiffAnchors.validate(LineAnchor("head", "a.txt", DiffSide.LEFT, 1, 1), file)
+    }
     @Test fun `a multiline range cannot cross separate hunks`() {
         val split = "@@ -1 +1 @@\n-a\n+b\n@@ -2 +2 @@\n-c\n+d"
         assertFails { DiffAnchors.validate(LineAnchor("head", "a.txt", DiffSide.RIGHT,1,2), ChangedFile("a.txt",null,"modified",2,2,split)) }

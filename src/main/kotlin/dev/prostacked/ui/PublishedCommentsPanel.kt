@@ -15,6 +15,8 @@ internal data class PublishedCommentEntry(
 ) {
     val replyCount: Int get() = ((thread?.comments?.size ?: 1) - 1).coerceAtLeast(0)
     val outdated: Boolean get() = thread?.outdated == true
+    /** File name and line keep the row readable; the full path is the row tooltip. */
+    val shortLocation: String get() = thread?.let { "${it.path.substringAfterLast('/')}${it.line?.let { line -> ":$line" }.orEmpty()}" } ?: location
     val statuses: List<String> get() = listOfNotNull(
         "Outdated".takeIf { outdated }, "Resolved".takeIf { thread?.resolved == true })
 }
@@ -45,9 +47,10 @@ internal class PublishedCommentsPanel(private val navigate: (PublishedCommentEnt
         cellRenderer = ListCellRenderer { list, entry, _, selected, _ ->
             row.apply {
                 val replies = if (entry.replyCount > 0) " · ${entry.replyCount} ${if (entry.replyCount == 1) "reply" else "replies"}" else ""
-                update(list, entry.body, "${entry.author}$replies · ${entry.location}",
+                update(list, entry.body, "${entry.author}$replies · ${entry.shortLocation}",
                     selected && !entry.outdated, entry.statuses, entry.outdated,
                     avatar = githubAvatar(entry.author, entry.avatarUrl, list))
+                if (!entry.outdated && entry.thread != null) toolTipText = entry.location
             }
         }
     }

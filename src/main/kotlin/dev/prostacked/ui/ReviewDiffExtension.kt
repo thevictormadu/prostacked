@@ -108,6 +108,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     }, analyze = { if (active()) service.analyze(listOf(thread)) },
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
                     generateReply = { if (active()) service.generateReply(thread) },
+                    prOpen = snapshot.pr.state == "open",
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
                     commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
                         val pr = snapshot.pr
@@ -256,7 +257,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             start = mapped.first() + 1; end = mapped.last() + 1
         }
         val anchor = LineAnchor(review.snapshot.pr.headSha, review.file.path, side, start, end)
-        if (runCatching { DiffAnchors.validate(anchor, review.file) }.isFailure) return null
+        if (runCatching { DiffAnchors.validateNew(anchor, review.file) }.isFailure) return null
         val code = e.document.charsSequence.subSequence(e.document.getLineStartOffset(range.first), e.document.getLineEndOffset(range.last)).toString()
         return CommentTarget(anchor, code)
     }

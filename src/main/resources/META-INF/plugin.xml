@@ -50,6 +50,7 @@
       <li>Clearer PR page: title first, checks and reviewers under the header, tab counts, and branches shown as head → base everywhere.</li>
       <li>Tidier Summary &amp; Activity and Checks tabs: compact timeline with relative dates, section counts, and one row per check with collapsible output.</li>
       <li>Clearer stacks: PR titles first, inbox-style status marks with reasons on hover, a Current marker, a readiness summary, and a compact toolbar that fits narrow windows.</li>
+      <li>Base-side comments are limited to deleted lines; lighter comment composer and thread actions; emoji shortcodes render; comment list shows file name and line.</li>
       <li>Native branch popups with search and hover when creating a pull request.</li>
       <li>Cleaner inbox: aligned status columns, badges only for Draft/Merged/Closed, relative dates, "Name: value" filter labels, and Settings in the tool window ⋮ menu.</li>
       <li>Check out a stack from the banner when GitHub CLI is missing local tracking, even if a layer is already checked out.</li>

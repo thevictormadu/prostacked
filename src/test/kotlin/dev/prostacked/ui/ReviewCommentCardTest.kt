@@ -47,7 +47,7 @@ class ReviewCommentCardTest {
         }
     }
 
-    @Test fun `thread actions use standard buttons and preserve callbacks and busy states`() {
+    @Test fun `thread actions are native links that preserve callbacks and busy states`() {
         SwingUtilities.invokeAndWait {
             val calls = mutableListOf<String>()
             val thread = ReviewThread("thread", "Auth.cs", 6, 4, DiffSide.RIGHT, false, false, listOf(comment("Feedback")))
@@ -55,14 +55,11 @@ class ReviewCommentCardTest {
                 { calls.add("Reply") }, { calls.add("Analyze") }, { calls.add("Fix") }, { calls.add("Resolve") },
                 generateReply = { calls.add("Generate reply") })
             view.update(null, false, false, false, false, null, demo = true)
-            fun actions() = descendants(view).filterIsInstance<JButton>()
+            fun actions() = descendants(view).filterIsInstance<com.intellij.ui.components.ActionLink>()
                 .filter { it.text in listOf("Analyze", "Analyzing…", "Fix", "Opening terminal…", "Reply", "Resolve") }
             val idle = actions()
             assertEquals(listOf("Analyze", "Fix", "Reply", "Resolve"), idle.map { it.text })
             idle.forEach {
-                assertTrue(it.javaClass == JButton::class.java || it is AiActionButton)
-                assertFalse(it.isOpaque, "Button corners must reveal the comment surface")
-                assertEquals(false, it.getClientProperty("JButton.paintShadow"))
                 it.doClick()
             }
             assertEquals(listOf("Analyze", "Fix", "Reply", "Resolve"), calls)
@@ -196,6 +193,19 @@ class ReviewCommentCardTest {
             assertNull(action("Commit suggestion 2…").icon)
         }
     }
+    @Test fun `published threads skip the published pill, repeat no reply location and hide fix on closed PRs`() {
+        SwingUtilities.invokeAndWait {
+            val reply = ReviewComment(10, "comment10", "other", "Reply", "", "2026-12-12T12:00:00Z")
+            val thread = ReviewThread("thread", "Auth.cs", 6, 4, DiffSide.RIGHT, false, false, listOf(comment("Feedback"), reply))
+            val view = PublishedReviewThreadCard(thread, anchor, { "code" }, emptySet(), { Color.WHITE }, {}, {}, {}, {}, prOpen = false)
+            val text = descendants(view).filterIsInstance<JLabel>().joinToString("\n") { it.text.orEmpty() }
+            assertFalse("Published" in text)
+            assertEquals(1, Regex(ReviewCommentCard.location(anchor)).findAll(text).count())
+            assertFalse(descendants(view).filterIsInstance<AbstractButton>().any { it.text == "Fix" })
+            assertTrue(descendants(view).filterIsInstance<AbstractButton>().any { it.text == "Analyze" })
+        }
+    }
+
     private fun descendants(root: Container): List<Component> = root.components.flatMap { listOf(it) + if (it is Container) descendants(it) else emptyList() }
     private fun labels(root: Container) = descendants(root).filterIsInstance<JLabel>().map { it.text }
     private fun render(card: JPanel, name: String) {

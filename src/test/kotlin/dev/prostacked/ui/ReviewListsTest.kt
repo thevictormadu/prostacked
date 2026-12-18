@@ -84,6 +84,8 @@ class ReviewListsTest {
             list.actionMap.get("openComment").actionPerformed(ActionEvent(list, 0, ""))
             assertEquals(listOf(replyEntry), opened)
             assertNull(entries.last().thread, "Review summaries have no file location")
+            assertEquals("${replyEntry.thread.path.substringAfterLast('/')}:${replyEntry.thread.line}", replyEntry.shortLocation)
+            assertEquals("Review summary", entries.last().shortLocation)
         }
     }
 

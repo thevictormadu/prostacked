@@ -84,4 +84,10 @@ class GitHubMarkdownHtmlTest {
         assertEquals("Private", safeMarkdownImage("<img src='file:///private/data' alt='Private'>"))
         assertFalse("onerror" in safeMarkdownImage("<img src='https://example.com/a.png' alt='Badge' onerror='bad()'>"))
     }
+    @Test fun `emoji shortcodes render in prose but not in code`() {
+        val html = githubMarkdownHtml(":white_check_mark: Looks good :unknown_code: `:x:`")
+        assertContains(html, "✅ Looks good :unknown_code:")
+        assertContains(html, "<code>:x:</code>")
+        assertEquals("🚀 Ship it", markdownExcerptRuns(":rocket: Ship it").joinToString("") { it.text })
+    }
 }

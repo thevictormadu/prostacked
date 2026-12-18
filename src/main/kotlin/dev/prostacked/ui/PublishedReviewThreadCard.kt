@@ -20,6 +20,7 @@ internal class PublishedReviewThreadCard(
     private val changeComment: PublishedCommentChange? = null,
     private val commitSuggestion: CommitSuggestionAction? = null,
     private val generateReply: () -> Unit = {},
+    private val prOpen: Boolean = true,
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
     private var mountedDrafts = emptyList<InlineCommentCard>()
@@ -53,7 +54,9 @@ internal class PublishedReviewThreadCard(
     private fun action(
         text: String, sparkle: Icon? = null, running: Boolean = false,
         enabled: Boolean = true, description: String, run: () -> Unit,
-    ) = (if (sparkle != null) AiActionButton(text, sparkle, running, run) else button(text, run)).onCommentCard().apply {
+    ) = (if (sparkle != null) AiActionButton(text, sparkle, running, run) else ActionLink(text) {
+        runCatching(run).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") }
+    }.apply { autoHideOnDisable = false }).apply {
         isEnabled = enabled && !presentation.busy && !presentation.offline
         toolTipText = description
     }
@@ -78,10 +81,11 @@ internal class PublishedReviewThreadCard(
         } else {
             thread.comments.forEachIndexed { index, comment ->
                 val canResolve = presentation.demo || (if (thread.resolved) thread.viewerCanUnresolve else thread.viewerCanResolve) == true
-                val actions = if (index != 0) emptyList() else listOf(
+                val actions = if (index != 0) emptyList() else listOfNotNull(
                     action(if (presentation.analyzing) "Analyzing…" else "Analyze", sparkle = ProStackedIcons.FeedbackAi, running = presentation.analyzing,
                         description = "Assess this published conversation with AI.", run = analyze),
-                    action(if (presentation.fixing) "Fix in terminal…" else "Fix", sparkle = ProStackedIcons.FeedbackAi, running = presentation.fixing, enabled = !presentation.fixing,
+                    // A merged or closed PR has no branch left to fix.
+                    if (!prOpen) null else action(if (presentation.fixing) "Fix in terminal…" else "Fix", sparkle = ProStackedIcons.FeedbackAi, running = presentation.fixing, enabled = !presentation.fixing,
                         description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in the Commit tool window.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,
@@ -92,6 +96,7 @@ internal class PublishedReviewThreadCard(
                     PublishedReviewCommentCard(comment, anchor, original(), comment.id in knownAiComments, actions, editorBackground,
                         account, changeComment).also { it.resized = { resized() } }
                 }
+                card.showLocation = index == 0
                 card.commitSuggestion = commitSuggestion?.takeUnless { thread.outdated || thread.resolved || presentation.demo }
                 card.updateActions(actions, !presentation.busy && !presentation.offline, presentation.committing)
                 card.setThreadCommentStyle(index > 0)

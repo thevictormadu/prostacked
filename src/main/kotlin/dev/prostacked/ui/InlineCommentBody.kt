@@ -56,7 +56,7 @@ internal fun inlineCommentHtml(markdown: String, original: String?, anchor: Line
 
 /** Shared by inline comments and the summary so publication metadata never becomes visible prose. */
 internal fun commentMarkdownDocument(markdown: String): Node {
-    val document = Parser.builder().build().parse(markdown)
+    val document = Parser.builder().build().parse(markdown).also(::emojifyText)
     var child = document.firstChild
     while (child != null) {
         val next = child.next
