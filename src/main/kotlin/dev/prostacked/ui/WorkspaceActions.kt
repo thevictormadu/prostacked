@@ -100,11 +100,12 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         fun current() = !project.isDisposed && !service.state.busy && !service.state.offline && !service.demo &&
             service.state.repository == repo && service.state.account == account && service.state.snapshot?.pr == pr && pr.state == "open"
         if (!current()) return
-        service.task("Loading base branches", { _ -> service.github(repo).branches(repo) }) { branches ->
+        service.task("Loading base branches", { _ -> service.github(repo).branches(repo) }) { remote ->
             if (!current()) return@task
-            val choices = branches.filter { it != pr.base && (pr.headRepository != repo.slug || it != pr.head) }
+            val choices = remote.branches.filter { it.name != pr.base && (pr.headRepository != repo.slug || it.name != pr.head) }
             if (choices.isEmpty()) { service.message("No other base branches are available."); return@task }
-            val picker = SearchableBranchComboBox(choices)
+            val updated = choices.associate { it.name to it.updated }
+            val picker = SearchableBranchComboBox(choices.map { it.name }) { branchSecondaryText(it, updated[it] ?: 0, remote.default, "default") }
             picker.accessibleContext.accessibleName = "New base branch"
             val panel = OperationDialogPanel("Choose the branch this pull request should merge into.",
                 facts = listOf("Pull request" to "#${pr.number} · ${pr.title}", "Current base" to pr.base),

@@ -89,6 +89,21 @@ class StackPresentationTest {
             assertEquals(listOf("one", "new-branch"), panel.plan); assertNull(panel.validationError())
         }
     }
+    @Test fun `branch composer offers the current branch first only when it can become a layer and labels remote-only branches`() {
+        SwingUtilities.invokeAndWait {
+            fun available(panel: StackComposerPanel) = (0 until panel.available.model.size).map { panel.available.model.getElementAt(it) }
+            val details = ComposerBranches(remoteOnly = setOf("theirs"), current = "mine", defaultBranch = "main")
+            val panel = StackComposerPanel(listOf("theirs", "main", "mine"), "main", details = details)
+            assertEquals(listOf("mine", "theirs"), available(panel))
+            assertEquals("current", panel.branchDetail("mine", forBase = false))
+            assertEquals("default", panel.branchDetail("main", forBase = true))
+            assertEquals("remote", panel.branchDetail("theirs", forBase = false))
+            panel.addChoice("theirs"); panel.addChoice("mine")
+            assertEquals(listOf("theirs"), panel.remotePlan)
+            val occupied = StackComposerPanel(listOf("theirs", "main", "mine"), "main", setOf("mine"), details = details)
+            assertEquals(listOf("theirs"), available(occupied))
+        }
+    }
     @Test fun `graph rows retain readable titles stats and badges at sidebar width`() {
         SwingUtilities.invokeAndWait {
             val details = StackDetails(stack, stack.layers.mapIndexed { i, layer -> StackLayerDetails(layer, i < 2, 21 + i * 7, i, "FAILURE", i == 0, StackLayerCounts(4 - i, i + 1)) }, "demo/live-pricing")

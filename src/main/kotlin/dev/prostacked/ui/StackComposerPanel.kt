@@ -5,6 +5,7 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
+import dev.prostacked.core.pinned
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.event.MouseAdapter
@@ -12,11 +13,20 @@ import java.awt.event.MouseEvent
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 
-/** Branches are picked from the repository; a typed name adds an explicitly new branch to the plan. */
+/** Recency and origin of the composer's branches; names missing here are shown without detail. */
+internal data class ComposerBranches(val updated: Map<String, Long> = emptyMap(), val remoteOnly: Set<String> = emptySet(),
+                                     val current: String? = null, val defaultBranch: String? = null)
+
+/**
+ * Branches are picked from the repository, most recent first; a typed name adds an explicitly new branch to the plan.
+ * The current branch is offered first when it can become a layer, and remote-only branches are tracked locally on submit.
+ */
 internal class StackComposerPanel(private val branches: List<String>, defaultBase: String,
                                   private val excluded: Set<String> = emptySet(), private val singleLayer: Boolean = false,
-                                  private val existingStack: dev.prostacked.core.PrStack? = null, service: WorkspaceService? = null) : JPanel(BorderLayout(0, JBUI.scale(10))) {
-    val base = JComboBox(branches.toTypedArray()).apply { selectedItem = defaultBase; isEnabled = !singleLayer }
+                                  private val existingStack: dev.prostacked.core.PrStack? = null, service: WorkspaceService? = null,
+                                  private val details: ComposerBranches = ComposerBranches()) : JPanel(BorderLayout(0, JBUI.scale(10))) {
+    val base = SearchableBranchComboBox(branches.pinned(details.defaultBranch) { it }) { branchDetail(it, forBase = true) }
+        .apply { selectedItem = defaultBase; isEnabled = !singleLayer }
     private val initialBase = base.selectedItem as? String ?: ""
     val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search branches or type a new branch name" }
     private var counts = emptyMap<String, dev.prostacked.core.StackLayerCounts>()
@@ -44,6 +54,12 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         removeLayer.isEnabled = index >= 0
     }
     val plan get() = layerModel.elements().toList()
+    /** Planned layers that exist only on the remote; submitting creates local branches tracking them. */
+    val remotePlan get() = plan.filter { it in details.remoteOnly }
+    internal fun branchDetail(name: String, forBase: Boolean): String? = listOfNotNull(
+        when (name) { details.current -> "current"; details.defaultBranch.takeIf { forBase } -> "default"; else -> null },
+        "remote".takeIf { name in details.remoteOnly },
+        details.updated[name]?.takeIf { it > 0 }?.let { relativeDate(it * 1000) }).joinToString(" · ").ifEmpty { null }
     val baseBranch get() = base.selectedItem as? String ?: ""
     fun hasUnsavedChanges() = baseBranch != initialBase || plan.isNotEmpty() || search.text.isNotBlank()
 
@@ -73,7 +89,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         }.apply {
             isOpaque = false
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-                add(JBLabel("Local branches"), BorderLayout.NORTH)
+                add(JBLabel("Branches"), BorderLayout.NORTH)
                 add(JBScrollPane(available)); add(add, BorderLayout.SOUTH)
             })
             add(chosen)
@@ -82,6 +98,13 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             else JBLabel("Creation checks out the top layer.").apply { border = JBUI.Borders.emptyBottom(6) }
         add(column(error, hint, commandFooter), BorderLayout.SOUTH)
         available.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        available.cellRenderer = object : com.intellij.ui.ColoredListCellRenderer<String>() {
+            override fun customizeCellRenderer(list: JList<out String>, value: String?, index: Int, selected: Boolean, focus: Boolean) {
+                icon = AllIcons.Vcs.Branch; append(value.orEmpty())
+                value?.let { branchDetail(it, forBase = false) }?.let { append("  $it", com.intellij.ui.SimpleTextAttributes.GRAYED_ATTRIBUTES) }
+                toolTipText = value?.let { details.updated[it] }?.takeIf { it > 0 }?.let { "Last activity " + exactDate(it * 1000) }
+            }
+        }
         available.addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) { if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) available.selectedValue?.let(::addChoice) }
         })
@@ -138,7 +161,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         refreshPreview()
         val selected = available.selectedValue
         availableModel.clear()
-        branches.filter { it != baseBranch && it !in excluded && !layerModel.contains(it) && it.contains(search.text.trim(), true) }.forEach(availableModel::addElement)
+        branches.pinned(details.current) { it }.filter { it != baseBranch && it !in excluded && !layerModel.contains(it) && it.contains(search.text.trim(), true) }.forEach(availableModel::addElement)
         if (selected != null) available.setSelectedValue(selected, false)
         add.text = if (search.text.isNotBlank() && search.text.trim() !in branches && available.selectedValue == null) "Add new branch" else "Add layer"
     }

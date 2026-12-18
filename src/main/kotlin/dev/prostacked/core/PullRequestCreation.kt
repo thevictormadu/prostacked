@@ -1,13 +1,13 @@
 package dev.prostacked.core
 
-data class CreationBranch(val name: String, val ref: String, val local: Boolean) {
+data class CreationBranch(val name: String, val ref: String, val local: Boolean, val updated: Long = 0) {
     override fun toString() = name
 }
 data class CreationOption(val id: String, val label: String, val team: Boolean = false, val color: String? = null,
                           val description: String = "")
 data class PullCreationOptions(val heads: List<CreationBranch>, val bases: List<CreationBranch>, val defaultBase: String,
                                val reviewers: List<CreationOption>, val assignees: List<CreationOption>,
-                               val labels: List<CreationOption>, val warnings: List<String> = emptyList())
+                               val labels: List<CreationOption>, val warnings: List<String> = emptyList(), val current: String? = null)
 data class CreationCommit(val sha: String, val subject: String, val author: String, val authoredAt: String) {
     val shortSha get() = sha.take(7)
     override fun toString() = "$shortSha $subject"
@@ -34,11 +34,17 @@ class PullRequestCreation(private val repo: Repository, private val runner: Proc
 
     fun options(account: String, token: Cancellation): PullCreationOptions {
         git(token, "fetch", "--no-tags", repo.remote)
-        val refs = git(token, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/${repo.remote}").lines()
-        val local = refs.filter { it.startsWith("refs/heads/") }.map { CreationBranch(it.removePrefix("refs/heads/"), it, true) }
-        val remote = refs.filter { it.startsWith("refs/remotes/${repo.remote}/") && !it.endsWith("/HEAD") }
-            .map { CreationBranch(it.removePrefix("refs/remotes/${repo.remote}/"), it, false) }
+        val workspace = GitWorkspace(repo.root, runner)
+        val refs = parseBranchRefs(git(token, "for-each-ref", "--format=$BRANCH_REF_FORMAT", "refs/heads", "refs/remotes/${repo.remote}"),
+            repo.remote, workspace.activity())
+        fun List<BranchRef>.creation() = map { CreationBranch(it.name, it.ref, it.local, it.updated) }
+        val current = runCatching { workspace.branch() }.getOrNull()
         val repository = api.api("repos/${repo.slug}").obj()
+        val defaultBase = repository.str("default_branch")
+        val heads = refs.byRecency().pinned(current) { it.name }.creation()
+        val localUpdated = refs.filter { it.local }.associate { it.name to it.updated }
+        val bases = refs.filterNot { it.local }.map { it.copy(updated = maxOf(it.updated, localUpdated[it.name] ?: 0)) }
+            .ifEmpty { refs }.byRecency().pinned(defaultBase) { it.name }.creation()
         val warnings = mutableListOf<String>()
         fun load(kind: String, endpoint: String): List<com.google.gson.JsonObject> = runCatching { api.pages(endpoint) }
             .onFailure { warnings.add("Could not load $kind: ${it.message}") }.getOrDefault(emptyList())
@@ -48,8 +54,7 @@ class PullRequestCreation(private val repo: Repository, private val runner: Proc
             .map { CreationOption(it.str("slug"), "${repo.owner}/${it.str("slug")} · Team", team = true, description = it.str("name")) } else emptyList()
         val assignees = load("assignees", "repos/${repo.slug}/assignees").map { CreationOption(it.str("login"), "@${it.str("login")}", description = it.str("name")) }
         val labels = load("labels", "repos/${repo.slug}/labels").map { CreationOption(it.str("name"), it.str("name"), color = it.str("color"), description = it.str("description")) }
-        return PullCreationOptions((local + remote).distinctBy { it.name }.sortedBy { it.name }, remote.ifEmpty { local }.sortedBy { it.name },
-            repository.str("default_branch"), (users + teams).sortedBy { it.label }, assignees, labels, warnings)
+        return PullCreationOptions(heads, bases, defaultBase, (users + teams).sortedBy { it.label }, assignees, labels, warnings, current)
     }
 
     fun preview(base: CreationBranch, head: CreationBranch, token: Cancellation): PullCreationPreview {

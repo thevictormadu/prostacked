@@ -46,7 +46,7 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         requireCurrent(stack)
     }
     fun create(base: String, branches: List<String>, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
-        git.ensureClean(); validateStackPlan(git, base, branches); cancel.check()
+        git.ensureClean(); validateTracked(base, branches); cancel.check()
         val current = git.branch()
         val otherCheckouts = git.worktrees().filterNot { sameWorktreePath(it.path, repo.root) }
         otherCheckouts.firstOrNull { it.branch in branches }?.let {
@@ -65,6 +65,12 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         progress(displayStackCommand(command))
         runner.run(repo.root, command, cancellation = cancel, onLine = progress).checkedStackOutput("Create local stack")
     }
+    /** Remote-only picks become local branches tracking the remote first; they are removed again if the plan is rejected. */
+    private fun validateTracked(base: String, branches: List<String>, allowStaleTrunk: Boolean = true) {
+        val created = git.trackRemoteBranches(listOf(base) + branches, repo.remote)
+        try { validateStackPlan(git, base, branches, allowStaleTrunk) }
+        catch (e: Exception) { created.forEach { runCatching { git.git("branch", "-D", it) } }; throw e }
+    }
     fun checkout(layer: StackLayer, cancel: Cancellation): String = git.exclusive {
         git.ensureClean()
         runner.run(repo.root, listOf("gh", "stack", "checkout", layer.branch), cancellation = cancel).checked("Checkout stack layer")
@@ -73,7 +79,7 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         git.ensureClean()
         require(branch !in stack.layers.map { it.branch } && branch != stack.base) { "That branch is already in the stack." }
         val top = requireNotNull(stack.layers.lastOrNull()).branch
-        validateStackPlan(git, top, listOf(branch), allowStaleTrunk = false); cancel.check()
+        validateTracked(top, listOf(branch), allowStaleTrunk = false); cancel.check()
         git.git("switch", "--", top)
         requireCurrent(stack)
         val command = listOf("gh", "stack", "add", branch)

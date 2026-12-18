@@ -231,8 +231,22 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     }
     fun createPull(repo: Repository, head: String, base: String, title: String, body: String, draft: Boolean) =
         pr(api("repos/${repo.slug}/pulls", "POST", objectOf("head" to head, "base" to base, "title" to title, "body" to body, "draft" to draft)).obj())
-    fun branches(repo: Repository): List<String> =
-        pages("repos/${repo.slug}/branches").map { it.str("name") }.sorted()
+    /** Remote branches, most recently committed first with the default branch pinned; name order if GraphQL is unavailable. */
+    fun branches(repo: Repository): RemoteBranches = runCatching {
+        val refs = mutableListOf<BranchRef>(); var cursor: String? = null; var default = ""; var page = 0
+        do {
+            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){defaultBranchRef{name} refs(refPrefix:\"refs/heads/\",first:100,after:\$cursor,orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name target{...on Commit{committedDate}}}pageInfo{hasNextPage endCursor}}}}"
+            val repository = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "cursor" to cursor)).child("repository")
+            default = repository.child("defaultBranchRef").str("name")
+            val c = repository.child("refs")
+            c.items("nodes").forEach { node ->
+                val time = runCatching { java.time.Instant.parse(node.child("target").str("committedDate")).epochSecond }.getOrDefault(0)
+                refs.add(BranchRef(node.str("name"), "refs/heads/${node.str("name")}", false, time))
+            }
+            cursor = c.child("pageInfo").str("endCursor").takeIf { c.child("pageInfo").bool("hasNextPage") }
+        } while (cursor != null && ++page < 20)
+        RemoteBranches(refs.byRecency().pinned(default) { it.name }, default.ifEmpty { null })
+    }.getOrElse { RemoteBranches(pages("repos/${repo.slug}/branches").map { BranchRef(it.str("name"), "refs/heads/${it.str("name")}", false) }.sortedBy { it.name }, null) }
     fun changePullBase(repo: Repository, number: Int, base: String) =
         api("repos/${repo.slug}/pulls/$number", "PATCH", objectOf("base" to base))
     fun updatePull(repo: Repository, number: Int, title: String, body: String, base: String) =

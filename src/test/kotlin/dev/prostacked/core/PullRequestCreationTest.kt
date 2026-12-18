@@ -153,6 +153,9 @@ class PullRequestCreationTest {
         assertEquals("main", options.defaultBase)
         assertTrue(options.bases.all { it.ref.startsWith("refs/remotes/origin/") })
         assertTrue(options.heads.any { it.name == "feature/new" && it.local })
+        assertEquals("main", options.heads.first().name, "the current branch is pinned first")
+        assertEquals("main", options.bases.first().name, "the default branch is pinned first")
+        assertTrue(options.heads.all { it.updated > 0 })
         assertEquals(setOf("alex", "engineering"), options.reviewers.map { it.id }.toSet())
         assertEquals("ff0000", options.labels.single().color)
     }

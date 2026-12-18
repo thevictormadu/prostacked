@@ -39,7 +39,13 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
-    <p>ProStacked now supports <b>2025.1 and newer</b> JetBrains IDEs.</p>
+    <p><b>0.3.1</b></p>
+    <ul>
+      <li>Branch pickers list recently created or updated branches first, with relative dates. The current branch (head) or default branch (base) is pinned at the top.</li>
+      <li>Changing a PR's base lists GitHub branches by latest commit.</li>
+      <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
+    </ul>
+    <p><b>0.3.0</b> — ProStacked now supports <b>2025.1 and newer</b> JetBrains IDEs.</p>
     <ul>
       <li>New <b>Git | ProStacked</b> menu. Refresh, New Pull Request, New Stack, Submit Review, Cancel Operation and Settings are now available from Find Action and can be given keyboard shortcuts.</li>
       <li>The tool window toolbar now uses standard IDE buttons, and the status bar's Cancel button follows the IDE style.</li>
