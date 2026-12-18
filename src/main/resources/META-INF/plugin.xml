@@ -45,6 +45,7 @@
       <li>Changing a PR's base lists GitHub branches by latest commit.</li>
       <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
       <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
+      <li>Profile pictures in the Author filter, the Request review picker, the New PR reviewer and assignee pickers (with an avatar stack for your selection), and the Drafts list. Teams use a team icon; AI drafts keep the AI icon.</li>
     </ul>
     <p><b>0.3.0</b> — ProStacked now supports <b>2025.1 and newer</b> JetBrains IDEs.</p>
     <ul>

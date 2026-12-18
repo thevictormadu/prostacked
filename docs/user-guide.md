@@ -133,6 +133,6 @@ The visible Checks editor continues to refresh when you switch the tool window t
 
 An open PR updates its changed files, diff, checks, comments, and reviews. An open stack updates its layers and checks. After a push, ProStacked keeps your selected file if it still exists and marks drafts anchored to an older commit for rechecking. Automatic refresh pauses during foreground operations, demo mode, and offline use.
 
-PR authors, reviewers and published comment authors have small circular avatars. ProStacked loads them from GitHub’s avatar service and caches them for seven days under the IDE system directory in `prostacked/avatars/`. A cached picture or an initial appears if the image is unavailable.
+PR authors, reviewers, published comment authors, the Author filter, the reviewer and assignee pickers, and Drafts rows have small circular avatars. Teams show a team icon, AI drafts show the AI icon, and New PR shows up to three selected reviewers or assignees as an overlapping stack. ProStacked loads them from GitHub’s avatar service and caches them for seven days under the IDE system directory in `prostacked/avatars/`. A cached picture or an initial appears if the image is unavailable.
 
 Private state is stored under the IDE system directory in `prostacked/`, outside the repository. Previously cached review content can be available offline; uncached content requires a connection.

@@ -305,6 +305,7 @@ internal class PullRequestCreationPanel(
             val selected = candidates.filter { it.selectionKey() in chosen }
             link.text = if (selected.isEmpty()) empty else selected.joinToString(", ") { it.label }
             link.toolTipText = link.text
+            link.icon = avatarStack(selected.filter { it.person || it.team }.mapNotNull { personIcon(it.id, it.avatarUrl, it.team, link) })
         }
         selection(reviewerLink, options?.reviewers.orEmpty(), reviewers, "No reviewers")
         selection(assigneeLink, options?.assignees.orEmpty(), assignees, "Unassigned")

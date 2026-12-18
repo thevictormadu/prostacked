@@ -129,3 +129,38 @@ internal fun githubAvatar(author: String, url: String?, owner: Component? = null
         }
     }
 }
+
+/** Avatar for a user, or the team icon for a team. */
+internal fun personIcon(login: String, url: String?, team: Boolean, owner: Component? = null): Icon? =
+    if (team) com.intellij.icons.AllIcons.Nodes.ModuleGroup else githubAvatar(login, url, owner)
+
+/** A check column before the avatar, so selection stays visible in icon-driven popups. */
+internal fun checkedAvatar(selected: Boolean, avatar: Icon?): Icon = com.intellij.ui.RowIcon(2).apply {
+    setIcon(if (selected) com.intellij.icons.AllIcons.Actions.Checked else com.intellij.util.ui.EmptyIcon.ICON_16, 0)
+    setIcon(avatar ?: com.intellij.util.ui.EmptyIcon.ICON_16, 1)
+}
+
+/** Up to [max] overlapping avatars for a compact summary of chosen people. */
+internal fun avatarStack(icons: List<Icon>, max: Int = 3): Icon? {
+    val shown = icons.take(max).ifEmpty { return null }
+    return object : Icon {
+        private val step get() = JBUI.scale(11)
+        override fun getIconWidth() = shown.first().iconWidth + step * (shown.size - 1)
+        override fun getIconHeight() = shown.maxOf { it.iconHeight }
+        override fun paintIcon(c: Component, g: Graphics, x: Int, y: Int) {
+            // Later avatars sit under earlier ones; a ring in the background colour separates them.
+            shown.indices.reversed().forEach { i ->
+                val left = x + i * step
+                val icon = shown[i]
+                val ring = g.create() as Graphics2D
+                try {
+                    ring.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                    ring.color = c.background ?: com.intellij.util.ui.UIUtil.getPanelBackground()
+                    val pad = JBUI.scale(1)
+                    ring.fill(Ellipse2D.Double((left - pad).toDouble(), (y - pad).toDouble(), (icon.iconWidth + 2 * pad).toDouble(), (icon.iconHeight + 2 * pad).toDouble()))
+                } finally { ring.dispose() }
+                icon.paintIcon(c, g, left, y)
+            }
+        }
+    }
+}

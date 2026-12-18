@@ -19,7 +19,7 @@ class ReviewersTest {
                     endpoint.endsWith("requested_reviewers") -> objectOf("users" to listOf(objectOf("login" to "ALEX")), "teams" to listOf(objectOf("slug" to "qa")))
                     endpoint == "repos/acme/app" -> objectOf("owner" to objectOf("type" to "Organization"))
                     "collaborators" in endpoint && endpoint.endsWith("&page=1") -> json.toJsonTree(List(100) { objectOf("login" to "person$it", "type" to "User") })
-                    "collaborators" in endpoint -> json.toJsonTree(listOf(objectOf("login" to "author"), objectOf("login" to "alex"), objectOf("login" to "bot", "type" to "Bot")))
+                    "collaborators" in endpoint -> json.toJsonTree(listOf(objectOf("login" to "author"), objectOf("login" to "alex", "avatar_url" to "https://avatars.githubusercontent.com/u/7?v=4"), objectOf("login" to "bot", "type" to "Bot")))
                     "/teams?" in endpoint -> json.toJsonTree(listOf(objectOf("slug" to "alex", "name" to "Alex's team"), objectOf("slug" to "qa", "name" to "Quality Assurance")))
                     else -> error(endpoint)
                 }
@@ -30,6 +30,8 @@ class ReviewersTest {
         assertEquals(103, result.reviewers.size)
         assertTrue(requests.any { "collaborators?per_page=100&page=2" in it })
         assertTrue(result.reviewers.none { it.login in setOf("author", "bot") })
+        assertEquals("https://avatars.githubusercontent.com/u/7?v=4", result.reviewers.single { it.login == "alex" && !it.team }.avatarUrl)
+        assertNull(result.reviewers.single { it.login == "qa" }.avatarUrl)
         assertTrue(result.reviewers.single { !it.team && it.login == "alex" }.requested)
         assertFalse(result.reviewers.single { it.team && it.login == "alex" }.requested)
         assertTrue(result.reviewers.single { it.login == "qa" }.requested)

@@ -4,7 +4,7 @@ data class CreationBranch(val name: String, val ref: String, val local: Boolean,
     override fun toString() = name
 }
 data class CreationOption(val id: String, val label: String, val team: Boolean = false, val color: String? = null,
-                          val description: String = "")
+                          val description: String = "", val person: Boolean = false, val avatarUrl: String? = null)
 data class PullCreationOptions(val heads: List<CreationBranch>, val bases: List<CreationBranch>, val defaultBase: String,
                                val reviewers: List<CreationOption>, val assignees: List<CreationOption>,
                                val labels: List<CreationOption>, val warnings: List<String> = emptyList(), val current: String? = null)
@@ -49,10 +49,10 @@ class PullRequestCreation(private val repo: Repository, private val runner: Proc
         fun load(kind: String, endpoint: String): List<com.google.gson.JsonObject> = runCatching { api.pages(endpoint) }
             .onFailure { warnings.add("Could not load $kind: ${it.message}") }.getOrDefault(emptyList())
         val users = load("reviewers", "repos/${repo.slug}/collaborators").filter { it.str("type") != "Bot" && !it.str("login").equals(account, true) }
-            .map { CreationOption(it.str("login"), "@${it.str("login")}", description = it.str("name")) }
+            .map { CreationOption(it.str("login"), "@${it.str("login")}", description = it.str("name"), person = true, avatarUrl = it.str("avatar_url").ifBlank { null }) }
         val teams = if (repository.child("owner").str("type") == "Organization") load("teams", "repos/${repo.slug}/teams")
             .map { CreationOption(it.str("slug"), "${repo.owner}/${it.str("slug")} · Team", team = true, description = it.str("name")) } else emptyList()
-        val assignees = load("assignees", "repos/${repo.slug}/assignees").map { CreationOption(it.str("login"), "@${it.str("login")}", description = it.str("name")) }
+        val assignees = load("assignees", "repos/${repo.slug}/assignees").map { CreationOption(it.str("login"), "@${it.str("login")}", description = it.str("name"), person = true, avatarUrl = it.str("avatar_url").ifBlank { null }) }
         val labels = load("labels", "repos/${repo.slug}/labels").map { CreationOption(it.str("name"), it.str("name"), color = it.str("color"), description = it.str("description")) }
         return PullCreationOptions(heads, bases, defaultBase, (users + teams).sortedBy { it.label }, assignees, labels, warnings, current)
     }

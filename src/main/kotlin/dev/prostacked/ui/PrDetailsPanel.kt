@@ -439,6 +439,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             else if (pages.selectedIndex == 2) pages.selectedIndex = 0
         } finally { updatingTabs = false }
         val draftRows = currentDrafts(s, allDrafts)
+        drafts.authorAvatar = service::avatarUrl
         drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy,
             state.reviewCommentTarget?.draftId)
         reviews.update(s)

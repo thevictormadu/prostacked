@@ -137,7 +137,8 @@ internal class DraftQueuePanel(
                 }, BorderLayout.WEST)
                 add(CommentListRow().apply {
                     update(l, draft.body, details, selected, draftStatuses(draft),
-                        accent = if (draft.aiGenerated) ReviewCommentCard.AI_ACCENT else ReviewCommentCard.HUMAN_DRAFT_ACCENT)
+                        accent = if (draft.aiGenerated) ReviewCommentCard.AI_ACCENT else ReviewCommentCard.HUMAN_DRAFT_ACCENT,
+                        avatar = if (draft.aiGenerated) ProStackedIcons.ReviewAi else githubAvatar(draft.account, authorAvatar(draft.account), l))
                 })
             }
         }
@@ -166,6 +167,8 @@ internal class DraftQueuePanel(
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
         })
     }
+    /** Resolves a login to its GitHub avatar URL when one is known. */
+    var authorAvatar: (String) -> String? = { null }
     fun update(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>, included: Set<String>, busy: Boolean, selectedDraftId: String? = null) {
         this.snapshot = snapshot
         this.included = included

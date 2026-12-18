@@ -382,8 +382,8 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             setMinimumSize(JBUI.size(240, 0))
         }
 
-    private fun checkedOption(text: String, selected: Boolean, enabled: Boolean = true, apply: (Boolean) -> Unit) =
-        object : DumbAwareAction(text, null, if (selected) AllIcons.Actions.Checked else null) {
+    private fun checkedOption(text: String, selected: Boolean, enabled: Boolean = true, icon: Icon? = null, apply: (Boolean) -> Unit) =
+        object : DumbAwareAction(text, null, icon ?: if (selected) AllIcons.Actions.Checked else null) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun actionPerformed(e: AnActionEvent) = apply(!selected)
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled }
@@ -391,23 +391,26 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
 
     private fun filterPopup(name: String, anchor: JComponent): ListPopup {
         val group = DefaultActionGroup()
-        fun option(text: String, selected: Boolean, apply: () -> PullRequestFilter) {
-            group.add(checkedOption(text, selected) { applyFilters(apply()) })
+        fun option(text: String, selected: Boolean, icon: Icon? = null, apply: () -> PullRequestFilter) {
+            group.add(checkedOption(text, selected, icon = icon) { applyFilters(apply()) })
         }
+        // The anchor is showing, so avatars not yet cached repaint once loaded; most are already cached by the list.
+        fun avatar(login: String, selected: Boolean) = checkedAvatar(selected, githubAvatar(login, service.avatarUrl(login), anchor))
         when (name) {
             "State" -> PullRequestState.entries.forEach { value -> option(value.label, filters.state == value) { filters.copy(state = value) } }
             "Review" -> PullRequestReview.entries.forEach { value -> option(value.label, filters.review == value) { filters.copy(review = value) } }
             "Sort" -> PullRequestSort.entries.forEach { value -> option(value.label, filters.sort == value) { filters.copy(sort = value) } }
             "Author" -> {
-                option("Any author", filters.author == null) { filters.copy(author = null) }
+                option("Any author", filters.author == null, checkedAvatar(filters.author == null, null)) { filters.copy(author = null) }
                 if (service.state.account.isNotBlank()) {
-                    option("Me (${service.state.account})", filters.author == service.state.account) { filters.copy(author = service.state.account) }
+                    val me = service.state.account
+                    option("Me ($me)", filters.author == me, avatar(me, filters.author == me)) { filters.copy(author = me) }
                 }
                 group.addSeparator()
                 val values = service.state.pulls.map { it.author }
                     .filter(String::isNotBlank).distinct().sortedBy(String::lowercase)
                 values.filter { it != service.state.account }.forEach { value ->
-                    option(value, filters.author == value) { filters.copy(author = value) }
+                    option(value, filters.author == value, avatar(value, filters.author == value)) { filters.copy(author = value) }
                 }
                 if (values.isEmpty()) group.add(object : DumbAwareAction("No ${name.lowercase()}s in loaded PRs") {
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT

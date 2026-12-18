@@ -36,7 +36,7 @@ internal class ReviewerPickerPanel(private val owner: String, private val choose
                 val option = value as ReviewerOption
                 return super.getListCellRendererComponent(l, option.label(owner) + if (option.requested) " · Requested" else "", index, selected, focus).apply {
                     border = JBUI.Borders.empty(4, 10)
-                    icon = if (option.requested) AllIcons.Actions.Checked else if (option.team) AllIcons.Nodes.ModuleGroup else AllIcons.General.User
+                    icon = checkedAvatar(option.requested, personIcon(option.login, option.avatarUrl, option.team, l))
                     isEnabled = !option.requested
                     toolTipText = option.name.ifBlank { option.label(owner) }
                 }

@@ -32,6 +32,7 @@ internal class CreationPickerPanel(options: List<CreationOption>, selected: Set<
                 }, BorderLayout.WEST)
                 add(JBLabel(option.label).apply {
                     putClientProperty("html.disable", true)
+                    if (option.person || option.team) { icon = personIcon(option.id, option.avatarUrl, option.team, parent); iconTextGap = JBUI.scale(6) }
                     foreground = if (active) parent.selectionForeground else parent.foreground
                 })
                 option.color?.let { hex -> runCatching { Color.decode("#$hex") }.getOrNull() }?.let { color ->

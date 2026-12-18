@@ -147,6 +147,15 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         listeners.forEach { it(state) }
     }
     @Volatile private var stackTerminal: StackOperationTerminal? = null
+    /** A GitHub avatar URL already seen for [login] in loaded PRs, comments or reviews. */
+    fun avatarUrl(login: String): String? = state.let { s ->
+        s.pulls.firstOrNull { it.author.equals(login, true) && it.avatarUrl != null }?.avatarUrl
+            ?: s.snapshot?.let { snap ->
+                (snap.conversation + snap.threads.flatMap { it.comments }).firstOrNull { it.author.equals(login, true) && it.avatarUrl != null }?.avatarUrl
+                    ?: snap.reviewerStatuses?.firstOrNull { it.author.equals(login, true) && it.avatarUrl != null }?.avatarUrl
+                    ?: snap.pr.avatarUrl.takeIf { snap.pr.author.equals(login, true) }
+            }
+    }
     fun message(text: String) {
         stackTerminal?.append(text)
         change { it.copy(message = text) }
