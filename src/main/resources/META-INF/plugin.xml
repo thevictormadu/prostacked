@@ -44,6 +44,7 @@
       <li>Branch pickers list recently created or updated branches first, with relative dates. The current branch (head) or default branch (base) is pinned at the top.</li>
       <li>Changing a PR's base lists GitHub branches by latest commit.</li>
       <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
+      <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
     </ul>
     <p><b>0.3.0</b> — ProStacked now supports <b>2025.1 and newer</b> JetBrains IDEs.</p>
     <ul>
