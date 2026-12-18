@@ -4,7 +4,8 @@ import dev.prostacked.core.*
 import java.util.UUID
 
 internal data class ReviewCommentTarget(val path: String, val commit: String, val side: DiffSide, val line: Int,
-                                        val requestId: String = UUID.randomUUID().toString(), val draftId: String? = null, val startLine: Int = line)
+                                        val requestId: String = UUID.randomUUID().toString(), val draftId: String? = null, val startLine: Int = line,
+                                        val edit: Boolean = false)
 
 /** An outdated thread still opens its file, but its old line must not be treated as a current location. */
 internal fun reviewCommentTarget(snapshot: ReviewSnapshot, thread: ReviewThread): ReviewCommentTarget? =

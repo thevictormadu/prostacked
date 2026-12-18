@@ -8,10 +8,10 @@ import com.intellij.openapi.ui.popup.JBPopupListener
 import com.intellij.openapi.ui.popup.LightweightWindowEvent
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.FlowLayout
-import java.awt.Font
 import java.awt.event.HierarchyEvent
 import java.awt.event.HierarchyListener
 import javax.swing.*
@@ -49,10 +49,10 @@ internal class CommentConfirmationPanel(title: String, message: String, caption:
         getAccessibleContext().accessibleName = title
         add(JBLabel(Messages.getQuestionIcon()).apply { verticalAlignment = SwingConstants.TOP }, BorderLayout.WEST)
         val content = JPanel(BorderLayout(0, JBUI.scale(10))).apply { isOpaque = false }
-        content.add(JBLabel(title).apply { font = font.deriveFont(Font.BOLD) }, BorderLayout.NORTH)
+        content.add(JBLabel(title).apply { font = JBFont.label().asBold() }, BorderLayout.NORTH)
         content.add(JBTextArea(message, ((message.length + 37) / 38).coerceAtLeast(2), 28).apply {
             lineWrap = true; wrapStyleWord = true; isEditable = false; isFocusable = false; isOpaque = false
-            font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN); border = JBUI.Borders.empty()
+            font = JBFont.label(); border = JBUI.Borders.empty()
         })
         fun answer(action: () -> Unit) { if (!answered) { answered = true; action() } }
         content.add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {

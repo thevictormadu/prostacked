@@ -150,7 +150,7 @@ class StackModificationTest {
             assertTrue(dialogContent.preferredSize.height <= com.intellij.util.ui.JBUI.scale(480))
             val list = descendants(panel).filterIsInstance<javax.swing.JList<*>>().single()
             list.setSelectedValue("one", false)
-            descendants(panel).filterIsInstance<javax.swing.JButton>().single { it.text == "↑" }.doClick()
+            descendants(panel).filterIsInstance<javax.swing.JButton>().single { it.accessibleContext.accessibleName == "Move up" }.doClick()
         }
         try {
             assertTrue(ready.await(20, java.util.concurrent.TimeUnit.SECONDS), "Native preview did not finish")

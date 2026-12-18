@@ -2,6 +2,7 @@ package dev.prostacked.ui
 
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.PrStack
@@ -45,7 +46,7 @@ internal class OperationDialogPanel(
             }
         })
         if (stack != null && affected.isNotEmpty()) {
-            add(JBLabel("Affected layers (${affected.size})").apply { font = font.deriveFont(Font.BOLD) })
+            add(JBLabel("Affected layers (${affected.size})").apply { font = JBFont.label().asBold() })
             val first = stack.layers.indexOfFirst { it.branch == affected.first() }
             val base = if (first > 0) stack.layers[first - 1].branch else stack.base
             val names = affected.asReversed() + base
@@ -81,7 +82,7 @@ internal class OperationDialogPanel(
 
 internal fun dialogParagraph(text: String) = JBTextArea(text).apply {
     isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-    font = UIManager.getFont("Label.font")
+    font = JBFont.label()
     border = JBUI.Borders.empty()
     columns = 48
     caretPosition = 0

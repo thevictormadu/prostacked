@@ -85,6 +85,22 @@ class ChecksPageTest {
         }
     }
 
+    @Test fun `long check output is collapsed until requested and the tab title is not repeated`() {
+        SwingUtilities.invokeAndWait {
+            val check = CheckResult("tests", "completed", "failure", "https://github.com/acme/app/actions/runs/1/job/2", "**Assertion failed**")
+            val page = checksPage(7, listOf(check, CheckResult("lint", "completed", "success", "")), {}, {})
+            val all = descendants(page)
+            assertFalse(all.filterIsInstance<JLabel>().any { it.text == "Checks" || it.text == "Pull request #7" })
+            val output = all.filterIsInstance<JEditorPane>().single()
+            assertFalse(output.isVisible)
+            val toggle = all.filterIsInstance<ActionLink>().single { it.text == "Show details" }
+            toggle.doClick(); assertTrue(output.isVisible); assertEquals("Hide details", toggle.text)
+            assertTrue(all.filterIsInstance<JLabel>().any { it.text == "Failed · Run #1 · Job #2" })
+            // The URL-less check offers no actions rather than disabled ones.
+            assertEquals(2, all.filterIsInstance<ActionLink>().count { it.isVisible && it !== toggle })
+        }
+    }
+
     private fun descendants(root: Container): List<Component> = root.components.flatMap {
         listOf(it) + if (it is Container) descendants(it) else emptyList()
     }

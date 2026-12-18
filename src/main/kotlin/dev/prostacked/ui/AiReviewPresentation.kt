@@ -1,7 +1,6 @@
 package dev.prostacked.ui
 
 import com.intellij.openapi.Disposable
-import com.intellij.ui.JBColor
 import dev.prostacked.core.*
 import java.awt.Component
 import java.awt.Graphics
@@ -10,7 +9,7 @@ import javax.swing.Icon
 import javax.swing.Timer
 
 internal object AiReviewStyle {
-    val purple = JBColor(0x7952B8, 0xB695F2)
+    val purple = ProStackedColors.ai
     val commentDot = object : Icon {
         override fun getIconWidth() = com.intellij.util.ui.JBUI.scale(16)
         override fun getIconHeight() = com.intellij.util.ui.JBUI.scale(16)

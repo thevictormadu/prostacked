@@ -1,8 +1,8 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.*
 import javax.swing.*
@@ -28,7 +28,7 @@ internal class StackComposerPreviewRenderer(
             add(JBLabel(value).apply {
                 putClientProperty("html.disable", true)
                 foreground = if (highlighted) list.selectionForeground else list.foreground
-                font = list.font.deriveFont(if (index == 0 && !isBase) Font.BOLD else Font.PLAIN)
+                font = JBFont.create(list.font, false).let { if (index == 0 && !isBase) it.asBold() else it.asPlain() }
             })
             caption?.let { text ->
                 add(JPanel(GridBagLayout()).apply {
@@ -43,19 +43,19 @@ internal class StackComposerPreviewRenderer(
             add(header)
             if (!isBase) add(JBLabel(counts()[value]?.text() ?: pending()).apply {
                 foreground = if (highlighted) list.selectionForeground else com.intellij.util.ui.UIUtil.getContextHelpForeground()
-                font = list.font.deriveFont(list.font.size2D - 2)
+                font = JBFont.create(list.font, false).lessOn(2f)
             })
         }
         return JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             background = if (highlighted) list.selectionBackground else list.background
             border = JBUI.Borders.empty(0, 8, 0, 10)
-            preferredSize = Dimension(240, labels.preferredSize.height)
+            preferredSize = Dimension(JBUI.scale(240), labels.preferredSize.height)
             add(object : JComponent() {
                 init { preferredSize = JBUI.size(20, 1) }
                 override fun paintComponent(g: Graphics) {
                     val copy = g.create() as Graphics2D
                     copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                    copy.color = JBColor(0x90949C, 0x737780)
+                    copy.color = ProStackedColors.stackPreviewLine
                     copy.stroke = BasicStroke(JBUI.scale(2).toFloat())
                     val x = width / 2; val y = JBUI.scale(8) + header.preferredSize.height / 2
                     if (index > 0) copy.drawLine(x, 0, x, y)

@@ -4,6 +4,7 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -17,7 +18,7 @@ internal class StackUnstackPanel(private val repo: Repository, private val previ
     val deleteRemote = JCheckBox("Delete branches on ${repo.remote} (${preview.remoteHeads.size})")
     val deleteLocal = JCheckBox("Delete local branches (${preview.localHeads.size})")
     val comment = JBTextArea(2, 30).apply {
-        lineWrap = true; wrapStyleWord = true; font = UIManager.getFont("Label.font")
+        lineWrap = true; wrapStyleWord = true; font = JBFont.label()
         emptyText.text = "Optional closing comment, added to each PR"; accessibleContext.accessibleName = "Closing comment"
     }
     private val commentRow = JPanel(BorderLayout()).apply {
@@ -30,21 +31,21 @@ internal class StackUnstackPanel(private val repo: Repository, private val previ
         border = JBUI.Borders.empty(4); preferredSize = JBUI.size(560, 620)
         add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
             isOpaque = false
-            add(JBLabel(preview.stack.number?.let { "Stack #$it" } ?: "Local stack").apply { font = font.deriveFont(Font.BOLD) }, BorderLayout.NORTH)
+            add(JBLabel(preview.stack.number?.let { "Stack #$it" } ?: "Local stack").apply { font = JBFont.label().asBold() }, BorderLayout.NORTH)
             add(JBLabel("${preview.stack.layers.size} layers on ${preview.stack.base}").apply { foreground = UIUtil.getContextHelpForeground() })
         }, BorderLayout.NORTH)
         val body = JPanel(VerticalLayout(JBUI.scale(3))).apply { isOpaque = false }
         body.add(OperationDialogPanel("Choose what to remove. Unselected branches and pull requests are kept.",
             stack = preview.stack, affected = preview.stack.layers.map { it.branch }, service = service))
-        body.add(JBLabel("Tracking").apply { font = font.deriveFont(Font.BOLD); border = JBUI.Borders.emptyTop(6) })
+        body.add(JBLabel("Tracking").apply { font = JBFont.label().asBold(); border = JBUI.Borders.emptyTop(6) })
         body.add(JCheckBox("Stop tracking this stack locally", true).apply { isEnabled = false; isOpaque = false })
         body.add(github)
-        body.add(JBLabel("Pull requests").apply { font = font.deriveFont(Font.BOLD); border = JBUI.Borders.emptyTop(5) })
+        body.add(JBLabel("Pull requests").apply { font = JBFont.label().asBold(); border = JBUI.Borders.emptyTop(5) })
         body.add(closePulls); body.add(commentRow)
-        body.add(JBLabel("Branches").apply { font = font.deriveFont(Font.BOLD); border = JBUI.Borders.emptyTop(5) })
+        body.add(JBLabel("Branches").apply { font = JBFont.label().asBold(); border = JBUI.Borders.emptyTop(5) })
         body.add(deleteRemote); body.add(deleteLocal)
         body.add(JBLabel("Local deletion also removes unmerged branches.").apply {
-            foreground = UIUtil.getContextHelpForeground(); font = font.deriveFont(font.size2D - 1); border = JBUI.Borders.emptyLeft(24)
+            foreground = UIUtil.getContextHelpForeground(); font = JBFont.medium(); border = JBUI.Borders.emptyLeft(24)
         })
         body.add(checkoutNote)
         add(JBScrollPane(body).apply { border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER })
@@ -53,7 +54,7 @@ internal class StackUnstackPanel(private val repo: Repository, private val previ
             add(commandPreview(commands))
         }, BorderLayout.SOUTH)
         listOf(github, closePulls, deleteRemote, deleteLocal).forEach { box ->
-            box.isOpaque = false; box.cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            box.isOpaque = false
             box.addActionListener { refresh() }
         }
         closePulls.isEnabled = preview.openPulls.isNotEmpty(); deleteRemote.isEnabled = preview.remoteHeads.isNotEmpty(); deleteLocal.isEnabled = preview.localHeads.isNotEmpty()

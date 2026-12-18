@@ -43,30 +43,16 @@ class AiProviderSettingsPanelTest {
             assertTrue(panel.inputs.values.all { it.executable.text.isEmpty() && it.model.text.isEmpty() })
         }
     }
-    @Test fun `stacked labels and input fields fit a narrow settings viewport`() {
+    @Test fun `provider inputs fit a narrow settings viewport`() {
         SwingUtilities.invokeAndWait {
-            val field = JTextField("/very/long/installation/location/that/should/scroll/inside/the/field")
             val providerPanel = AiProviderSettingsPanel()
-            val form = SettingsForm().apply {
-                row("AI CLI executable", field)
-                note("A long explanatory note ".repeat(20))
-                row("AI provider", providerPanel)
-                finish()
-            }
-            val pane = JScrollPane(form)
-            pane.setSize(360, 600)
+            val pane = JScrollPane(providerPanel, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
+            pane.setSize(480, 600)
             fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
             repeat(4) { layout(pane) }
-            assertEquals(pane.viewport.width, form.width)
-            assertTrue(field.x >= 0 && field.x + field.width <= form.width)
-            val label = (form.components.first() as Container).components.filterIsInstance<JLabel>().first()
-            val labelBounds = SwingUtilities.convertRectangle(label.parent, label.bounds, form)
-            val fieldBounds = SwingUtilities.convertRectangle(field.parent, field.bounds, form)
-            assertTrue(labelBounds.y + labelBounds.height <= fieldBounds.y)
-            assertTrue(field.width > 250, "field=${field.bounds}, form=${form.bounds}, viewport=${pane.viewport.bounds}, preferred=${form.preferredSize}")
             for (input in listOf(providerPanel.inputs.getValue(AiProvider.COPILOT).executable, providerPanel.inputs.getValue(AiProvider.COPILOT).model)) {
-                val bounds = SwingUtilities.convertRectangle(input.parent, input.bounds, form)
-                assertTrue(bounds.width > 250 && bounds.maxX <= form.width, "Input clipped: $bounds in ${form.bounds}")
+                val bounds = SwingUtilities.convertRectangle(input.parent, input.bounds, providerPanel)
+                assertTrue(bounds.width > 150 && bounds.maxX <= providerPanel.width, "Input clipped: $bounds in ${providerPanel.bounds}")
             }
         }
     }

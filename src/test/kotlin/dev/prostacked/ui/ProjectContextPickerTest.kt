@@ -92,6 +92,8 @@ class ProjectContextPickerTest {
             assertTrue(list.selectedValue.drillDown)
             hover(80)
             assertEquals(ContextSource.PROJECT, list.selectedValue)
+            // Stop the shared tooltip timer started by the hover events.
+            javax.swing.ToolTipManager.sharedInstance().mousePressed(MouseEvent(list, MouseEvent.MOUSE_PRESSED, 0L, 0, 12, 80, 1, false))
         }
     }
 }

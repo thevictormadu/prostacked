@@ -4,6 +4,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.CheckResult
@@ -27,9 +28,9 @@ internal fun checkStatusLabel(check: CheckResult): String = when (check.conclusi
 }
 
 private fun checkColor(state: CheckState): Color = when (state) {
-    CheckState.FAILED -> JBColor(0xB3261E, 0xF28B82)
-    CheckState.PENDING -> JBColor(0x876000, 0xE8BD69)
-    CheckState.PASSED -> JBColor(0x257339, 0x81C995)
+    CheckState.FAILED -> ProStackedColors.checkFailed
+    CheckState.PENDING -> ProStackedColors.checkPending
+    CheckState.PASSED -> ProStackedColors.checkPassed
     CheckState.NEUTRAL -> UIUtil.getContextHelpForeground()
 }
 
@@ -47,19 +48,15 @@ internal fun checkHasJobLog(check: CheckResult): Boolean =
 internal fun checksPage(number: Int, checks: List<CheckResult>, openBrowser: (CheckResult) -> Unit,
                         viewLog: (CheckResult) -> Unit, demo: Boolean = false, hasConflicts: Boolean = false): JComponent {
     val page = ReviewPage()
-    page.add(JPanel(BorderLayout()).apply {
-        isOpaque = false; border = JBUI.Borders.emptyBottom(8)
-        add(JBLabel("Checks").apply { font = font.deriveFont(Font.BOLD, font.size2D + 8) })
-        add(mutedCheckText("Pull request #$number"), BorderLayout.EAST)
-    })
     if (hasConflicts) page.add(ActionBanner(warning = true).apply {
         add(JBLabel("Merge conflicts prevent merging", com.intellij.icons.AllIcons.General.Warning, SwingConstants.LEADING))
     })
     val overall = checks.minByOrNull { it.displayState().ordinal }?.displayState() ?: CheckState.NEUTRAL
-    page.add(JPanel(BorderLayout(0, JBUI.scale(8))).apply {
-        isOpaque = false; border = JBUI.Borders.emptyBottom(12)
+    page.add(JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+        isOpaque = false; border = JBUI.Borders.emptyBottom(8)
+        accessibleContext.accessibleName = "Checks for pull request #$number"
         add(JBLabel(checkStatusText(checks), checkIcon(overall), SwingConstants.LEADING).apply {
-            iconTextGap = JBUI.scale(8); foreground = checkColor(overall); font = font.deriveFont(Font.BOLD)
+            iconTextGap = JBUI.scale(8); foreground = checkColor(overall); font = JBFont.label().asBold()
         }, BorderLayout.NORTH)
         val counts = CheckState.entries.mapNotNull { state ->
             checks.count { it.displayState() == state }.takeIf { it > 0 }?.let { count ->
@@ -68,78 +65,73 @@ internal fun checksPage(number: Int, checks: List<CheckResult>, openBrowser: (Ch
         }.joinToString("  ·  ")
         add(mutedCheckText(if (checks.isEmpty()) "Checks will appear here when GitHub reports results for this commit." else counts))
     })
-    checkDetailsOrder(checks).forEach { check ->
-        page.add(CheckCard().apply {
-            val state = check.displayState()
-            val top = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-                isOpaque = false
-                add(JBLabel(check.name).apply {
-                    putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD)
-                    toolTipText = check.name; minimumSize = Dimension(0, preferredSize.height)
-                })
-                add(CheckBadge(checkStatusLabel(check), state), BorderLayout.EAST)
-            }
-            val actions = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(14), 0)).apply {
-                isOpaque = false
-                add(ActionLink("Open in browser").apply {
-                    isEnabled = check.url.startsWith("https://") || check.url.startsWith("http://")
-                    toolTipText = if (isEnabled) check.url else "GitHub did not provide a details URL for this check"
-                    addActionListener { openBrowser(check) }
-                })
-                add(ActionLink("View log").apply {
-                    isEnabled = demo || checkHasJobLog(check)
-                    toolTipText = if (isEnabled) "Read the log for ${check.name}" else "Open this check in your browser to view its output"
-                    addActionListener { viewLog(check) }
-                })
-            }
-            val metadata = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-                isOpaque = false
-                add(mutedCheckText(checkSource(check).ifBlank { "No details URL provided" }).apply { toolTipText = text; minimumSize = Dimension(0, preferredSize.height) })
-                add(actions, BorderLayout.EAST)
-            }
-            add(JPanel(BorderLayout(0, JBUI.scale(10))).apply {
-                isOpaque = false; add(top, BorderLayout.NORTH); add(metadata)
-            }, BorderLayout.NORTH)
-            if (check.summary.isNotBlank()) add(markdownView(check.summary).apply { border = JBUI.Borders.emptyTop(12) })
-        })
-    }
+    checkDetailsOrder(checks).forEach { page.add(checkRow(it, openBrowser, viewLog, demo)) }
     return JBScrollPane(page).apply {
         border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
     }
 }
 
+/** One compact row per check: status icon, name, status and source, actions on the right; long output is collapsed. */
+private fun checkRow(check: CheckResult, openBrowser: (CheckResult) -> Unit, viewLog: (CheckResult) -> Unit, demo: Boolean) =
+    JPanel(BorderLayout(JBUI.scale(10), 0)).apply {
+        isOpaque = false
+        border = BorderFactory.createCompoundBorder(JBUI.Borders.customLineTop(JBColor.border()), JBUI.Borders.empty(8, 0))
+        val state = check.displayState()
+        add(JBLabel(checkIcon(state)).apply {
+            verticalAlignment = SwingConstants.TOP; toolTipText = checkStatusLabel(check)
+        }, BorderLayout.WEST)
+        val details = check.summary.takeIf(String::isNotBlank)?.let { summary ->
+            markdownView(summary).apply { border = JBUI.Borders.emptyTop(4); isVisible = false }
+        }
+        val actions = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(12), 0)).apply {
+            isOpaque = false
+            val hasLog = demo || checkHasJobLog(check)
+            add(ActionLink("View log").apply {
+                isEnabled = hasLog; isVisible = hasLog
+                toolTipText = "Read the log for ${check.name}"
+                addActionListener { viewLog(check) }
+            })
+            add(ActionLink("Open in browser").apply {
+                isEnabled = check.url.startsWith("https://") || check.url.startsWith("http://")
+                isVisible = isEnabled
+                toolTipText = check.url
+                addActionListener { openBrowser(check) }
+            })
+        }
+        add(JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(2))).apply {
+            isOpaque = false
+            add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+                isOpaque = false
+                add(JBLabel(check.name).apply {
+                    putClientProperty("html.disable", true)
+                    toolTipText = check.name; minimumSize = Dimension(0, preferredSize.height)
+                })
+                add(actions, BorderLayout.EAST)
+            })
+            val meta = mutedCheckText(listOf(checkStatusLabel(check), checkSource(check)).filter(String::isNotBlank).joinToString(" · ")).apply {
+                toolTipText = text; minimumSize = Dimension(0, preferredSize.height)
+            }
+            add(details?.let { view ->
+                JPanel().apply {
+                    isOpaque = false
+                    layout = javax.swing.BoxLayout(this, javax.swing.BoxLayout.X_AXIS)
+                    add(meta)
+                    add(ActionLink("Show details").apply {
+                        font = JBFont.medium(); border = JBUI.Borders.emptyLeft(12)
+                        addActionListener {
+                            view.isVisible = !view.isVisible
+                            text = if (view.isVisible) "Hide details" else "Show details"
+                            view.parent.revalidate(); view.parent.repaint()
+                        }
+                    })
+                    add(javax.swing.Box.createHorizontalGlue())
+                }
+            } ?: meta)
+            details?.let(::add)
+        })
+    }
+
 private fun mutedCheckText(value: String) = JBLabel(value).apply {
     putClientProperty("html.disable", true); foreground = UIUtil.getContextHelpForeground()
-    font = font.deriveFont(Font.PLAIN, font.size2D - 1)
-}
-
-private class CheckCard : JPanel(BorderLayout()) {
-    init { isOpaque = false; border = JBUI.Borders.empty(14, 16) }
-    override fun paintComponent(g: Graphics) {
-        val copy = g.create() as Graphics2D
-        try {
-            copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            copy.color = JBColor.namedColor("Checks.cardBackground", JBColor(0xF7F8FA, 0x222427))
-            copy.fillRoundRect(0, 0, width - 1, height - 1, JBUI.scale(12), JBUI.scale(12))
-            copy.color = JBColor.border()
-            copy.drawRoundRect(0, 0, width - 1, height - 1, JBUI.scale(12), JBUI.scale(12))
-        } finally { copy.dispose() }
-        super.paintComponent(g)
-    }
-}
-
-private class CheckBadge(text: String, state: CheckState) : JBLabel(text, checkIcon(state), SwingConstants.LEADING) {
-    init {
-        isOpaque = false; foreground = checkColor(state); iconTextGap = JBUI.scale(5)
-        font = font.deriveFont(Font.PLAIN, font.size2D - 1); border = JBUI.Borders.empty(3, 8)
-    }
-    override fun paintComponent(g: Graphics) {
-        val copy = g.create() as Graphics2D
-        try {
-            copy.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            copy.color = Color(foreground.red, foreground.green, foreground.blue, 26)
-            copy.fillRoundRect(0, 0, width, height, JBUI.scale(10), JBUI.scale(10))
-        } finally { copy.dispose() }
-        super.paintComponent(g)
-    }
+    font = JBFont.medium()
 }

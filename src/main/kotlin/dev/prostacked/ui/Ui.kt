@@ -5,18 +5,22 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.*
 
-internal fun button(text: String, action: () -> Unit) = JButton(text).apply { cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR); addActionListener { runCatching(action).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") } } }
-internal fun row(vararg components: java.awt.Component) = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4)).apply { components.forEach(::add) }
+internal fun button(text: String, action: () -> Unit) = JButton(text).apply { addActionListener { runCatching(action).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") } } }
+internal fun iconButton(icon: Icon, name: String, action: () -> Unit) = button("", action).apply {
+    this.icon = icon; toolTipText = name; accessibleContext.accessibleName = name
+}
+internal fun row(vararg components: java.awt.Component) = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(4))).apply { components.forEach(::add) }
 internal fun column(vararg components: java.awt.Component) = JPanel().apply {
     layout = BoxLayout(this, BoxLayout.Y_AXIS); components.forEach { if (it is JComponent) it.alignmentX = 0f; add(it) }
 }
 internal fun prose(value: String, editable: Boolean = false) = JBTextArea(value).apply {
-    font = UIManager.getFont("Label.font")
+    font = JBFont.label()
     isEditable = editable; lineWrap = true; wrapStyleWord = true; border = JBUI.Borders.empty(8)
     if (!editable) { isOpaque = false; caretPosition = 0 }
 }
@@ -25,8 +29,23 @@ internal class FormDialog(project: Project, titleText: String, private val conte
     init { title = titleText; setOKButtonText(ok); init() }
     override fun createCenterPanel(): JComponent = standardDialogPanel(content)
 }
+/** Read-only text viewer; non-modal so the IDE stays usable while it is open. */
 internal fun showText(project: Project, title: String, body: String) {
-    FormDialog(project, title, JBScrollPane(prose(body)).apply { preferredSize = java.awt.Dimension(760, 480) }, "Done").show()
+    object : DialogWrapper(project) {
+        init { this.title = title; isModal = false; setOKButtonText(dev.prostacked.ProStackedBundle.message("button.close")); init() }
+        override fun createCenterPanel(): JComponent = JBScrollPane(prose(body)).apply { preferredSize = JBUI.size(760, 480) }
+        override fun createActions() = arrayOf(okAction)
+        override fun getDimensionServiceKey() = "ProStacked.TextViewer"
+    }.show()
+}
+
+/** Adds a link under an empty-state message that runs a registered ProStacked action. */
+internal fun com.intellij.util.ui.StatusText.withAction(owner: JComponent, link: String, actionId: String) = apply {
+    appendSecondaryText(link, com.intellij.ui.SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
+        com.intellij.openapi.actionSystem.ActionManager.getInstance().getAction(actionId)?.let { action ->
+            com.intellij.openapi.actionSystem.ActionManager.getInstance().tryToExecute(action, null, owner, "ProStackedEmptyState", true)
+        }
+    }
 }
 internal fun confirm(project: Project, title: String, text: String, action: String): Boolean =
     FormDialog(project, title, OperationDialogPanel(text), action).showAndGet()

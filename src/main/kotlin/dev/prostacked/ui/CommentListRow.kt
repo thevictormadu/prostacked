@@ -2,6 +2,7 @@ package dev.prostacked.ui
 
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Color
@@ -33,17 +34,17 @@ internal class CommentListRow : JPanel(BorderLayout(0, JBUI.scale(4))) {
     }
     fun update(list: JList<*>, body: String, details: String, selected: Boolean, statuses: List<String> = emptyList(), muted: Boolean = false, accent: Color? = null, avatar: javax.swing.Icon? = null) {
         background = list.background
-        cardFill = if (selected && !muted) list.selectionBackground else JBColor(0xF7F8FA, 0x222427)
+        cardFill = if (selected && !muted) list.selectionBackground else ProStackedColors.cardBackground
         cardAccent = accent
-        cardOutline = if (selected && !muted) list.selectionBackground else JBColor(0xDFE1E5, 0x393B40)
+        cardOutline = if (selected && !muted) list.selectionBackground else ProStackedColors.cardBorder
         val textColor = if (selected) list.selectionForeground else list.foreground
         excerpt.setMarkdown(body)
-        excerpt.font = list.font.deriveFont(Font.PLAIN)
-        val mutedColor = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
+        excerpt.font = JBFont.create(list.font, false).asPlain()
+        val mutedColor = ProStackedColors.mutedText
         excerpt.foreground = if (muted) mutedColor else textColor
         metadata.icon = avatar
         metadata.text = details
-        metadata.font = list.font.deriveFont(Font.PLAIN, (list.font.size2D - 2).coerceAtLeast(10f))
+        metadata.font = JBFont.create(list.font, false).asPlain().lessOn(2f)
         metadata.foreground = if (selected && !muted) textColor else mutedColor
         badges.removeAll()
         statuses.forEach { status -> badges.add(CommentStatusBadge(status, metadata.font, muted)) }
@@ -67,27 +68,31 @@ internal class CommentListRow : JPanel(BorderLayout(0, JBUI.scale(4))) {
         val radius = JBUI.scale(10)
         graphics.color = cardFill
         graphics.fillRoundRect(x, y, cardWidth, cardHeight, radius, radius)
-        val accent = cardAccent
-        if (accent == null) {
-            graphics.color = cardOutline
-            graphics.drawRoundRect(x, y, cardWidth, cardHeight, radius, radius)
-        } else {
-            graphics.clip(java.awt.geom.RoundRectangle2D.Float(x.toFloat(), y.toFloat(),
+        // Accent cards keep the outline so drafts match published comment cards.
+        cardAccent?.let { accent ->
+            val clipped = graphics.create() as Graphics2D
+            clipped.clip(java.awt.geom.RoundRectangle2D.Float(x.toFloat(), y.toFloat(),
                 cardWidth.toFloat(), cardHeight.toFloat(), radius.toFloat(), radius.toFloat()))
-            graphics.color = accent
-            graphics.fillRect(x, y, JBUI.scale(3), cardHeight)
+            clipped.color = accent
+            clipped.fillRect(x, y, JBUI.scale(3), cardHeight)
+            clipped.dispose()
         }
+        graphics.color = cardOutline
+        graphics.drawRoundRect(x, y, cardWidth, cardHeight, radius, radius)
         graphics.dispose()
     }
 }
 
 private class CommentStatusBadge(status: String, baseFont: Font, muted: Boolean) : JBLabel(status) {
-    private val fill = if (status == "Resolved" && !muted) JBColor(0xE6F4EA, 0x253A2D) else JBColor(0xECEDEF, 0x36383D)
+    private val failure = status in setOf("Publish failed", "Needs recheck") && !muted
+    private val fill = if (status == "Resolved" && !muted) ProStackedColors.successBackground
+        else if (failure) ProStackedColors.failureBackground else ProStackedColors.neutralBackground
     init {
         isOpaque = false
         font = baseFont
         border = JBUI.Borders.empty(1, 5)
-        foreground = if (status == "Resolved" && !muted) JBColor(0x267A43, 0x83C795) else JBColor(0x6C7078, 0xA5A7AE)
+        foreground = if (status == "Resolved" && !muted) ProStackedColors.successForeground
+            else if (failure) ProStackedColors.failureForeground else ProStackedColors.neutralForeground
     }
     override fun paintComponent(g: Graphics) {
         val graphics = g.create() as Graphics2D

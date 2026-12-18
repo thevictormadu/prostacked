@@ -1,5 +1,6 @@
 package dev.prostacked.ui
 
+import com.intellij.icons.AllIcons
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
@@ -35,8 +36,8 @@ internal class StackModifyPanel(private val snapshot: StackEditSnapshot, private
         list.cellRenderer = StackComposerPreviewRenderer({ snapshot.stack.base }, { edited.map { it.branch }.toSet() },
             { snapshot.stack.layers.map { it.branch }.toSet() }, { counts }, { if (calculating) "Calculating changes…" else "Preview unavailable" })
         list.selectionMode = ListSelectionModel.SINGLE_SELECTION; list.fixedCellWidth = 0
-        val moveUp = button("↑") { move(1) }.apply { toolTipText = "Move toward the top" }
-        val moveDown = button("↓") { move(-1) }.apply { toolTipText = "Move toward the base" }
+        val moveUp = iconButton(AllIcons.Actions.MoveUp, "Move up") { move(1) }.apply { toolTipText = "Move toward the top" }
+        val moveDown = iconButton(AllIcons.Actions.MoveDown, "Move down") { move(-1) }.apply { toolTipText = "Move toward the base" }
         val remove = button("Remove") { val i = selected(); if (i >= 0 && edited.size > 1) { edited.removeAt(i); changed() } }
         val rename = button("Rename") {
             val i = selected()

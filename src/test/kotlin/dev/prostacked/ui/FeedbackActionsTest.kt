@@ -20,7 +20,7 @@ class FeedbackActionsTest {
                 listOf(ReviewComment(1, "comment", "reviewer", "This subtracts cents instead of applying the percentage discount.", "", "2026-12-12T12:00:00Z")), true, true)
             val view = PublishedReviewThreadCard(thread, LineAnchor("head", thread.path, DiffSide.RIGHT, 6, 6), { "return subtotal - discount" }, emptySet(), { Color.WHITE },
                 { calls.add("reply") }, { calls.add("analyze") }, { calls.add("fix") }, { calls.add("resolve") })
-            fun links() = children(view).filterIsInstance<JButton>()
+            fun links() = children(view).filterIsInstance<AbstractButton>().filter { it.text in listOf("Analyze", "Analyzing…", "Fix", "Fix in terminal…", "Reply", "Resolve") }
             listOf("Analyze", "Fix", "Reply", "Resolve").forEach { label -> links().single { it.text == label }.doClick() }
             assertEquals(listOf("analyze", "fix", "reply", "resolve"), calls)
             assertNotNull(links().single { it.text == "Analyze" }.icon)
@@ -46,9 +46,9 @@ class FeedbackActionsTest {
             val thread = ReviewThread("thread", "a.kt", 1, null, DiffSide.RIGHT, false, false,
                 listOf(ReviewComment(1, "comment", "reviewer", "Feedback", "", "")))
             val view = PublishedReviewThreadCard(thread, LineAnchor("head", "a.kt", DiffSide.RIGHT, 1, 1), { "code" }, emptySet(), { Color.WHITE }, {}, {})
-            assertFalse(children(view).filterIsInstance<JButton>().single { it.text == "Resolve" }.isEnabled)
+            assertFalse(children(view).filterIsInstance<AbstractButton>().single { it.text == "Resolve" }.isEnabled)
             view.update(null, false, true, false, false, null)
-            assertTrue(children(view).filterIsInstance<JButton>().all { !it.isEnabled })
+            assertTrue(children(view).filterIsInstance<com.intellij.ui.components.ActionLink>().all { !it.isEnabled })
         }
     }
     @Test fun `dismissing an assessment requires confirmation and cancel preserves it`() {

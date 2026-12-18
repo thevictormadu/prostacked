@@ -15,17 +15,18 @@ if [ -z "${JAVA_HOME:-}" ]; then
     fi
   done
   if [ -z "${JAVA_HOME:-}" ] && [ -x /usr/libexec/java_home ]; then
-    JAVA_HOME="$(/usr/libexec/java_home -F -v 25 2>/dev/null || true)"
+    JAVA_HOME="$(/usr/libexec/java_home -F -v 21+ 2>/dev/null || true)"
   fi
 fi
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ] || [ ! -x "$JAVA_HOME/bin/javac" ]; then
-  echo "Install JDK 25 and set JAVA_HOME to its installation directory, then retry." >&2
+  echo "Install JDK 21 or newer and set JAVA_HOME to its installation directory, then retry." >&2
   exit 1
 fi
 preview_java_version="$("$JAVA_HOME/bin/javac" -version 2>&1)"
 case "$preview_java_version" in
-  "javac 25"|"javac 25."*|"javac 25-"*) ;;
-  *) echo "ProStacked requires JDK 25; JAVA_HOME provides $preview_java_version. Set JAVA_HOME to JDK 25 or unset it to use Rider's bundled JDK." >&2; exit 1 ;;
+  "javac 1."*|"javac "[0-9]|"javac "[0-9][.-]*|"javac "1[0-9]|"javac "1[0-9][.-]*|"javac 20"|"javac 20"[.-]*)
+    echo "ProStacked requires JDK 21 or newer; JAVA_HOME provides $preview_java_version. Set JAVA_HOME to JDK 21+ or unset it to use the IDE's bundled JDK." >&2; exit 1 ;;
+  *) ;;
 esac
 export JAVA_HOME
 echo "Building preview with JDK: $JAVA_HOME"

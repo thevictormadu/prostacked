@@ -27,7 +27,7 @@ internal fun githubMarkdownHtml(markdown: String): String = HtmlRenderer.builder
                 } else context.writer.raw(safeGitHubHtml(literal))
             }
         }
-    }.build().render(org.commonmark.parser.Parser.builder().extensions(listOf(org.commonmark.ext.gfm.tables.TablesExtension.create())).build().parse(markdown))
+    }.build().render(org.commonmark.parser.Parser.builder().extensions(listOf(org.commonmark.ext.gfm.tables.TablesExtension.create())).build().parse(markdown).also(::emojifyText))
     .replace(Regex("<img[^>]*>")) { safeMarkdownImage(it.value) }
 
 /** Emit only formatting tags and absolute HTTP(S) links. All other markup remains escaped text. */
@@ -79,4 +79,27 @@ internal fun safeMarkdownImage(tag: String): String {
         attribute(name).toIntOrNull()?.takeIf { it in 1..1200 }?.let { " $name=\"$it\"" }
     }.joinToString("")
     return "<img src=\"${escape(src)}\" alt=\"${escape(alt)}\"$dimensions>"
+}
+
+private val GITHUB_EMOJI = mapOf(
+    "white_check_mark" to "✅", "heavy_check_mark" to "✔️", "x" to "❌", "warning" to "⚠️", "rocket" to "🚀",
+    "tada" to "🎉", "+1" to "👍", "thumbsup" to "👍", "-1" to "👎", "thumbsdown" to "👎", "eyes" to "👀",
+    "bulb" to "💡", "memo" to "📝", "bug" to "🐛", "fire" to "🔥", "sparkles" to "✨", "construction" to "🚧",
+    "lock" to "🔒", "red_circle" to "🔴", "yellow_circle" to "🟡", "large_orange_circle" to "🟠",
+    "orange_circle" to "🟠", "green_circle" to "🟢", "white_circle" to "⚪", "large_blue_circle" to "🔵",
+    "information_source" to "ℹ️", "question" to "❓", "exclamation" to "❗", "heart" to "❤️", "smile" to "😄",
+    "thinking" to "🤔", "pray" to "🙏", "clap" to "👏", "zap" to "⚡", "hammer" to "🔨", "wrench" to "🔧",
+    "mag" to "🔍", "no_entry" to "⛔", "stop_sign" to "🛑", "hourglass" to "⌛", "recycle" to "♻️",
+    "robot" to "🤖", "lady_beetle" to "🐞", "rotating_light" to "🚨", "arrow_right" to "➡️", "point_right" to "👉",
+)
+
+/** Replace GitHub `:shortcode:` emoji with Unicode; unknown codes stay as written. */
+internal fun githubEmoji(text: String): String = if (':' !in text) text else
+    text.replace(Regex(":([a-z0-9_+\\-]+):")) { GITHUB_EMOJI[it.groupValues[1]] ?: it.value }
+
+/** Only prose text nodes change, so code spans and blocks keep their literal colons. */
+internal fun emojifyText(document: Node) {
+    document.accept(object : org.commonmark.node.AbstractVisitor() {
+        override fun visit(text: org.commonmark.node.Text) { text.literal = githubEmoji(text.literal) }
+    })
 }

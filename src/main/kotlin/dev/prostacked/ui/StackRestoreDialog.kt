@@ -6,11 +6,11 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.StackRestorePlan
 import dev.prostacked.core.PrStack
-import java.awt.Font
 import javax.swing.JComponent
 import javax.swing.JPanel
 import javax.swing.JSeparator
@@ -46,7 +46,7 @@ internal class StackRestoreDialog(project: Project, private val plan: StackResto
             plan.layers.asReversed().forEachIndexed { index, layer ->
                 if (index > 0) add(JSeparator())
                 add(JBLabel(layer.name).apply {
-                    font = font.deriveFont(Font.BOLD)
+                    font = JBFont.label().asBold()
                     toolTipText = layer.name
                     if (layer.blocked) icon = AllIcons.General.Warning
                 })

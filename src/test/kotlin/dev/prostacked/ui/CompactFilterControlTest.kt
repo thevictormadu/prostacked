@@ -19,8 +19,8 @@ class CompactFilterControlTest {
     @Test fun `default filters fit one row at screenshot width and wrap only when necessary`() {
         SwingUtilities.invokeAndWait {
             val row = JPanel(FilterWrapLayout()).apply { background = Color(0x1E1F22) }
-            val controls = listOf("Group by", "State", "Author", "Review", "Sort").map { name ->
-                CompactFilterControl(name, { error("Popup should not open during layout") }, {}).apply {
+            val controls = listOf("Group", "State", "Author", "Review", "Sort").map { name ->
+                CompactFilterControl(name, { error("Popup should not open during layout") }) {}.apply {
                     components.forEach { it.font = Font(Font.DIALOG, Font.PLAIN, 13) }
                     if (name == "State") showValue("Open")
                     row.add(this)
@@ -50,7 +50,7 @@ class CompactFilterControlTest {
             val control = CompactFilterControl("Author", { error("Unexpected popup") }) { clears++ }
             control.showValue("averylongauthornamethatmustnotstretchthetoolbar")
             val actions = control.components.filterIsInstance<ActionLink>()
-            assertEquals("averylongauthorn…", actions.first().text)
+            assertEquals("Author: averylongauthorn…", actions.first().text)
             val clear = actions.single { it.accessibleContext.accessibleName == "Clear author filter" }
             assertTrue(clear.isVisible)
             assertSame(AllIcons.General.InlineClose, clear.icon)
@@ -62,6 +62,8 @@ class CompactFilterControlTest {
             assertSame(AllIcons.General.ChevronDown, clear.icon)
             assertEquals("Choose author", clear.accessibleContext.accessibleName)
             assertEquals("Author", actions.first().text)
+            val withDefault = CompactFilterControl("Show", { error("Unexpected popup") }, "All") {}
+            assertEquals("Show: All", withDefault.components.filterIsInstance<ActionLink>().first().text)
         }
     }
     private fun layoutTree(component: Container) {

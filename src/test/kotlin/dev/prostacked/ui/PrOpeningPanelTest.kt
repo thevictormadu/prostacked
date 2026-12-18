@@ -14,7 +14,7 @@ class PrOpeningPanelTest {
             val view = PrOpeningPanel({}, { cancelled = true }, { retried = true })
             val pr = DemoData.state(Path.of("/tmp/demo")).pulls.first()
             view.update(pr, true, "Loading files, comments, checks and activity…")
-            val progress = children(view).filterIsInstance<JLabel>().single { it.text == "Opening PR #142…" }
+            val progress = children(view).filterIsInstance<JLabel>().single { it.text == "Loading pull request…" }
             assertNotNull(progress.icon)
             val cancel = children(view).filterIsInstance<JButton>().single { it.text == "Cancel" }
             val retry = children(view).filterIsInstance<JButton>().single { it.text == "Retry" }
@@ -23,7 +23,7 @@ class PrOpeningPanelTest {
             view.update(pr, false, "Connection failed")
             assertFalse(cancel.isVisible); assertTrue(retry.isVisible)
             retry.doClick(); assertTrue(retried)
-            assertTrue(children(view).filterIsInstance<JTextArea>().any { it.text == "Connection failed" })
+            assertTrue(children(view).filterIsInstance<JTextPane>().any { it.text == "Connection failed" })
             view.update(pr, true, "Loading files, comments, checks and activity…")
             view.setSize(520, 260)
             fun layout(container: Container) { container.doLayout(); container.components.filterIsInstance<Container>().forEach(::layout) }
@@ -58,7 +58,7 @@ class PrOpeningPanelTest {
             view.preparingCreation(error = "Connection failed")
             assertFalse(cancel.isVisible)
             assertTrue(retry.isVisible)
-            assertTrue(children(view).filterIsInstance<JTextArea>().any { it.text == "Connection failed" })
+            assertTrue(children(view).filterIsInstance<JTextPane>().any { it.text == "Connection failed" })
             retry.doClick()
             assertTrue(retried)
             view.preparingCreation()

@@ -1,5 +1,6 @@
 package dev.prostacked.ui
 
+import com.intellij.icons.AllIcons
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.*
@@ -31,8 +32,8 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
     }
     val error = JBLabel().apply { foreground = com.intellij.ui.JBColor.RED }
     val add = JButton("Add layer").apply { addActionListener { addChoice(available.selectedValue ?: search.text.trim()) } }
-    private val moveUp = button("↑") { move(-1) }.apply { toolTipText = "Move layer toward the top" }
-    private val moveDown = button("↓") { move(1) }.apply { toolTipText = "Move layer toward the base" }
+    private val moveUp = iconButton(AllIcons.Actions.MoveUp, "Move up") { move(-1) }.apply { toolTipText = "Move layer toward the top" }
+    private val moveDown = iconButton(AllIcons.Actions.MoveDown, "Move down") { move(1) }.apply { toolTipText = "Move layer toward the base" }
     private val removeLayer = button("Remove") {
         layers.selectedValuesList.forEach(layerModel::removeElement); refreshBranches()
     }

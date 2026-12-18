@@ -74,9 +74,10 @@ internal class CommitPopupStep(commits: List<CreationCommit>, selectedSha: Strin
 }
 
 /** Keep the arrow next to the base; leave spare width after the head instead of between branches. */
+/** Reads "head → base" like the PR page header and the inbox. */
 internal class CreationBranchRow(private val base: JComponent, private val head: JComponent) : JPanel(null) {
-    internal val arrow = JBLabel("←")
-    init { isOpaque = false; add(base); add(arrow); add(head) }
+    internal val arrow = JBLabel("→")
+    init { isOpaque = false; add(head); add(arrow); add(base) }
     override fun getPreferredSize() = Dimension(base.preferredSize.width + head.preferredSize.width + arrow.preferredSize.width + JBUI.scale(16),
         maxOf(base.preferredSize.height, head.preferredSize.height, arrow.preferredSize.height, JBUI.scale(24)))
     override fun getMinimumSize() = JBUI.size(80, 24)
@@ -86,10 +87,11 @@ internal class CreationBranchRow(private val base: JComponent, private val head:
         val available = (width - arrowWidth - gap * 2).coerceAtLeast(0)
         val baseWidth = minOf(base.preferredSize.width, (available * 0.45).toInt())
         val headWidth = minOf(head.preferredSize.width, available - baseWidth)
+        val baseX = headWidth + gap * 2 + arrowWidth
         fun place(component: JComponent, x: Int, w: Int) {
             val h = minOf(height, component.preferredSize.height)
             component.setBounds(x, height / 2 - h / 2, w, h)
         }
-        place(base, 0, baseWidth); place(arrow, baseWidth + gap, arrowWidth); place(head, baseWidth + gap * 2 + arrowWidth, headWidth)
+        place(head, 0, headWidth); place(arrow, headWidth + gap, arrowWidth); place(base, baseX, baseWidth)
     }
 }

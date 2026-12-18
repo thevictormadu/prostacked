@@ -2,14 +2,12 @@ package dev.prostacked.ui
 
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import javax.swing.*
 
 /** Shared visual structure for private, AI-assisted, and published review comments. */
@@ -63,66 +61,75 @@ internal open class ReviewCommentCard(
             JBUI.Borders.customLine(accent, 0, if (nestedReply) 2 else 3, 0, 0), JBUI.Borders.empty(10))
     }
 
+    /**
+     * Single-line header: author, status pill, AI origin and muted metadata, with actions on the right.
+     * HorizontalLayout has no leading gap, so the header aligns with the comment body.
+     */
     protected fun commentHeader(author: String, status: String?, aiGenerated: Boolean, metadata: String?,
                                 actions: List<JComponent> = emptyList(), severity: CopilotSeverity? = null,
-                                avatar: javax.swing.Icon? = null): JComponent {
-        val identity = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
+                                avatar: javax.swing.Icon? = null, statusAccent: Color? = null): JComponent {
+        val identity = JPanel(com.intellij.ui.components.panels.HorizontalLayout(JBUI.scale(6))).apply {
             isOpaque = false
-            add(JBLabel(author).apply { icon = avatar; font = font.deriveFont(java.awt.Font.BOLD) })
-            if (status != null) add(JBLabel(status).apply {
-                isOpaque = true; background = JBColor(0xECEDEF, 0x36383D); foreground = JBColor(0x60656D, 0xBDC0C7)
-                border = JBUI.Borders.empty(1, 5)
-            })
+            add(JBLabel(author).apply { icon = avatar; font = JBFont.label().asBold() })
+            if (status != null) add(statusPill(status, statusAccent))
             if (aiGenerated) add(JBLabel("AI-generated").apply {
                 foreground = AI_TEXT
-                font = font.deriveFont(java.awt.Font.PLAIN, (font.size2D - 2).coerceAtLeast(10f))
+                font = JBFont.small()
                 toolTipText = "Created with AI. Editing or publishing does not change its origin."
                 getAccessibleContext().accessibleDescription = toolTipText
             })
+            if (!metadata.isNullOrBlank()) add(JBLabel(metadata).apply {
+                foreground = ProStackedColors.mutedText
+                font = JBFont.medium()
+            })
+            severity?.let { add(copilotSeverityBadge(it)) }
         }
-        return JPanel(BorderLayout(0, JBUI.scale(4))).apply {
+        return JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
-            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                isOpaque = false
-                add(identity)
-                add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
-                    isOpaque = false; actions.forEach(::add)
-                }, BorderLayout.EAST)
-            }, BorderLayout.NORTH)
-            if (!metadata.isNullOrBlank() || severity != null) add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                isOpaque = false
-                add(JBLabel(metadata.orEmpty()).apply {
-                    foreground = JBColor.GRAY
-                    font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
-                    border = JBUI.Borders.emptyLeft(6)
-                })
-                severity?.let { add(copilotSeverityBadge(it), BorderLayout.EAST) }
-            }, BorderLayout.SOUTH)
+            add(identity)
+            if (actions.isNotEmpty()) add(JPanel(com.intellij.ui.components.panels.HorizontalLayout(JBUI.scale(8))).apply {
+                isOpaque = false; actions.forEach(::add)
+            }, BorderLayout.EAST)
+        }
+    }
+
+    /** Draft pills take the card's accent so they read as local state, not a generic tag. */
+    private fun statusPill(status: String, accent: Color?) = JBLabel(status).apply {
+        isOpaque = true
+        border = JBUI.Borders.empty(1, 5)
+        if (accent == null) {
+            background = ProStackedColors.neutralBackground; foreground = ProStackedColors.commentStatusForeground
+        } else {
+            val card = this@ReviewCommentCard
+            background = JBColor.lazy {
+                val surface = card.background
+                fun mix(a: Int, b: Int) = (a * 0.22 + b * 0.78).toInt()
+                Color(mix(accent.red, surface.red), mix(accent.green, surface.green), mix(accent.blue, surface.blue))
+            }
+            foreground = JBColor.lazy { UIManager.getColor("Label.foreground") ?: JBColor.foreground() }
         }
     }
 
     companion object {
-        val PUBLISHED_ACCENT = JBColor(0xA5A7AB, 0x5A5D63)
-        val AI_ACCENT = JBColor(0x827197, 0x89799E)
+        val PUBLISHED_ACCENT = ProStackedColors.publishedAccent
+        val AI_ACCENT = ProStackedColors.aiAccent
         val AI_TEXT = AI_ACCENT
-        val HUMAN_DRAFT_ACCENT = JBColor(0x9B8058, 0xAB9166)
-        val AI_ASSESSMENT_BACKGROUND = JBColor(0xEEE7FA, 0x30223F)
+        val HUMAN_DRAFT_ACCENT = ProStackedColors.humanDraftAccent
+        val AI_ASSESSMENT_BACKGROUND = ProStackedColors.aiAssessmentBackground
         fun location(anchor: LineAnchor) = if (anchor.startLine == anchor.endLine) "line ${anchor.endLine}" else "lines ${anchor.startLine}–${anchor.endLine}"
-        fun timestamp(value: String): String = runCatching {
-            DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm").withZone(ZoneId.systemDefault()).format(Instant.parse(value))
-        }.getOrDefault(value)
+        fun timestamp(value: String): String = friendlyDate(value)
     }
 }
 
 internal fun copilotSeverityBadge(severity: CopilotSeverity) = JBLabel(severity.label).apply {
     val colors = when (severity) {
-        CopilotSeverity.HIGH -> JBColor(0xFBEAEA, 0x442F32) to JBColor(0xA6474E, 0xEEA0A6)
-        CopilotSeverity.MEDIUM -> JBColor(0xFFF2CE, 0x514225) to JBColor(0x806016, 0xE8C46D)
-        CopilotSeverity.LOW -> JBColor(0xE8F0FC, 0x293A50) to JBColor(0x2866A6, 0x8EB7F5)
+        CopilotSeverity.HIGH -> ProStackedColors.failureBackground to ProStackedColors.severityHighForeground
+        CopilotSeverity.MEDIUM -> ProStackedColors.severityMediumBackground to ProStackedColors.severityMediumForeground
+        CopilotSeverity.LOW -> ProStackedColors.severityLowBackground to ProStackedColors.severityLowForeground
     }
     isOpaque = true; background = colors.first; foreground = colors.second
     border = JBUI.Borders.empty(1, 5)
-    font = font.deriveFont((font.size2D - 1).coerceAtLeast(10f))
+    font = JBFont.medium()
     toolTipText = "GitHub Copilot severity: ${severity.label}. Reported by GitHub."
     getAccessibleContext().accessibleName = "GitHub Copilot severity: ${severity.label}"
 }
@@ -138,7 +145,7 @@ internal fun nestedReplyRow(content: JComponent) = JPanel(BorderLayout()).apply 
     border = BorderFactory.createCompoundBorder(
         JBUI.Borders.empty(4, 16, 0, 0),
         BorderFactory.createCompoundBorder(
-            JBUI.Borders.customLine(JBColor(0xB8BDC5, 0x50545B), 1, 0, 0, 0),
+            JBUI.Borders.customLine(ProStackedColors.replySeparator, 1, 0, 0, 0),
             JBUI.Borders.emptyTop(10),
         ),
     )

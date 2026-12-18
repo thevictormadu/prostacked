@@ -22,6 +22,8 @@ internal class PublishedReviewCommentCard(
         this(comment, anchor, original, aiGenerated, actions, editorBackground, "", null)
 
     internal var commitSuggestion: CommitSuggestionAction? = null
+    /** Replies share their thread's location, so only the first comment repeats it. */
+    internal var showLocation = true
     private var committing: SuggestionKey? = null
     private var editing = false
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
@@ -67,8 +69,7 @@ internal class PublishedReviewCommentCard(
             isOpaque = false; isContentAreaFilled = false; isBorderPainted = false
             border = JBUI.Borders.empty(); margin = JBUI.emptyInsets()
             putClientProperty("JButton.paintShadow", false)
-            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
-            icon = com.intellij.util.IconUtil.scale(AllIcons.Actions.Close, null, 1.5f)
+            icon = AllIcons.Actions.Close; rolloverIcon = AllIcons.Actions.CloseHovered; isRolloverEnabled = true
             toolTipText = "Cancel editing"; accessibleContext.accessibleName = toolTipText
             isEnabled = enabled
             addActionListener { editing = false; error = null; editor.text = editablePublishedBody(comment.body); render() }
@@ -84,8 +85,8 @@ internal class PublishedReviewCommentCard(
                 }
             })
         }
-        add(commentHeader(comment.author, "Published", aiGenerated || comment.isCopilotReview,
-            listOf(timestamp(comment.createdAt), anchor?.let(::location).orEmpty()).filter(String::isNotBlank).joinToString(" · "), links,
+        add(commentHeader(comment.author, null, aiGenerated || comment.isCopilotReview,
+            listOf(timestamp(comment.createdAt), anchor?.takeIf { showLocation }?.let(::location).orEmpty()).filter(String::isNotBlank).joinToString(" · "), links,
             avatar = githubAvatar(comment.author, comment.avatarUrl), severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
         if (editing) {
             editor.isEnabled = enabled

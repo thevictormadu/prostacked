@@ -35,7 +35,12 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
     private var disposed = false
     private val sourceRequest: SimpleDiffRequest? get() = (diff?.activeRequest as? SimpleDiffRequest)
         ?.takeIf { it.getUserData(DiffReviewContext.KEY)?.file?.path == service.state.selectedDiffPath }
-    private val hint = JBLabel().apply { border = com.intellij.util.ui.JBUI.Borders.empty(5, 10) }
+    private val hint = JBLabel().apply {
+        border = com.intellij.util.ui.JBUI.Borders.compound(com.intellij.util.ui.JBUI.Borders.customLineTop(com.intellij.ui.JBColor.border()),
+            com.intellij.util.ui.JBUI.Borders.empty(4, 10))
+        componentStyle = com.intellij.util.ui.UIUtil.ComponentStyle.SMALL; fontColor = com.intellij.util.ui.UIUtil.FontColor.BRIGHTER
+        icon = com.intellij.icons.AllIcons.General.ContextHelp
+    }
     private val unsubscribe: () -> Unit
     init {
         add(diffHost)
@@ -59,8 +64,8 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
                 }
                 is com.intellij.diff.tools.fragmented.UnifiedDiffViewer -> {
                     val caret = viewer.editor.caretModel.logicalPosition
-                    val mapped = viewer.transferLineFromOnesideStrict(caret.line) ?: return
-                    mapped.second to com.intellij.diff.util.LineCol(mapped.second.select(mapped.first), caret.column)
+                    val mapped = unifiedSourceLine(viewer, caret.line) ?: return
+                    mapped.second to com.intellij.diff.util.LineCol(mapped.first, caret.column)
                 }
                 else -> return
             }
@@ -134,7 +139,7 @@ internal class ReviewDiffPanel(private val service: WorkspaceService, private va
         val preview = state.inspection?.preview
         val files = preview?.files ?: snapshot?.files.orEmpty()
         val file = files.firstOrNull { it.path == state.displayedPath }
-        hint.text = if (preview == null) "Hover a line or select several → click + to comment or suggest a change"
+        hint.text = if (preview == null) "Hover a line or select several, then click + to comment. On the base side, only deleted lines take comments."
             else "Read-only commit · Choose All commits to comment or mark files viewed."
         val repository = state.repository
         if (snapshot == null || repository == null || file == null) {

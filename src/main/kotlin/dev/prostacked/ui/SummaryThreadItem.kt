@@ -4,39 +4,28 @@ import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.*
 import javax.swing.*
 
 /** Original feedback leads the conversation; replies remain available without filling the timeline. */
-internal fun summaryThreadItem(thread: ReviewThread, open: (ReviewThread) -> Unit): JComponent =
-    JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-        isOpaque = false
-        border = JBUI.Borders.empty(12, 0, 16, 0)
-        val first = thread.comments.firstOrNull()
-        add(JBLabel(AllIcons.General.Balloon).apply {
-            verticalAlignment = SwingConstants.TOP
-            preferredSize = JBUI.size(28, 28)
-            toolTipText = first?.author
-        }, BorderLayout.WEST)
-        add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
+internal fun summaryThreadItem(thread: ReviewThread, open: (ReviewThread) -> Unit): JComponent {
+    val first = thread.comments.firstOrNull()
+    fun header(comment: ReviewComment, vararg extras: JComponent) =
+        activityHeader(comment.author, comment.avatarUrl, if (comment === first) "commented on code" else "", comment.createdAt, *extras)
+    val badges = buildList {
+        if (thread.outdated) add(summaryStatusBadge("Outdated"))
+        if (thread.resolved) add(summaryStatusBadge("Resolved"))
+        first?.copilotSeverity?.takeIf { first.isCopilotReview }?.let { add(copilotSeverityBadge(it)) }
+    }
+    return activityRow(AllIcons.General.Balloon, first?.author, first?.let { header(it, *badges.toTypedArray()) } ?: JPanel().apply { isOpaque = false },
+        JPanel(VerticalLayout(JBUI.scale(8))).apply {
             isOpaque = false
-            fun header(comment: ReviewComment): JPanel = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
-                isOpaque = false
-                add(JBLabel(comment.author).apply { icon = githubAvatar(comment.author, comment.avatarUrl); font = font.deriveFont(Font.BOLD) })
-                add(summaryMuted(ReviewCommentCard.timestamp(comment.createdAt)))
-            }
-            first?.let { comment ->
-                add(header(comment).apply {
-                    if (thread.outdated) add(summaryStatusBadge("OUTDATED"))
-                    if (thread.resolved) add(summaryStatusBadge("RESOLVED"))
-                    comment.copilotSeverity?.takeIf { comment.isCopilotReview }?.let { add(copilotSeverityBadge(it)) }
-                })
-                add(summaryMarkdown(comment.body).apply { border = JBUI.Borders.empty() })
-            }
+            first?.let { add(summaryMarkdown(it.body).apply { border = JBUI.Borders.empty() }) }
             add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
-                background = JBColor.namedColor("EditorPane.background", JBColor(0xF4F5F7, 0x1E1F22))
+                background = ProStackedColors.editorPaneBackground
                 border = BorderFactory.createCompoundBorder(JBUI.Borders.customLine(JBColor.border()), JBUI.Borders.empty(9, 12))
                 val filename = thread.path.substringAfterLast('/')
                 add(ActionLink(filename).apply {
@@ -66,12 +55,12 @@ internal fun summaryThreadItem(thread: ReviewThread, open: (ReviewThread) -> Uni
             })
             add(replies)
         })
-    }
+}
 
 private fun summaryStatusBadge(text: String) = JBLabel(text).apply {
     isOpaque = true
-    background = JBColor.namedColor("Badge.background", JBColor(0xE7E8EB, 0x393B40))
-    foreground = JBColor.namedColor("Label.infoForeground", JBColor(0x63666C, 0xA8ABB2))
-    font = font.deriveFont(Font.PLAIN, font.size2D - 2)
+    background = ProStackedColors.badgeBackground
+    foreground = ProStackedColors.secondaryText
+    font = JBFont.small()
     border = JBUI.Borders.empty(1, 4)
 }

@@ -7,12 +7,12 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.util.IconUtil
 import java.nio.file.Path
 import javax.swing.Icon
-import com.intellij.ui.JBColor
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.ui.render.RenderingHelper
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.ChangedFile
 import java.awt.BorderLayout
@@ -48,8 +48,7 @@ internal fun changedFilesTree(project: Project? = null, repositoryRoot: () -> Pa
                               fileBackground: (String) -> Color? = { null }) = object : Tree() {
     override fun getToolTipText(event: java.awt.event.MouseEvent): String? {
         val path = getClosestPathForLocation(event.x, event.y) ?: return null
-        val bounds = (ui as? com.intellij.ui.tree.ui.DefaultTreeUI)?.getActualPathBounds(this, path)
-            ?: getPathBounds(path) ?: return null
+        val bounds = getPathBounds(path) ?: return null
         if (!bounds.contains(event.point)) return null
         val renderer = cellRenderer as? ChangedFilesRenderer ?: return super.getToolTipText(event)
         val row = getRowForPath(path)
@@ -82,8 +81,8 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
     private val published = JBLabel().apply { icon = IconUtil.scale(AllIcons.General.Balloon, null, 0.75f); iconTextGap = JBUI.scale(3) }
     private val humanDrafts = JBLabel().apply { icon = DraftCommentIcons.human }
     private val aiDrafts = JBLabel().apply { icon = DraftCommentIcons.ai }
-    private val added = JBLabel().apply { foreground = JBColor(0x267A43, 0x83C795) }
-    private val removed = JBLabel().apply { foreground = JBColor(0xA6474E, 0xDA979C) }
+    private val added = JBLabel().apply { foreground = ProStackedColors.successForeground }
+    private val removed = JBLabel().apply { foreground = ProStackedColors.failureForeground }
     private val counts = JPanel(GridBagLayout()).apply {
         isOpaque = false
         // Center within the full tree row, including native row padding at any UI scale.
@@ -120,7 +119,7 @@ internal class ChangedFilesRenderer(fileIcon: (FileTreeEntry) -> Icon = ::fallba
         val indicators = file?.path?.let { comments[it] } ?: FileCommentIndicators()
         published.isVisible = indicators.published > 0
         published.text = indicators.published.toString()
-        val indicatorFont = tree.font.deriveFont(tree.font.size2D * 0.85f)
+        val indicatorFont = JBFont.create(tree.font, false).deriveFont(tree.font.size2D * 0.85f)
         viewedLabel.font = indicatorFont
         published.font = indicatorFont; published.foreground = tree.foreground
         published.toolTipText = indicators.publishedDescription
@@ -152,9 +151,9 @@ private class ChangedFileNameRenderer(private val fileIcon: (FileTreeEntry) -> I
         icon = fileIcon(entry)
         val color = when (file?.status) {
             null -> tree.foreground
-            "added" -> JBColor(0x267A43, 0x83C795)
-            "removed" -> JBColor(0xA6474E, 0xDA979C)
-            else -> JBColor(0x2866A6, 0x6C9CFA)
+            "added" -> ProStackedColors.successForeground
+            "removed" -> ProStackedColors.failureForeground
+            else -> ProStackedColors.modifiedFile
         }
         append(entry.name, SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, color))
         toolTipText = file?.let { "${it.path} · ${it.status}${it.previousPath?.let { old -> " · previously $old" }.orEmpty()}" } ?: entry.path

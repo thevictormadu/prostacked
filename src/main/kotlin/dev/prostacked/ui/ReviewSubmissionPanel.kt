@@ -2,10 +2,10 @@ package dev.prostacked.ui
 
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
-import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Graphics
@@ -50,9 +50,9 @@ private class ReviewPreviewCard : JPanel(BorderLayout(JBUI.scale(10), 0)) {
         val graphics = g.create() as Graphics2D
         try {
             graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            graphics.color = JBColor.namedColor("ReviewPreview.background", JBColor(0xF5F6F8, 0x25272B))
+            graphics.color = ProStackedColors.previewCardBackground
             graphics.fillRoundRect(0, 0, width - 1, height - 1, JBUI.scale(12), JBUI.scale(12))
-            graphics.color = JBColor.namedColor("ReviewPreview.border", JBColor(0xDFE1E5, 0x393B40))
+            graphics.color = ProStackedColors.cardBorder
             graphics.drawRoundRect(0, 0, width - 1, height - 1, JBUI.scale(12), JBUI.scale(12))
         } finally { graphics.dispose() }
         super.paintComponent(g)
@@ -82,7 +82,7 @@ internal class ReviewSubmissionPanel(
     }
     val submitButton = JButton("Submit review").apply {
         putClientProperty(com.intellij.ide.ui.laf.darcula.ui.DarculaButtonUI.DEFAULT_STYLE_KEY, true)
-        isOpaque = false; cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        isOpaque = false
     }
     private val error = JBTextArea().apply {
         isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
@@ -105,7 +105,7 @@ internal class ReviewSubmissionPanel(
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
             border = JBUI.Borders.emptyBottom(4)
-            add(JBLabel("Submit review").apply { font = font.deriveFont(java.awt.Font.BOLD, font.size2D + 1) })
+            add(JBLabel("Submit review").apply { font = JBFont.label().biggerOn(1f).asBold() })
             add(object : JButton(com.intellij.icons.AllIcons.Actions.Close) {
                 override fun getPreferredSize() = JBUI.size(24, 24)
                 override fun getMinimumSize() = preferredSize
@@ -113,7 +113,6 @@ internal class ReviewSubmissionPanel(
             }.apply {
                 isBorderPainted = false; isContentAreaFilled = false
                 isOpaque = false; border = JBUI.Borders.empty(); margin = JBUI.emptyInsets()
-                cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 toolTipText = "Close review preview"; accessibleContext.accessibleName = toolTipText
                 addActionListener { close() }
             }, BorderLayout.EAST)

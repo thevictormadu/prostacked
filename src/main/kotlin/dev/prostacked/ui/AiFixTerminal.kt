@@ -1,16 +1,20 @@
 package dev.prostacked.ui
 
+import com.intellij.execution.configurations.PtyCommandLine
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
-import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabBuilder
+import com.intellij.terminal.JBTerminalSystemSettingsProviderBase
+import com.intellij.terminal.JBTerminalWidget
+import com.intellij.terminal.pty.PtyProcessTtyConnector
+import com.jediterm.terminal.TtyConnector
 import dev.prostacked.core.AiTerminalCommand
 import dev.prostacked.core.FixSession
 import java.io.File
-import java.nio.file.Path
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import org.jetbrains.plugins.terminal.startup.TerminalProcessType
-import com.intellij.openapi.util.Disposer
+import java.nio.file.Path
 import javax.swing.Timer
 
 /** Recognize CLI error lines without treating ordinary discussion of error handling as a failure. */
@@ -20,24 +24,31 @@ internal fun terminalAiError(text: String): String? = text.lineSequence().map { 
             line.matches(Regex("(?i)^(?:model|the model) .+ (?:not found|does not exist|is not available|is not supported).*$"))
     }?.take(2000)
 
-/** A real interactive terminal process: arguments are passed directly, never interpolated into a shell. */
+/**
+ * A real interactive terminal process: arguments are passed directly, never interpolated into a shell.
+ * Uses the classic terminal widget, whose API is stable from 2025.1 onwards, inside the Terminal tool window.
+ */
 internal object AiFixTerminal {
     fun open(project: Project, command: AiTerminalCommand, onError: (String) -> Unit = {}, onFinished: (String) -> Unit = {}) {
         val exitMarker = FixSession.exitMarker(requireNotNull(command.completionFile))
-        val tab = TerminalToolWindowTabsManager.getInstance(project).createTabBuilder()
-            .workingDirectory(command.directory.toString())
-            .shellCommand(fixSessionCommand(command, terminalShell(project)))
-            .processType(TerminalProcessType.NON_SHELL)
-            .tabName(command.title)
-            .requestFocus(true).deferSessionStartUntilUiShown(false)
-            .closeOnProcessTermination(false)
-            .apply {
-                // Optional on newer IDEs; the minimum supported Rider SDK has no such method.
-                disableAiTerminalRestoration(this)
-            }
-            .createTab()
-        val lifetime = Disposer.newDisposable("ProStacked AI terminal feedback")
-        Disposer.register(tab.content, lifetime)
+        val window = ToolWindowManager.getInstance(project).getToolWindow("Terminal")
+            ?: error("The Terminal tool window is unavailable. Enable the Terminal plugin and retry.")
+        val process = PtyCommandLine(fixSessionCommand(command, terminalShell(project)))
+            .withConsoleMode(false)
+            .withWorkDirectory(command.directory.toFile())
+            .withEnvironment(mapOf("TERM" to "xterm-256color"))
+            .createProcess()
+        val lifetime = Disposer.newDisposable("ProStacked AI terminal")
+        val widget = JBTerminalWidget(project, JBTerminalSystemSettingsProviderBase(), lifetime)
+        widget.start(ptyConnector(process))
+        val manager = window.contentManager
+        val content = manager.factory.createContent(widget.component, command.title, false).apply {
+            isCloseable = true
+            setPreferredFocusableComponent(widget.preferredFocusableComponent)
+            setDisposer(lifetime)
+        }
+        manager.addContent(content)
+        manager.setSelectedContent(content, true)
         var finished = false
         fun finish(outcome: String) {
             if (finished) return
@@ -45,32 +56,38 @@ internal object AiFixTerminal {
             onFinished(outcome)
         }
         val reported = mutableSetOf<String>()
-        val models = listOf(tab.view.outputModels.regular, tab.view.outputModels.alternative)
         val timer = Timer(400) { event ->
-            if (!finished && !project.isDisposed) models.forEach { model ->
-                val text = model.takeSnapshot().let { it.getText(it.startOffset, it.endOffset).toString().takeLast(8000) }
-                terminalAiError(text)?.takeIf { reported.add(it) }?.let(onError)
-            }
             if (!finished && !project.isDisposed) {
+                terminalAiError(widget.text.takeLast(8000))?.takeIf { reported.add(it) }?.let(onError)
                 val outcome = dev.prostacked.core.terminalFixOutcome(command.completionFile)
-                val exited = Files.exists(exitMarker)
-                if (outcome == "failed" || exited) finish(outcome ?: "closed")
-                else if (tab.view.sessionState.value is com.intellij.terminal.frontend.view.TerminalViewSessionState.Terminated) finish(outcome ?: "closed")
+                if (outcome == "failed" || Files.exists(exitMarker) || !process.isAlive) finish(outcome ?: "closed")
             }
             if (finished) (event.source as Timer).stop()
         }.apply { isRepeats = true }
-        Disposer.register(lifetime, com.intellij.openapi.Disposable { timer.stop(); if (!project.isDisposed) finish("closed") })
+        Disposer.register(lifetime, Disposable {
+            timer.stop()
+            if (process.isAlive) process.destroy()
+            if (!project.isDisposed) finish("closed")
+        })
         timer.start()
-        ToolWindowManager.getInstance(project).getToolWindow("Terminal")?.activate(null)
+        window.activate(null)
     }
 }
 
-/** Reflect on the public API: the concrete builder can be a package-private IDE class. */
-internal fun disableAiTerminalRestoration(builder: TerminalToolWindowTabBuilder) {
-    TerminalToolWindowTabBuilder::class.java.methods.firstOrNull {
-        it.name == "restoreOnProjectReopen" && it.parameterTypes.toList() == listOf(java.lang.Boolean.TYPE)
-    }?.invoke(builder, false)
-}
+/** The connector's constructor takes a PtyProcess on 2025.x and a Process on 2026.x; both accept this instance. */
+// The constructor takes PtyProcess up to 2025.3 and Process from 2026.1. PtyCommandLine falls back to a
+// plain process when the PTY cannot start; then only the generic connector applies on older platforms.
+internal fun ptyConnectorConstructor(process: Process): java.lang.reflect.Constructor<*>? =
+    PtyProcessTtyConnector::class.java.constructors.firstOrNull { constructor ->
+        constructor.parameterCount == 2 && constructor.parameterTypes[1] == java.nio.charset.Charset::class.java &&
+            constructor.parameterTypes[0].isInstance(process)
+    }
+
+internal fun ptyConnector(process: Process): TtyConnector =
+    ptyConnectorConstructor(process)?.newInstance(process, StandardCharsets.UTF_8) as TtyConnector?
+        ?: object : com.jediterm.terminal.ProcessTtyConnector(process, StandardCharsets.UTF_8) {
+            override fun getName() = "ProStacked AI fix"
+        }
 
 internal fun fixSessionCommand(command: AiTerminalCommand, shell: List<String>): List<String> {
     val receipt = requireNotNull(command.completionFile)

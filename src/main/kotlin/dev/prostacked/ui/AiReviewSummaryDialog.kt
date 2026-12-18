@@ -2,7 +2,6 @@ package dev.prostacked.ui
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.ReviewDraft
@@ -35,8 +34,8 @@ internal fun aiReviewSummaryPanel(repository: String, pullNumber: Int, overview:
     val badge = JBLabel(recommendation).apply {
         isOpaque = true
         border = JBUI.Borders.empty(4, 8)
-        foreground = if (incomplete || drafts.isNotEmpty()) JBColor(0x806021, 0xD1B780) else JBColor(0x326344, 0x89BC98)
-        background = if (incomplete || drafts.isNotEmpty()) JBColor(0xF2EADB, 0x393328) else JBColor(0xE4EEE7, 0x28392F)
+        foreground = if (incomplete || drafts.isNotEmpty()) ProStackedColors.recommendationAttentionForeground else ProStackedColors.recommendationClearForeground
+        background = if (incomplete || drafts.isNotEmpty()) ProStackedColors.recommendationAttentionBackground else ProStackedColors.recommendationClearBackground
         toolTipText = "AI recommendation only. No review has been submitted."
     }
     val findings = drafts.mapIndexed { index, draft ->

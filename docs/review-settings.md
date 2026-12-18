@@ -1,8 +1,8 @@
 # Review settings
 
-Open **Settings → Tools → ProStacked**, or the gear beside Refresh in the tool-window title bar.
+Open **Settings → Tools → ProStacked**, or choose **ProStacked Settings…** from the tool window ⋮ menu.
 
-- **Tools & connection** stores machine-local GitHub CLI, Copilot CLI and Git executable paths. Blank paths use discovery. Paths may contain spaces; enter the executable itself without quotes or arguments. Tokens remain with the CLI credential stores. Check connection checks installation, the GitHub account and `gh-stack`; it does not spend a Copilot request.
+- **Tools & connection** stores machine-local GitHub CLI, Copilot CLI and Git executable paths. Blank paths use discovery. Paths may contain spaces; enter the executable itself without quotes or arguments. Tokens remain with the CLI credential stores. Check Connection checks installation, the GitHub account and `gh-stack`; it does not spend a Copilot request.
 - **Review focus** stores project-specific scope, focus categories, architecture and dependency-boundary notes.
 - **Conventions & limits** stores formatting, naming, comments, dependency and annotation preferences, plus optional function/file size, parameters, nesting, complexity and line-width guidance. Zero disables a limit. The initial values are ProStacked preferences, not CodeScene thresholds.
 

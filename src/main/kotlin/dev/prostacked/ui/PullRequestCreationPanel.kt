@@ -9,6 +9,7 @@ import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -59,8 +60,8 @@ internal class PullRequestCreationPanel(
     private val reviewers = mutableSetOf<String>()
     private val assignees = mutableSetOf<String>()
     private val labels = mutableSetOf<String>()
-    private val baseLink = ActionLink("Choose base ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, false) } }
-    private val headLink = ActionLink("Choose head ▾").apply { autoHideOnDisable = false; addActionListener { branches(this, true) } }
+    private val baseLink = ActionLink("Choose base").apply { setDropDownLinkIcon(); autoHideOnDisable = false; addActionListener { branches(this, false) } }
+    private val headLink = ActionLink("Choose head").apply { setDropDownLinkIcon(); autoHideOnDisable = false; addActionListener { branches(this, true) } }
     private val existingPullLink = ActionLink("").apply {
         autoHideOnDisable = false; isVisible = false
         addActionListener {
@@ -72,25 +73,33 @@ internal class PullRequestCreationPanel(
     private val existingPullWarning = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
         isOpaque = false; isVisible = false
         add(JBLabel("A pull request already exists", AllIcons.General.Warning, SwingConstants.LEFT).apply {
-            foreground = com.intellij.ui.JBColor(0x8A5A12, 0xE5BA73)
+            foreground = ProStackedColors.warningForeground
         })
         add(existingPullLink)
     }
     private val changedFileCount = JBLabel().apply { foreground = com.intellij.util.ui.UIUtil.getContextHelpForeground() }
-    private val commits = ActionLink("0 commits ▾").apply {
+    private val commits = ActionLink("0 commits").apply {
+        setDropDownLinkIcon()
         autoHideOnDisable = false
         toolTipText = "Choose a commit to preview, or show all branch changes"
         addActionListener { showCommits() }
     }
     private val commitSubject = JBLabel().apply { isVisible = false; putClientProperty("html.disable", true) }
     private val files = changedFilesTree(service.project, { repository.root }).apply { isRootVisible = false }
-    private val title = JBTextField().apply {
+    // Wraps long titles instead of scrolling them out of view; line breaks are not allowed in a PR title.
+    private val title = JBTextArea().apply {
         emptyText.text = "Pull request title"; accessibleContext.accessibleName = "Pull request title"
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
-        font = UIManager.getFont("Label.font").deriveFont(Font.BOLD, UIManager.getFont("Label.font").size2D + 2)
+        lineWrap = true; wrapStyleWord = true
+        font = JBFont.label().biggerOn(1f).asBold()
+        (document as javax.swing.text.AbstractDocument).documentFilter = SingleLineFilter
+        setFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, null)
+        setFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS, null)
+        inputMap.put(KeyStroke.getKeyStroke("ENTER"), "focusDescription")
+        actionMap.put("focusDescription", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) = transferFocus() })
     }
     private val description = JBTextArea(4, 0).apply {
-        lineWrap = true; wrapStyleWord = true; font = UIManager.getFont("Label.font")
+        lineWrap = true; wrapStyleWord = true; font = JBFont.label()
         isOpaque = false; border = JBUI.Borders.empty(4, 0)
         emptyText.text = "Description"; accessibleContext.accessibleName = "Pull request description"
     }
@@ -117,8 +126,8 @@ internal class PullRequestCreationPanel(
     }
     private val retry = ActionLink("Refresh").apply { addActionListener { loadOptions() } }
     private val status = JBTextArea().apply {
-        isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-        font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN, 12f); foreground = UIUtil.getContextHelpForeground()
+        isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true; border = JBUI.Borders.empty()
+        font = JBFont.medium(); foreground = UIUtil.getContextHelpForeground()
     }
     private val progress = JBLabel()
     private val cancel = ActionLink("Cancel").apply { addActionListener { service.cancel() } }
@@ -130,48 +139,41 @@ internal class PullRequestCreationPanel(
         add(editor, "form")
         editor.add(JPanel(VerticalLayout(JBUI.scale(10))).apply {
             isOpaque = false; border = JBUI.Borders.emptyBottom(10)
-            add(JBLabel("New Pull Request").apply { font = font.deriveFont(Font.BOLD) })
             add(CreationBranchRow(baseLink, headLink))
             add(existingPullWarning)
             add(JPanel(BorderLayout()).apply {
                 isOpaque = false
                 add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
                     isOpaque = false
-                    add(JBLabel("Changes from").apply { font = font.deriveFont(Font.BOLD); border = JBUI.Borders.emptyRight(5) })
+                    add(JBLabel("Changes from").apply { font = JBFont.label().asBold(); border = JBUI.Borders.emptyRight(5) })
                     add(commits)
                 })
                 add(changedFileCount, BorderLayout.EAST)
             })
             add(commitSubject)
         }, BorderLayout.NORTH)
-        val form = ReviewPage().apply {
-            border = JBUI.Borders.empty(12, 0, 0, 0); isOpaque = false
-            add(title)
+        // The description takes the space left between the title and the metadata rows.
+        val form = JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+            border = JBUI.Borders.emptyTop(12); isOpaque = false
+            add(title, BorderLayout.NORTH)
             add(JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
                 isOpaque = false
-                add(description)
+                add(JBScrollPane(description).apply {
+                    border = JBUI.Borders.empty(); isOpaque = false; viewport.isOpaque = false
+                    horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+                })
                 add(JPanel(BorderLayout()).apply {
                     isOpaque = false; add(generate, BorderLayout.NORTH)
                 }, BorderLayout.EAST)
             })
-            add(JSeparator()); add(metadataRow("Reviewers", reviewerLink)); add(metadataRow("Assignees", assigneeLink)); add(metadataRow("Labels", labelLink))
+            add(JPanel(VerticalLayout(0)).apply {
+                isOpaque = false
+                add(JSeparator()); add(metadataRow("Reviewers", reviewerLink)); add(metadataRow("Assignees", assigneeLink)); add(metadataRow("Labels", labelLink))
+            }, BorderLayout.SOUTH)
         }
         editor.add(com.intellij.ui.OnePixelSplitter(true, 0.5f).apply {
             firstComponent = JBScrollPane(files).apply { border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 85) }
-            secondComponent = JBScrollPane(form).apply {
-                border = JBUI.Borders.empty(); minimumSize = JBUI.size(50, 210)
-                isOpaque = false; viewport.isOpaque = false
-                verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER
-                horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
-                // Keep trackpad/wheel navigation for shorter panels without painting a bar.
-                isWheelScrollingEnabled = false
-                addMouseWheelListener { event ->
-                    val bar = verticalScrollBar
-                    val step = form.getScrollableUnitIncrement(viewport.viewRect, SwingConstants.VERTICAL, if (event.preciseWheelRotation < 0) -1 else 1)
-                    bar.value += (event.preciseWheelRotation * event.scrollAmount * step).toInt()
-                    event.consume()
-                }
-            }
+            secondComponent = form.apply { minimumSize = JBUI.size(50, 210) }
             border = JBUI.Borders.empty()
         })
         editor.add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
@@ -261,20 +263,20 @@ internal class PullRequestCreationPanel(
     }
     private fun refreshControls() {
         val state = service.state; val busy = state.busy
-        baseLink.text = "${base?.name ?: "Choose base"} ▾"; headLink.text = "${head?.name ?: "Choose head"} ▾"
+        baseLink.text = base?.name ?: "Choose base"; headLink.text = head?.name ?: "Choose head"
         baseLink.toolTipText = "Base branch: ${base?.name.orEmpty()}"; headLink.toolTipText = "Head branch: ${head?.name.orEmpty()}"
         baseLink.accessibleContext.accessibleName = baseLink.toolTipText; headLink.accessibleContext.accessibleName = headLink.toolTipText
         val fileCount = displayed?.files?.size ?: 0
         changedFileCount.text = "$fileCount ${if (fileCount == 1) "file" else "files"}"
         val count = preview?.commits?.size ?: 0
         val selected = displayed?.commit
-        commits.text = "${selected?.shortSha ?: "$count ${if (count == 1) "commit" else "commits"}"} ▾"
+        commits.text = selected?.shortSha ?: "$count ${if (count == 1) "commit" else "commits"}"
         commits.isEnabled = !busy && preview != null
         commitSubject.text = selected?.subject.orEmpty(); commitSubject.toolTipText = selected?.subject; commitSubject.isVisible = selected != null
         for (control in listOf(baseLink, headLink, reviewerLink, assigneeLink, labelLink)) control.isEnabled = !busy && options != null
         retry.isEnabled = !busy
         title.isEditable = !busy; description.isEditable = !busy
-        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; cancel.isVisible = busy
+        progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; progress.isVisible = busy; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
         generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.FeedbackAi
         val request = request()
@@ -317,12 +319,16 @@ internal class PullRequestCreationPanel(
             }
     }
     private fun branches(anchor: JComponent, isHead: Boolean) {
+        popup?.cancel()
         val choices = (if (isHead) options?.heads else options?.bases).orEmpty()
-        picker(anchor, if (isHead) "Head branch" else "Base branch", choices.map { CreationOption(it.ref, it.name) }, emptySet(), false) { selected ->
-            val branch = choices.firstOrNull { "item:${it.ref}" in selected } ?: return@picker
-            if (isHead && !selectHead(branch.name)) return@picker
+        val step = branchPopupStep(if (isHead) "Head branch" else "Base branch", choices, if (isHead) head else base) { branch ->
+            if (isHead && !selectHead(branch.name)) return@branchPopupStep
             if (isHead) head = branch else base = branch
             loadPreview()
+        }
+        popup = JBPopupFactory.getInstance().createListPopup(step).also {
+            (it as? com.intellij.ui.popup.AbstractPopup)?.apply { setSpeedSearchAlwaysShown(); setSpeedSearchEmptyText("Search branches") }
+            Disposer.register(service.project, it); it.showUnderneathOf(anchor)
         }
     }
     private fun metadata(anchor: JComponent, name: String, choices: List<CreationOption>, chosen: MutableSet<String>) {
@@ -350,7 +356,7 @@ internal class PullRequestCreationPanel(
         val provider = tools.provider; val aiOptions = tools.options().copy()
         val preferences = ProStackedReviewSettings.get(service.project).state.copy()
         val heading = title.text
-        service.task("Generating PR description", { token ->
+        service.aiTask("Generating PR description", { token ->
             if (service.demo) "## Summary\n- Update ${comparison.head.name} based on ${comparison.commits.size} commits.\n\n## Testing\n- Not verified (demo)."
             else service.pullCreation(repo).description(comparison, heading, provider, aiOptions, preferences, token)
         }) { generated -> if (current(repo) && preview == comparison) { description.text = generated; refreshControls() } }
@@ -364,9 +370,8 @@ internal class PullRequestCreationPanel(
     }
     private fun selectCommit(commit: CreationCommit?) {
         val repo = repository; val comparison = preview ?: return
-        if (service.state.busy) return
         if (commit == null) { showComparison(comparison.allChanges()); return }
-        service.task("Loading commit ${commit.shortSha}", { token ->
+        service.read("Loading commit ${commit.shortSha}", { token ->
             if (service.demo) {
                 val index = comparison.commits.indexOf(commit)
                 CreationDiffPreview("${commit.shortSha}-parent", commit.sha, comparison.files.filterIndexed { i, _ -> i == index }, commit)
@@ -398,12 +403,11 @@ internal class PullRequestCreationPanel(
     }
     private fun openFile(file: ChangedFile) {
         val repo = repository; val comparison = displayed ?: return; val full = preview ?: return
-        if (service.state.busy) return
-        service.task("Loading comparison diff", { token ->
+        service.read("Loading comparison diff", { token ->
             if (service.demo) "// Before\n" to "// ${file.path}\n// Proposed change\n"
             else service.pullCreation(repo).let { it.fileContent(comparison, file, true, token) to it.fileContent(comparison, file, false, token) }
         }) { (before, after) ->
-            if (!current(repo) || displayed !== comparison) return@task
+            if (!current(repo) || displayed !== comparison) return@read
             lastPreviewedPath = file.path
             val factory = com.intellij.diff.DiffContentFactory.getInstance()
             val type = com.intellij.openapi.fileTypes.FileTypeManager.getInstance().getFileTypeByFileName(file.path)
@@ -427,3 +431,21 @@ internal fun demoCreationPreview(base: CreationBranch, head: CreationBranch) = P
     listOf(CreationCommit("a1b2c3d", "Add input validation", "Alex", "2026-12-10T10:00:00Z"),
         CreationCommit("b2c3d4e", "Cover invalid inputs", "Alex", "2026-12-10T11:00:00Z")),
     listOf(ChangedFile("src/AuthService.cs", null, "modified", 12, 3, null), ChangedFile("tests/AuthServiceTests.cs", null, "added", 25, 0, null)))
+
+internal object SingleLineFilter : javax.swing.text.DocumentFilter() {
+    private fun flat(text: String?) = text?.replace(Regex("\\s*[\\r\\n]+\\s*"), " ")
+    override fun insertString(fb: FilterBypass, offset: Int, text: String?, attrs: javax.swing.text.AttributeSet?) =
+        super.insertString(fb, offset, flat(text), attrs)
+    override fun replace(fb: FilterBypass, offset: Int, length: Int, text: String?, attrs: javax.swing.text.AttributeSet?) =
+        super.replace(fb, offset, length, flat(text), attrs)
+}
+
+/** Native list popup for branch choice: hover, speed-search filtering and keyboard navigation come from the platform. */
+internal fun branchPopupStep(title: String, choices: List<CreationBranch>, current: CreationBranch?, chosen: (CreationBranch) -> Unit) =
+    object : com.intellij.openapi.ui.popup.util.BaseListPopupStep<CreationBranch>(title, choices) {
+        override fun getTextFor(value: CreationBranch) = value.name
+        override fun getIconFor(value: CreationBranch): Icon = AllIcons.Vcs.Branch
+        override fun isSpeedSearchEnabled() = true
+        override fun getDefaultOptionIndex() = choices.indexOfFirst { it.ref == current?.ref }.coerceAtLeast(0)
+        override fun onChosen(selectedValue: CreationBranch, finalChoice: Boolean) = doFinalStep { chosen(selectedValue) }
+    }

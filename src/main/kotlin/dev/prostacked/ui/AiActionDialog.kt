@@ -10,6 +10,7 @@ import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -80,7 +81,7 @@ internal class AiActionDialog(
         isContentAreaFilled = false
         preferredSize = JBUI.size(28, 26)
     }
-    private val providerButton = button("") { showProviders() }
+    private val providerButton = DropDownButton { showProviders() }
     private val controls = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         add(providerButton, BorderLayout.WEST)
         if (action == AiAction.REVIEW) add(strict, BorderLayout.EAST)
@@ -160,7 +161,7 @@ internal class AiActionDialog(
         controls.remove(models.getValue(provider))
         provider = value
         providerButton.icon = AiProviderBranding.icon(value)
-        providerButton.text = providerName(value) + " ▾"
+        providerButton.text = providerName(value)
         branding.icon = providerButton.icon
         branding.text = "Powered by " + providerName(value)
         controls.add(models.getValue(value), BorderLayout.CENTER)
@@ -324,7 +325,7 @@ internal class AiActionDialog(
             background = context.background
             add(attachments, BorderLayout.NORTH)
             add(JBScrollPane(context).apply { border = JBUI.Borders.empty() })
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 4, 2)).apply { isOpaque = false; add(plus) }, BorderLayout.SOUTH)
+            add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2))).apply { isOpaque = false; add(plus) }, BorderLayout.SOUTH)
         }
         options.add(composer)
         options.add(controls)
@@ -362,7 +363,7 @@ internal fun aiFeedbackPreview(threads: List<ReviewThread>): JBScrollPane {
                 isOpaque = false
                 add(JBLabel(location).apply {
                     putClientProperty("html.disable", true)
-                    font = font.deriveFont(java.awt.Font.BOLD)
+                    font = JBFont.label().asBold()
                     toolTipText = location
                 }, BorderLayout.CENTER)
                 add(JBLabel("@${comment.author}").apply {
@@ -396,4 +397,15 @@ internal class AttachmentChips : JPanel(FilterWrapLayout(JBUI.scale(560))), Scro
     override fun getScrollableTracksViewportHeight() = false
     override fun getScrollableUnitIncrement(rect: java.awt.Rectangle, orientation: Int, direction: Int) = JBUI.scale(32)
     override fun getScrollableBlockIncrement(rect: java.awt.Rectangle, orientation: Int, direction: Int) = rect.height
+}
+
+/** Keeps the provider icon while showing the platform drop-down arrow after the text. */
+private class DropDownButton(action: () -> Unit) : JButton() {
+    private val arrow = AllIcons.General.ArrowDown
+    init { horizontalAlignment = SwingConstants.LEADING; addActionListener { action() } }
+    override fun getPreferredSize(): Dimension = super.getPreferredSize().apply { width += arrow.iconWidth + JBUI.scale(4) }
+    override fun paintComponent(g: java.awt.Graphics) {
+        super.paintComponent(g)
+        arrow.paintIcon(this, g, width - insets.right - arrow.iconWidth, (height - arrow.iconHeight) / 2)
+    }
 }

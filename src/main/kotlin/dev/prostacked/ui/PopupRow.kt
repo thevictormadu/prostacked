@@ -46,7 +46,7 @@ internal fun selectablePopupRow(
         selectionColor = if (active) list.selectionBackground else null
         selectionInsets = JBUI.insets(0, 8)
         selectionArc = JBUI.scale(8)
-        if (rowWidth != null) preferredWidth = JBUI.scale(rowWidth)
+        if (rowWidth != null) preferredSize = java.awt.Dimension(JBUI.scale(rowWidth), preferredSize.height)
     }
     if (!divider) return item
     return JPanel(BorderLayout()).apply {

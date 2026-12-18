@@ -13,8 +13,37 @@ internal fun currentDrafts(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>) 
     .map { if (needsReviewRecheck(it, snapshot)) it.copy(state = DraftState.NEEDS_RECHECK) else it }
     .sortedBy { it.createdAt }
 
+/** Short `file:line` location for the Drafts list; the full path is the row tooltip. */
+internal fun draftLocation(draft: ReviewDraft, snapshot: ReviewSnapshot?): String {
+    val anchor = draft.anchor
+    val thread = snapshot?.threads?.firstOrNull { it.id == draft.threadId }
+    return when {
+        anchor != null -> anchor.path.substringAfterLast('/') + ":" +
+            (if (anchor.startLine == anchor.endLine) "${anchor.endLine}" else "${anchor.startLine}–${anchor.endLine}") +
+            if (anchor.side == DiffSide.LEFT) " · base" else ""
+        thread != null -> "${thread.path.substringAfterLast('/')}${thread.line?.let { ":$it" }.orEmpty()}"
+        draft.kind == DraftKind.REVIEW -> "Review summary"
+        else -> "Discussion"
+    }
+}
+
+internal fun draftListDetails(draft: ReviewDraft, snapshot: ReviewSnapshot?): String = listOfNotNull(
+    "AI draft".takeIf { draft.aiGenerated },
+    when (draft.kind) { DraftKind.REPLY -> "Reply"; DraftKind.GENERAL -> "PR discussion"; else -> null },
+    draftLocation(draft, snapshot),
+).joinToString(" · ")
+
+internal fun draftStatuses(draft: ReviewDraft): List<String> = listOfNotNull(when (draft.state) {
+    DraftState.NEEDS_RECHECK -> "Needs recheck"
+    DraftState.FAILED -> "Publish failed"
+    DraftState.PUBLISHING -> "Publishing"
+    else -> null
+})
+
 internal class DraftQueuePanel(
     private val navigate: (ReviewDraft) -> Unit,
+    private val edit: (ReviewDraft) -> Unit = navigate,
+    private val delete: ((ReviewDraft) -> Unit)? = null,
     private val include: (ReviewDraft, Boolean) -> Unit,
 ) : JPanel(BorderLayout()) {
     private val model = DefaultListModel<ReviewDraft>()
@@ -23,11 +52,25 @@ internal class DraftQueuePanel(
             val index = locationToIndex(event.point)
             if (index < 0) return null
             val bounds = getCellBounds(index, index)
-            if (!bounds.contains(event.point) || event.x - bounds.x >= checkboxWidth) return null
-            return inclusionTooltip(model.getElementAt(index))
+            if (!bounds.contains(event.point)) return null
+            val draft = model.getElementAt(index)
+            return if (event.x - bounds.x < checkboxWidth) inclusionTooltip(draft) else fullLocation(draft)
         }
     }
     private var snapshot: ReviewSnapshot? = null
+    private val summary = com.intellij.ui.components.JBLabel().apply {
+        componentStyle = com.intellij.util.ui.UIUtil.ComponentStyle.SMALL; fontColor = com.intellij.util.ui.UIUtil.FontColor.BRIGHTER
+    }
+    private val selectAll = ActionLink("Select all") {
+        val eligible = model.elements().toList().filter(::canInclude)
+        val all = eligible.all { it.id in included }
+        eligible.filter { (it.id in included) == all }.forEach { include(it, !all) }
+    }.apply { autoHideOnDisable = false }
+    private val header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(6, 12, 2, 12)
+        add(summary); add(selectAll, BorderLayout.EAST)
+    }
     private var included = emptySet<String>()
     private var busy = false
     private val checkboxWidth get() = JBUI.scale(26)
@@ -45,6 +88,33 @@ internal class DraftQueuePanel(
         if (canInclude(draft)) include(draft, draft.id !in included)
     }
     private fun open(draft: ReviewDraft) { if (!busy) navigate(draft) }
+    private fun fullLocation(draft: ReviewDraft): String? = draft.anchor?.path
+        ?: snapshot?.threads?.firstOrNull { it.id == draft.threadId }?.path
+    private fun showMenu(event: MouseEvent) {
+        val index = list.locationToIndex(event.point)
+        if (index < 0 || !list.getCellBounds(index, index).contains(event.point)) return
+        list.selectedIndex = index
+        val draft = model.getElementAt(index)
+        val group = com.intellij.openapi.actionSystem.DefaultActionGroup()
+        fun item(text: String, icon: Icon?, enabled: Boolean, run: () -> Unit) = group.add(object : com.intellij.openapi.project.DumbAwareAction(text, null, icon) {
+            override fun getActionUpdateThread() = com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+            override fun update(e: com.intellij.openapi.actionSystem.AnActionEvent) { e.presentation.isEnabled = enabled }
+            override fun actionPerformed(e: com.intellij.openapi.actionSystem.AnActionEvent) = run()
+        })
+        item("Open", com.intellij.icons.AllIcons.Actions.Preview, !busy) { open(draft) }
+        val editable = !busy && draft.kind == DraftKind.INLINE && draft.state !in setOf(DraftState.PUBLISHING, DraftState.NEEDS_RECHECK)
+        item("Edit", com.intellij.icons.AllIcons.Actions.Edit, editable) { edit(draft) }
+        group.addSeparator()
+        item(if (draft.id in included) "Exclude from Review" else "Include in Review", null, canInclude(draft)) { toggle(draft) }
+        delete?.let { remove ->
+            group.addSeparator()
+            item("Delete", com.intellij.icons.AllIcons.General.Remove, !busy && draft.state != DraftState.PUBLISHING) {
+                showCommentConfirmation(list, "Delete draft", "This removes the unpublished comment from your local drafts.", "Delete") { remove(draft) }
+            }
+        }
+        com.intellij.openapi.actionSystem.ActionManager.getInstance()
+            .createActionPopupMenu("ProStackedDrafts", group).component.show(list, event.x, event.y)
+    }
     init {
         ToolTipManager.sharedInstance().registerComponent(list)
         list.selectionMode = ListSelectionModel.SINGLE_SELECTION
@@ -53,17 +123,10 @@ internal class DraftQueuePanel(
         list.emptyText.text = "No private drafts for this pull request"
         list.accessibleContext.accessibleName = "Drafts; Enter opens the selected draft, Space toggles inclusion in review"
         list.cellRenderer = ListCellRenderer { l, draft, _, selected, _ ->
-            val anchor = draft.anchor
-            val thread = snapshot?.threads?.firstOrNull { it.id == draft.threadId }
-            val location = when {
-                anchor != null -> "${anchor.path}:${anchor.startLine}–${anchor.endLine} (${anchor.side.name.lowercase()})"
-                thread != null -> "${thread.path}${thread.line?.let { ":$it" }.orEmpty()}"
-                draft.kind == DraftKind.REVIEW -> "Review summary"
-                else -> "Discussion"
-            }
+            val details = draftListDetails(draft, snapshot)
             JPanel(BorderLayout()).apply {
                 background = l.background
-                val label = "${draftDescription(draft)} · $location · ${reviewExcerpt(draft.body)}"
+                val label = "$details · ${reviewExcerpt(draft.body)}"
                 add(JBCheckBox().apply {
                     isOpaque = false
                     isSelected = draft.id in included
@@ -73,7 +136,7 @@ internal class DraftQueuePanel(
                     accessibleContext.accessibleName = "${inclusionTooltip(draft)}: $label"
                 }, BorderLayout.WEST)
                 add(CommentListRow().apply {
-                    update(l, draft.body, "${draftDescription(draft)} · $location", selected,
+                    update(l, draft.body, details, selected, draftStatuses(draft),
                         accent = if (draft.aiGenerated) ReviewCommentCard.AI_ACCENT else ReviewCommentCard.HUMAN_DRAFT_ACCENT)
                 })
             }
@@ -87,6 +150,8 @@ internal class DraftQueuePanel(
             override fun actionPerformed(e: java.awt.event.ActionEvent) { list.selectedValue?.let(::toggle) }
         })
         list.addMouseListener(object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) { if (e.isPopupTrigger) showMenu(e) }
+            override fun mouseReleased(e: MouseEvent) { if (e.isPopupTrigger) showMenu(e) }
             override fun mouseClicked(e: MouseEvent) {
                 val index = list.locationToIndex(e.point)
                 if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1 || index < 0 ||
@@ -95,6 +160,7 @@ internal class DraftQueuePanel(
                 if (e.x - list.getCellBounds(index, index).x < checkboxWidth) toggle(draft) else open(draft)
             }
         })
+        add(header, BorderLayout.NORTH)
         add(JBScrollPane(list).apply {
             border = JBUI.Borders.empty()
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
@@ -116,6 +182,12 @@ internal class DraftQueuePanel(
                 list.ensureIndexIsVisible(index)
             }
         }
+        val eligible = drafts.filter(::canInclude)
+        val count = eligible.count { it.id in included }
+        header.isVisible = drafts.any { it.kind != DraftKind.REVIEW }
+        summary.text = "$count of ${eligible.size} included in review"
+        selectAll.text = if (eligible.isNotEmpty() && count == eligible.size) "Select none" else "Select all"
+        selectAll.isEnabled = eligible.isNotEmpty()
         list.repaint()
     }
 }

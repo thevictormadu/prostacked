@@ -1,8 +1,9 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.JBColor
+import com.intellij.icons.AllIcons
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.PullRequest
 import java.awt.*
@@ -10,11 +11,14 @@ import javax.swing.*
 
 internal fun stackHeaderHeight(font: Font) = JBLabel().getFontMetrics(font).height + JBUI.scale(12)
 
+/** The collapse chevron leads the header, as in IDE trees; the stack link starts after it. */
+internal fun stackHeaderLinkX() = JBUI.scale(8) + AllIcons.General.ChevronDown.iconWidth + JBUI.scale(4)
+
 internal fun stackHeaderLinkHit(group: InboxGroup?, pr: PullRequest, point: Point, bounds: Rectangle, font: Font): Boolean {
     if (group == null || group.visible.firstOrNull()?.number != pr.number || !bounds.contains(point)) return false
     val metrics = JBLabel().getFontMetrics(font)
     return point.y - bounds.y in JBUI.scale(6) until JBUI.scale(6) + metrics.height &&
-        point.x - bounds.x in JBUI.scale(8) until JBUI.scale(8) + metrics.stringWidth(group.title)
+        point.x - bounds.x in stackHeaderLinkX() until stackHeaderLinkX() + metrics.stringWidth(group.title)
 }
 
 internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val collapsed: (InboxGroup) -> Boolean = { false }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
@@ -31,13 +35,16 @@ internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = {
                 background = list.background
                 border = JBUI.Borders.empty(6, 8)
                 preferredSize = Dimension(0, stackHeaderHeight(list.font))
+                add(JBLabel(if (collapsed(group)) AllIcons.General.ChevronRight else AllIcons.General.ChevronDown).apply {
+                    border = JBUI.Borders.emptyRight(4)
+                })
                 add(ActionLink(group.title).apply {
                     font = list.font
                     toolTipText = "Open ${group.title} in a new tab"
                 })
-                add(JBLabel(" · ${group.countLabel}  " + if (collapsed(group)) "▸" else "▾").apply {
-                    font = list.font.deriveFont(list.font.size2D - 1)
-                    foreground = JBColor.namedColor("Label.infoForeground", JBColor(0x73767C, 0x8B8D98))
+                add(JBLabel(" · ${group.countLabel}").apply {
+                    font = JBFont.create(list.font, false).lessOn(1f)
+                    foreground = ProStackedColors.mutedText
                 })
             }, BorderLayout.NORTH)
             if (!collapsed(group)) add(object : JPanel(BorderLayout()) {
@@ -48,7 +55,7 @@ internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = {
                 }
                 override fun paintComponent(g: Graphics) {
                     super.paintComponent(g)
-                    g.color = JBColor.namedColor("Component.borderColor", JBColor(0xC8CCD1, 0x4B4E55))
+                    g.color = ProStackedColors.componentBorder
                     g.fillRect(JBUI.scale(12), 0, JBUI.scale(2), height)
                 }
             })

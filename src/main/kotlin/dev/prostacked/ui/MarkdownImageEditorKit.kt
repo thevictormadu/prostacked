@@ -1,8 +1,8 @@
 package dev.prostacked.ui
 
-import com.github.weisj.jsvg.parser.LoaderContext
-import com.github.weisj.jsvg.parser.SVGLoader
-import com.github.weisj.jsvg.parser.resources.ResourcePolicy
+import dev.prostacked.shaded.jsvg.parser.LoaderContext
+import dev.prostacked.shaded.jsvg.parser.SVGLoader
+import dev.prostacked.shaded.jsvg.parser.resources.ResourcePolicy
 import java.awt.Graphics
 import java.awt.Image
 import java.awt.RenderingHints

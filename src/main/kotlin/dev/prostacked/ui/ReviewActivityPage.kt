@@ -5,6 +5,7 @@ import com.intellij.ide.BrowserUtil
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
@@ -15,33 +16,32 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
     val page = ReviewPage()
     page.add(JPanel(BorderLayout(0, JBUI.scale(10))).apply {
         isOpaque = false
-        add(JPanel(BorderLayout(JBUI.scale(16), 0)).apply {
+        // Same identity layout as the PR page header: title, muted number and state, then branches.
+        add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
             isOpaque = false
-            add(summaryText(s.pr.title).apply { font = font.deriveFont(Font.BOLD, font.size2D + 8) })
-            add(summaryMuted("#${s.pr.number}").apply {
-                font = font.deriveFont(font.size2D + 4); verticalAlignment = SwingConstants.TOP
-                border = JBUI.Borders.emptyTop(3)
+            add(summaryText(s.pr.title).apply { font = JBFont.label().biggerOn(2f).asBold() })
+            add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JBLabel("#${s.pr.number}").apply { foreground = UIUtil.getContextHelpForeground() })
+                add(PullRequestStateBadge().apply { setPullRequest(s.pr) })
             }, BorderLayout.EAST)
         }, BorderLayout.NORTH)
-        add(JPanel(VerticalLayout(JBUI.scale(8))).apply {
+        add(JPanel(VerticalLayout(JBUI.scale(6))).apply {
             isOpaque = false
-            add(JPanel(BorderLayout(JBUI.scale(10), 0)).apply {
-                isOpaque = false
-                add(PullRequestStateBadge().apply { setPullRequest(s.pr) }, BorderLayout.WEST)
-                add(summaryText("${s.pr.head} → ${s.pr.base}").apply {
-                    font = font.deriveFont(font.size2D - 1); foreground = UIUtil.getContextHelpForeground()
-                })
+            add(summaryMuted("${s.pr.head} → ${s.pr.base}").apply { icon = AllIcons.Vcs.Branch })
+            add(summaryMuted("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · ${friendlyDate(it)}" }.orEmpty()}").apply {
+                icon = githubAvatar(s.pr.author, s.pr.avatarUrl); toolTipText = createdMillis(s.pr.createdAt)?.let(::exactDate)
             })
-            add(summaryMuted("Opened by ${s.pr.author}${s.pr.createdAt?.takeIf(String::isNotBlank)?.let { " · ${ReviewCommentCard.timestamp(it)}" }.orEmpty()}").apply { icon = githubAvatar(s.pr.author, s.pr.avatarUrl) })
         })
         border = JBUI.Borders.emptyBottom(8)
     })
-    if (s.localHead != s.pr.headSha) page.add(summaryText("Local HEAD differs from GitHub. This review shows the published PR. Use Rider's Git log for unpublished commits and the Commit tool window for uncommitted edits.").apply {
+    if (s.localHead != s.pr.headSha) page.add(summaryText("Local HEAD differs from GitHub. This review shows the published PR. Use the Git log for unpublished commits and the Commit tool window for uncommitted edits.").apply {
         foreground = UIUtil.getContextHelpForeground()
     })
     page.add(summarySection("Description"))
     page.add(summaryMarkdown(s.pr.body.ifBlank { "No description provided." }).apply { border = JBUI.Borders.empty(0, 0, 4, 0) })
-    page.add(summarySection("Activity"))
+    val timelineSize = (s.activity?.size ?: s.conversation.size) + s.threads.size
+    page.add(summarySection("Activity", timelineSize.takeIf { it > 0 }))
     val events = s.activity ?: s.conversation.map {
         PullRequestActivity(it.id.toString(), "commented", it.author, it.createdAt, "commented", it.body, it.url, avatarUrl = it.avatarUrl)
     }
@@ -57,48 +57,66 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
     return JBScrollPane(page).apply { border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER }
 }
 
-private fun summaryActivityItem(event: PullRequestActivity) = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-    isOpaque = false; border = JBUI.Borders.empty(4, 0, 8, 0)
+/** Timeline rows share one icon column and spacing so events and review threads line up. */
+internal fun activityRow(icon: Icon?, iconTip: String?, header: JComponent, body: JComponent) = JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+    isOpaque = false; border = JBUI.Borders.empty(6, 0, 10, 0)
     add(JPanel(BorderLayout()).apply {
         isOpaque = false; preferredSize = JBUI.size(24, 24)
-        add(JBLabel(summaryActivityIcon(event)).apply { horizontalAlignment = SwingConstants.CENTER }, BorderLayout.NORTH)
+        add(JBLabel(icon).apply { horizontalAlignment = SwingConstants.CENTER; toolTipText = iconTip }, BorderLayout.NORTH)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false; border = JBUI.Borders.empty(6, 11, 0, 11)
             add(JSeparator(SwingConstants.VERTICAL))
         })
     }, BorderLayout.WEST)
     add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
-        isOpaque = false
-        add(JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
-            isOpaque = false
-            add(JBLabel(event.author).apply { icon = githubAvatar(event.author, event.avatarUrl); putClientProperty("html.disable", true); font = font.deriveFont(Font.BOLD) })
-            add(summaryMuted(ReviewCommentCard.timestamp(event.createdAt)), BorderLayout.EAST)
-        }, BorderLayout.NORTH)
-        add(JPanel(VerticalLayout(JBUI.scale(6))).apply {
-            isOpaque = false
-            add(summaryText(event.title))
-            if (event.body.isNotBlank()) add(summaryMarkdown(event.body).apply { border = JBUI.Borders.empty() })
-            if (event.url.startsWith("https://")) add(ActionLink("View on GitHub").apply {
-                                icon = com.intellij.icons.AllIcons.Vcs.Vendors.Github; addActionListener { BrowserUtil.browse(event.url) } })
-        })
+        isOpaque = false; add(header, BorderLayout.NORTH); add(body)
     })
 }
 
+/** "**alex** requested changes · 2 days ago" on a single line; the exact time is in the tooltip. */
+internal fun activityHeader(author: String, avatarUrl: String?, action: String, createdAt: String?, vararg extras: JComponent) =
+    JPanel(BorderLayout(JBUI.scale(12), 0)).apply {
+        isOpaque = false
+        add(JPanel().apply {
+            isOpaque = false; layout = BoxLayout(this, BoxLayout.X_AXIS)
+            add(com.intellij.ui.SimpleColoredComponent().apply {
+                isOpaque = false; ipad = JBUI.emptyInsets(); iconTextGap = JBUI.scale(6)
+                icon = githubAvatar(author, avatarUrl)
+                append(author, com.intellij.ui.SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
+                if (action.isNotBlank()) append(" $action")
+                toolTipText = "$author $action".trim()
+                minimumSize = Dimension(0, preferredSize.height); maximumSize = preferredSize
+            })
+            extras.forEach { add(Box.createHorizontalStrut(JBUI.scale(6))); add(it) }
+            add(Box.createHorizontalGlue())
+        })
+        add(summaryMuted(friendlyDate(createdAt)).apply { toolTipText = createdMillis(createdAt)?.let(::exactDate) }, BorderLayout.EAST)
+    }
+
+private fun summaryActivityItem(event: PullRequestActivity) = activityRow(summaryActivityIcon(event), null,
+    activityHeader(event.author, event.avatarUrl, event.title, event.createdAt),
+    JPanel(VerticalLayout(JBUI.scale(6))).apply {
+        isOpaque = false
+        if (event.body.isNotBlank()) add(summaryMarkdown(event.body).apply { border = JBUI.Borders.empty() })
+        if (event.url.startsWith("https://")) add(ActionLink("View on GitHub").apply {
+                icon = com.intellij.icons.AllIcons.Vcs.Vendors.Github; addActionListener { BrowserUtil.browse(event.url) } })
+    })
+
 private fun summaryText(value: String) = JBTextArea(value).apply {
     isEditable = false; isOpaque = false; lineWrap = true; wrapStyleWord = true
-    font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN); border = JBUI.Borders.empty()
+    font = JBFont.label(); border = JBUI.Borders.empty()
 }
-internal fun summaryMarkdown(value: String) = markdownView(value).apply { font = UIManager.getFont("Label.font").deriveFont(Font.PLAIN) }
+internal fun summaryMarkdown(value: String) = markdownView(value).apply { font = JBFont.label() }
 internal fun summaryMuted(value: String) = JBLabel(value).apply {
     putClientProperty("html.disable", true); foreground = UIUtil.getContextHelpForeground()
-    font = font.deriveFont(Font.PLAIN, font.size2D - 1)
+    font = JBFont.medium()
 }
 private fun summarySection(title: String, count: Int? = null) = JPanel(BorderLayout()).apply {
     isOpaque = false; border = JBUI.Borders.empty(14, 0, 6, 0)
     add(JSeparator(), BorderLayout.NORTH)
     add(JPanel(BorderLayout()).apply {
         isOpaque = false; border = JBUI.Borders.emptyTop(14)
-        add(JBLabel(title).apply { font = font.deriveFont(Font.BOLD, font.size2D + 2) })
+        add(JBLabel(title).apply { font = JBFont.label().biggerOn(2f).asBold() })
         count?.let { add(summaryMuted(it.toString()), BorderLayout.EAST) }
     })
 }

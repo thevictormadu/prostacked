@@ -108,6 +108,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     }, analyze = { if (active()) service.analyze(listOf(thread)) },
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
                     generateReply = { if (active()) service.generateReply(thread) },
+                    prOpen = snapshot.pr.state == "open",
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
                     commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
                         val pr = snapshot.pr
@@ -177,7 +178,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     cards[id]?.panel?.draft?.threadId?.let { threadPanels[it]?.revealReplies() }
                     val first = displayLine(target.side, target.startLine)
                     if (first in 0..line) e.selectionModel.setSelection(e.document.getLineStartOffset(first), e.document.getLineEndOffset(line))
-                    cards[id]?.panel?.focusCard()
+                    cards[id]?.panel?.let { if (target.edit) it.startEditing() else it.focusCard() }
                 }
             }
         }
@@ -248,7 +249,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         var side = if (viewer is TwosideTextDiffViewer && e == viewer.editor1) DiffSide.LEFT else DiffSide.RIGHT
         var start = range.first + 1; var end = range.last + 1
         if (viewer is UnifiedDiffViewer) {
-            val first = viewer.transferLineFromOnesideStrict(range.first) ?: return null
+            val first = unifiedSourceLine(viewer, range.first) ?: return null
             side = if (first.second == Side.LEFT) DiffSide.LEFT else DiffSide.RIGHT
             val nativeSide = if (side == DiffSide.LEFT) Side.LEFT else Side.RIGHT
             val mapped = range.map { viewer.transferLineFromOnesideStrict(nativeSide, it) }
@@ -256,7 +257,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             start = mapped.first() + 1; end = mapped.last() + 1
         }
         val anchor = LineAnchor(review.snapshot.pr.headSha, review.file.path, side, start, end)
-        if (runCatching { DiffAnchors.validate(anchor, review.file) }.isFailure) return null
+        if (runCatching { DiffAnchors.validateNew(anchor, review.file) }.isFailure) return null
         val code = e.document.charsSequence.subSequence(e.document.getLineStartOffset(range.first), e.document.getLineEndOffset(range.last)).toString()
         return CommentTarget(anchor, code)
     }
@@ -313,4 +314,12 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear()
         threadPanels.clear()
     }
+}
+
+/** Map a unified-view line to its source side, preferring the new side for unchanged context lines. */
+internal fun unifiedSourceLine(viewer: UnifiedDiffViewer, line: Int): Pair<Int, Side>? {
+    val right = viewer.transferLineFromOnesideStrict(Side.RIGHT, line)
+    if (right >= 0) return right to Side.RIGHT
+    val left = viewer.transferLineFromOnesideStrict(Side.LEFT, line)
+    return if (left >= 0) left to Side.LEFT else null
 }

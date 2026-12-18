@@ -1,14 +1,7 @@
 package dev.prostacked.ui
 
 import com.intellij.openapi.actionSystem.*
-import com.intellij.openapi.actionSystem.ex.CustomComponentAction
-import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.icons.AllIcons
-import javax.swing.ListCellRenderer
-import com.intellij.openapi.ui.popup.PopupStep
-import com.intellij.openapi.ui.popup.util.BaseListPopupStep
 import com.intellij.openapi.project.DumbAware
-import com.intellij.openapi.project.Project
 
 internal enum class RefreshInterval(val seconds: Int, val label: String) {
     HALF_MINUTE(30, "30 seconds"),
@@ -18,7 +11,8 @@ internal enum class RefreshInterval(val seconds: Int, val label: String) {
     TEN_MINUTES(600, "10 minutes"),
     OFF(0, "Off");
 
-    val tooltip get() = if (this == OFF) "Refresh now · Auto-refresh off" else "Refresh now · Auto-refresh every $label"
+    val tooltip: String get() = if (this == OFF) dev.prostacked.ProStackedBundle.message("refresh.tooltip.off")
+        else dev.prostacked.ProStackedBundle.message("refresh.tooltip.every", label)
 }
 
 /** One EDT-owned setting shared by the inbox and all current and future detail tabs. */
@@ -38,40 +32,28 @@ internal class RefreshSchedule(savedSeconds: Int = 60, private val save: (Int) -
     }
 }
 
-/** Each opening reads the current project choice, including the keyboard selection. */
-internal class RefreshIntervalStep(private val schedule: RefreshSchedule) :
-    BaseListPopupStep<RefreshInterval>("Auto-refresh interval", RefreshInterval.entries) {
-    init { defaultOptionIndex = values.indexOf(schedule.interval) }
-
-    override fun getTextFor(value: RefreshInterval) =
-        if (value == RefreshInterval.MINUTE) "${value.label} (default)" else value.label
-
-    fun checkmark(value: RefreshInterval) =
-        if (schedule.interval == value) AllIcons.Actions.Checked else null
-
-    fun renderer() = ListCellRenderer<RefreshInterval> { list, value, _, active, _ ->
-        popupRow(list, active, getTextFor(value), trailing = checkmark(value),
-            divider = value == RefreshInterval.OFF)
-    }
-
-    override fun onChosen(selectedValue: RefreshInterval, finalChoice: Boolean): PopupStep<*>? {
-        schedule.interval = selectedValue
-        return PopupStep.FINAL_CHOICE
-    }
+/** A native, checkable interval choice in the refresh split button's dropdown. */
+internal class RefreshIntervalAction(val interval: RefreshInterval, private val schedule: RefreshSchedule) :
+    ToggleAction(if (interval == RefreshInterval.MINUTE) "${interval.label} (default)" else interval.label), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    fun selected() = schedule.interval == interval
+    fun choose() { schedule.interval = interval }
+    override fun isSelected(e: AnActionEvent) = selected()
+    override fun setSelected(e: AnActionEvent, state: Boolean) { if (state) choose() }
 }
 
-internal fun workspaceRefreshAction(project: Project, manual: AnAction, schedule: RefreshSchedule): AnAction =
-    object : SplitButtonAction(DefaultActionGroup(manual)), DumbAware {
+internal fun refreshIntervalActions(schedule: RefreshSchedule) =
+    RefreshInterval.entries.map { RefreshIntervalAction(it, schedule) }
+
+internal fun workspaceRefreshAction(manual: AnAction, schedule: RefreshSchedule): AnAction {
+    val group = DefaultActionGroup().apply {
+        add(manual)
+        addSeparator(dev.prostacked.ProStackedBundle.message("refresh.autoRefresh"))
+        refreshIntervalActions(schedule).forEach { if (it.interval == RefreshInterval.OFF) addSeparator(); add(it) }
+    }
+    return object : SplitButtonAction(group), DumbAware {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun getMainAction(e: AnActionEvent) = manual
         override fun useDynamicSplitButton() = false
-
-        override fun showPopup(e: AnActionEvent): Boolean {
-            val step = RefreshIntervalStep(schedule)
-            val popup = JBPopupFactory.getInstance().createListPopup(project, step) { step.renderer() }
-            val anchor = e.presentation.getClientProperty(CustomComponentAction.COMPONENT_KEY) ?: e.inputEvent?.component
-            if (anchor != null && anchor.isShowing) popup.showUnderneathOf(anchor)
-            else popup.showInBestPositionFor(e.dataContext)
-            return true
-        }
     }
+}

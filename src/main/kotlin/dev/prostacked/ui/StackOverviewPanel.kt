@@ -11,10 +11,13 @@ import com.intellij.ide.DataManager
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.*
+import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.prostacked.core.*
 import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.Rectangle
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.*
@@ -58,12 +61,14 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private var displayedStack: PrStack? = null
     private var pendingSelection: String? = null
     private val listModel = DefaultListModel<StackDisplayRow>()
-    private val list = SoftSelectionList(listModel).apply {
+    private val list = object : SoftSelectionList<StackDisplayRow>(listModel) {
+        override fun getToolTipText(event: MouseEvent): String? = rendererToolTip(event.point, inherit = true)
+    }.apply {
         cellRenderer = StackLayerRenderer(); selectionMode = ListSelectionModel.SINGLE_SELECTION; fixedCellWidth = 0
         emptyText.text = "Select a stack to see its layers"
     }
     private val heading = JBLabel().apply {
-        font = font.deriveFont(java.awt.Font.BOLD, font.size2D + 1)
+        font = JBFont.label().asBold()
         putClientProperty("html.disable", true)
     }
     private val stackLink = ActionLink("").apply {
@@ -76,6 +81,10 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private fun openStackInGitHub() { stackUrl()?.let { BrowserUtil.browse(it) } }
 
     private val summary = JBLabel().apply { font = JBUI.Fonts.smallFont() }
+    private val hint = JBLabel("Double-click a layer to review · Right-click for more actions").apply {
+        font = JBUI.Fonts.smallFont(); foreground = ProStackedColors.mutedText
+        verticalAlignment = SwingConstants.TOP; border = JBUI.Borders.empty(10, 29, 10, 10)
+    }
     private val progress = JBLabel()
     private val cancel = ActionLink("Cancel").apply { addActionListener { service.cancel() } }
     private val progressRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply { add(progress); add(cancel, BorderLayout.EAST) }
@@ -107,7 +116,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     }
     private val repairBanner = ActionBanner(warning = true).apply {
         add(JBLabel("Stack history is inconsistent", AllIcons.General.Warning, SwingConstants.LEADING).apply {
-            font = font.deriveFont(java.awt.Font.BOLD)
+            font = JBFont.label().asBold()
         }, BorderLayout.NORTH)
         add(repairMessage)
         add(repairLink, BorderLayout.SOUTH)
@@ -182,7 +191,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         fun action(text: String, description: String, icon: Icon, enabled: () -> Boolean = { !service.state.busy }, run: (AnActionEvent) -> Unit) {
             group.add(object : DumbAwareAction(text, description, icon), TooltipDescriptionProvider {
                 init {
-                    if (text == "Add layer" || text == "Sync stack…" || text == "Push stack" || text == "Rebase…")
+                    // Only the primary action keeps its label so the toolbar fits narrow tool windows.
+                    if (text == "Push stack")
                         templatePresentation.putClientProperty(com.intellij.openapi.actionSystem.ex.ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
                 }
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -217,7 +227,18 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 add(progressRow); add(recovery); add(conflicts.panel); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
             })
         }, BorderLayout.NORTH)
-        add(JBScrollPane(list).apply { border = JBUI.Borders.empty() })
+        add(JBScrollPane(object : JPanel(BorderLayout()), Scrollable {
+            init {
+                add(list, BorderLayout.NORTH)
+                add(hint, BorderLayout.CENTER)
+            }
+            override fun getBackground(): java.awt.Color? = if (list == null) super.getBackground() else list.background
+            override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+            override fun getScrollableUnitIncrement(visible: Rectangle, orientation: Int, direction: Int) = list.getScrollableUnitIncrement(visible, orientation, direction)
+            override fun getScrollableBlockIncrement(visible: Rectangle, orientation: Int, direction: Int) = visible.height
+            override fun getScrollableTracksViewportWidth() = true
+            override fun getScrollableTracksViewportHeight() = parent is JViewport && parent.height > preferredSize.height
+        }).apply { border = JBUI.Borders.empty() })
         list.addMouseListener(object : PopupHandler() {
             override fun invokePopup(component: java.awt.Component, x: Int, y: Int) {
                 val index = list.locationToIndex(java.awt.Point(x, y))
@@ -381,14 +402,16 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 else list.selectedValue?.branch ?: state.branch
             pendingSelection = state.stackSelection
             listModel.clear(); rows.forEach(listModel::addElement)
-            rows.firstOrNull { it.branch == selection }?.let { list.setSelectedValue(it, false) }
+            // The base can't be reviewed or operated on, so fall back to the top layer.
+            (rows.firstOrNull { it.branch == selection && !it.base } ?: rows.firstOrNull { !it.base && it.mergedCount == 0 })
+                ?.let { list.setSelectedValue(it, false) }
         }
-        val drafts = details?.layers?.count { it.draft == true }
-        heading.text = stack.number?.let { "#$it" } ?: "Local stack"
+        heading.text = stack.number?.let { "Stack #$it" } ?: "Local stack"
         stackLink.text = heading.text
         stackLink.isVisible = stackUrl() != null
         heading.isVisible = !stackLink.isVisible
-        summary.text = "${stack.layers.size} layers on ${stack.base}" + (drafts?.let { " · $it drafts" } ?: "")
+        summary.text = stackSummary(stack, details, stackDisplayRows(stack, details, state.branch))
+        hint.isVisible = rows.any { !it.base }
         summary.toolTipText = summary.text
         summary.foreground = JBColor.GRAY
         progressRow.isVisible = state.busy || state.stackDetailsError != null
