@@ -403,6 +403,36 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         return true
     }
 
+    private val announced = mutableSetOf<String>()
+    /** Balloons for review requests, review outcomes and failed checks; muted from Settings › Notifications. */
+    private fun announceActivity(before: List<PullRequest>, after: List<PullRequest>) {
+        val owner = home ?: this
+        if (demo || project.isDisposed) return
+        val repo = state.repository ?: return
+        pullActivity(state.account, before, after)
+            .filter { owner.announced.add("${repo.slug}:${it.pr.number}:${it.kind}:${it.pr.headSha}") }
+            .forEach { activity ->
+                val pr = activity.pr
+                val detail = when (activity.kind) {
+                    PullActivityKind.REVIEW_REQUESTED -> "${pr.author} requested your review"
+                    PullActivityKind.APPROVED -> "A reviewer approved your pull request"
+                    PullActivityKind.CHANGES_REQUESTED -> "A reviewer requested changes"
+                    PullActivityKind.CHECKS_FAILED -> "A check failed on ${pr.head}"
+                }
+                NotificationGroupManager.getInstance().getNotificationGroup("ProStacked Activity")
+                    .createNotification(activity.kind.title,
+                        "<b>#${pr.number}</b> ${StringUtil.escapeXmlEntities(pr.title.take(200))}<br>${StringUtil.escapeXmlEntities(detail)}",
+                        if (activity.kind == PullActivityKind.CHECKS_FAILED) NotificationType.WARNING else NotificationType.INFORMATION)
+                    .addAction(NotificationAction.createSimpleExpiring("Open") {
+                        if (!project.isDisposed) {
+                            com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.show()
+                            owner.openReview(pr)
+                        }
+                    })
+                    .notify(project)
+            }
+    }
+
     private data class BackgroundUpdate(
         val pulls: List<PullRequest>, val stacks: List<PrStack>, val review: ReviewSnapshot?, val details: StackDetails?,
     )
@@ -452,6 +482,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     backgroundRefresh = null
                     if (stillVisible()) result.onSuccess { update ->
                         val next = refreshedWorkspaceLists(before, state, update.pulls, update.stacks, update.review, update.details)
+                        announceActivity(before.pulls, next.pulls)
                         if (next != state) {
                             val pr = next.snapshot?.pr
                             if (pr != null && pr.headSha != before.snapshot?.pr?.headSha)
@@ -480,6 +511,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             val snapshot = if (old != null) load(repo, old.pr.number) else null
             Triple(pulls, stacks, snapshot)
         }) { (prs, stacks, snapshot) ->
+            announceActivity(state.pulls, prs)
             refreshWorktrees()
             val selected = state.stack?.let { previous -> stacks.firstOrNull { sameStack(it, previous) } }
             change { current ->
