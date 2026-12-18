@@ -50,6 +50,8 @@
       <li>Review shortcuts: Next/Previous Changed File (Ctrl+Alt+Shift+] / [) and Next/Previous Review Comment (Ctrl+Alt+Shift+. / ,), covering unresolved threads and your drafts.</li>
       <li>Status bar shows the open PR for your current branch, with its merge status. Click it to open the review.</li>
       <li>Notifications when your review is requested, your PR is approved or gets a changes request, or checks fail on your PR. Each has an Open link and can be muted under Settings › Notifications › ProStacked Activity.</li>
+      <li>Fixed: the inbox could keep showing pending checks for minutes after they passed. It discarded a refresh when another tab updated the list at the same time; both results are now merged.</li>
+      <li>A PR that needs approval says so: the header shows <b>Approval required before merging</b> and the disabled merge item reads <b>Merge pull request… (approval required)</b>. Other blockers such as failing or pending checks and conflicts are named the same way.</li>
       <li>Fewer GitHub API requests: unchanged data is revalidated with ETags, which do not use your rate limit. When the limit runs low, ProStacked warns you and pauses automatic refresh until it resets.</li>
     </ul>
     <p><b>0.3.0</b> — ProStacked now supports <b>2025.1 and newer</b> JetBrains IDEs.</p>

@@ -13,6 +13,9 @@ import java.awt.BorderLayout
 import java.awt.FlowLayout
 import com.intellij.util.ui.WrapLayout
 
+internal fun dev.prostacked.core.PullRequest.approvalNote(): String? =
+    if (state == "open" && !draft && reviewDecision == "REVIEW_REQUIRED") "Approval required before merging" else null
+
 internal class ReviewerStatusPanel(private val openActivity: () -> Unit, private val conflicts: PrConflictActions) : JPanel(VerticalLayout(JBUI.scale(6))) {
     init { isOpaque = false }
     fun update(snapshot: ReviewSnapshot, state: WorkspaceState, demo: Boolean) {
@@ -31,6 +34,11 @@ internal class ReviewerStatusPanel(private val openActivity: () -> Unit, private
                 add(row(ActionLink("Continue $mode") { conflicts.resume(false) }.apply { isEnabled = available },
                     ActionLink("Abort $mode…") { conflicts.resume(true) }.apply { isEnabled = available }))
             }
+        }
+        snapshot.pr.approvalNote()?.let { note ->
+            add(JBLabel(note, MergeIndicator.WAITING, JBLabel.LEADING).apply {
+                toolTipText = "GitHub requires an approving review before this pull request can be merged"
+            })
         }
         // Unknown reviewer status adds nothing actionable, so the row is simply omitted.
         val statuses = snapshot.reviewerStatuses.orEmpty()

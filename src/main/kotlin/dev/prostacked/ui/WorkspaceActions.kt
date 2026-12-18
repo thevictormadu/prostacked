@@ -278,7 +278,10 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                     val state = service.state
                     e.presentation.isVisible = state.snapshot != null && visible(state)
                     e.presentation.isEnabled = state.snapshot != null && available(state)
-                    if (text.startsWith("Merge pull request")) e.presentation.description = state.mergeActionBlockedReason() ?: description
+                    if (text.startsWith("Merge pull request")) state.mergeActionBlockedReason().let { reason ->
+                        e.presentation.description = reason ?: description
+                        e.presentation.text = mergeMenuText(reason)
+                    }
                 }
                 override fun actionPerformed(e: AnActionEvent) {
                     val state = service.state

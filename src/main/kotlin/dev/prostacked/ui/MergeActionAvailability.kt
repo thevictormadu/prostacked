@@ -2,6 +2,17 @@ package dev.prostacked.ui
 
 import dev.prostacked.core.mergeBlockedReason
 
+/** Menus hide descriptions of disabled items, so the most common blockers also appear in the item text. */
+internal fun mergeMenuText(reason: String?): String = when (reason) {
+    null -> "Merge pull request…"
+    "Required reviews are still outstanding." -> "Merge pull request… (approval required)"
+    "Reviewers have requested changes." -> "Merge pull request… (changes requested)"
+    "Checks are failing." -> "Merge pull request… (checks failing)"
+    "Checks have not finished." -> "Merge pull request… (checks pending)"
+    "Resolve merge conflicts first." -> "Merge pull request… (conflicts)"
+    else -> "Merge pull request…"
+}
+
 internal fun WorkspaceState.mergeActionBlockedReason(): String? = when {
     snapshot == null -> "Open a pull request first."
     busy -> "Wait for the current operation to finish."
