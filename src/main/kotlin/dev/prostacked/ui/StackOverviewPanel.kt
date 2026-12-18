@@ -206,7 +206,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         }
         action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, ::canOperate) { service.state.stack?.let(actions::add) }
         action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
-        action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.Refresh, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
+        action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.CheckOut, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
         action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate, ::showRebase)
         action("More stack actions", "Merge, fold, modify, or repair the stack and manage paused rebases.", ProStackedIcons.MoreMenu, run = ::showMore)
         toolbar = ActionManager.getInstance().createActionToolbar("ProStacked.Stack", group, true).apply { targetComponent = this@StackOverviewPanel }
