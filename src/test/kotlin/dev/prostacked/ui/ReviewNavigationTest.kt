@@ -13,6 +13,22 @@ class ReviewNavigationTest {
     private val key = ReviewTabKey(repo.root.toString(), repo.slug, 7, ReviewTabKind.DIFF, "")
     private val state = WorkspaceState(repository = repo, snapshot = snapshot, branch = pr.head, reviewDetails = true)
 
+    @Test fun `next and previous comment walk unresolved threads in file order then line`() {
+        fun file(path: String) = ChangedFile(path, null, "modified", 1, 0, null)
+        fun thread(id: String, path: String, line: Int, resolved: Boolean = false) =
+            ReviewThread(id, path, line, null, DiffSide.RIGHT, resolved, false, emptyList())
+        val review = snapshot.copy(files = listOf(file("b.kt"), file("a.kt"), file("c.kt")),
+            threads = listOf(thread("1", "b.kt", 9), thread("2", "a.kt", 20), thread("3", "a.kt", 4), thread("4", "c.kt", 1, resolved = true)))
+        val stops = commentStops(review, emptyList())
+        assertEquals(listOf("a.kt" to 4, "a.kt" to 20, "b.kt" to 9), stops.map { it.path to it.line })
+        assertEquals(4, adjacentComment(review, stops, null, null, 1)?.line)
+        assertEquals(9, adjacentComment(review, stops, null, null, -1)?.line)
+        assertEquals(20, adjacentComment(review, stops, "a.kt", stops[0], 1)?.line)
+        assertEquals(9, adjacentComment(review, stops, "b.kt", null, 1)?.line)
+        assertEquals(20, adjacentComment(review, stops, "b.kt", null, -1)?.line)
+        assertNull(adjacentComment(review, stops, "b.kt", stops[2], 1))
+        assertNull(adjacentComment(review, stops, "c.kt", null, 1))
+    }
     @Test fun `published tabs survive checkout but cannot bind to another account repository or PR`() {
         assertEquals(snapshot, state.snapshotFor(key))
         assertEquals(snapshot, state.copy(branch = "main").snapshotFor(key))

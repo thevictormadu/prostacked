@@ -46,6 +46,7 @@
       <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
       <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
       <li>Profile pictures in the Author filter, the Request review picker, the New PR reviewer and assignee pickers (with an avatar stack for your selection), and the Drafts list. Teams use a team icon; AI drafts keep the AI icon.</li>
+      <li>Review shortcuts: Next/Previous Changed File (Ctrl+Alt+Shift+] / [) and Next/Previous Review Comment (Ctrl+Alt+Shift+. / ,), covering unresolved threads and your drafts.</li>
       <li>Status bar shows the open PR for your current branch, with its merge status. Click it to open the review.</li>
       <li>Notifications when your review is requested, your PR is approved or gets a changes request, or checks fail on your PR. Each has an Open link and can be muted under Settings › Notifications › ProStacked Activity.</li>
       <li>Fewer GitHub API requests: unchanged data is revalidated with ETags, which do not use your rate limit. When the limit runs low, ProStacked warns you and pauses automatic refresh until it resets.</li>
@@ -94,6 +95,18 @@
     <action id="ProStacked.SubmitReview" class="dev.prostacked.ui.SubmitReviewAction" icon="/icons/publishComments.svg"/>
     <action id="ProStacked.CancelOperation" class="dev.prostacked.ui.CancelOperationAction" icon="AllIcons.Actions.Suspend"/>
     <action id="ProStacked.Settings" class="dev.prostacked.ui.OpenSettingsAction" icon="AllIcons.General.Settings"/>
+    <action id="ProStacked.NextReviewFile" class="dev.prostacked.ui.NextReviewFileAction" icon="AllIcons.Actions.Forward">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt shift CLOSE_BRACKET"/>
+    </action>
+    <action id="ProStacked.PreviousReviewFile" class="dev.prostacked.ui.PreviousReviewFileAction" icon="AllIcons.Actions.Back">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt shift OPEN_BRACKET"/>
+    </action>
+    <action id="ProStacked.NextReviewComment" class="dev.prostacked.ui.NextReviewCommentAction" icon="AllIcons.Actions.NextOccurence">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt shift PERIOD"/>
+    </action>
+    <action id="ProStacked.PreviousReviewComment" class="dev.prostacked.ui.PreviousReviewCommentAction" icon="AllIcons.Actions.PreviousOccurence">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt shift COMMA"/>
+    </action>
     <group id="ProStacked.New" popup="true" icon="AllIcons.General.Add">
       <reference ref="ProStacked.NewPullRequest"/>
       <reference ref="ProStacked.NewStack"/>
@@ -103,6 +116,11 @@
       <separator/>
       <reference ref="ProStacked.NewPullRequest"/>
       <reference ref="ProStacked.NewStack"/>
+      <separator/>
+      <reference ref="ProStacked.NextReviewFile"/>
+      <reference ref="ProStacked.PreviousReviewFile"/>
+      <reference ref="ProStacked.NextReviewComment"/>
+      <reference ref="ProStacked.PreviousReviewComment"/>
       <separator/>
       <reference ref="ProStacked.ShowDrafts"/>
       <reference ref="ProStacked.SubmitReview"/>
