@@ -42,7 +42,8 @@ class PrWorktreesTest {
         val (git, repo, pr) = fixture()
         val remote = directory.resolve("remote.git")
         git.git("clone", "--bare", repo.root.toString(), remote.toString())
-        GitWorkspace(remote, git.runner).git("update-ref", "refs/pull/1/head", pr.headSha)
+        // --git-dir avoids implicit bare-repository discovery, which safe.bareRepository=explicit forbids.
+        git.git("--git-dir=$remote", "update-ref", "refs/pull/1/head", pr.headSha)
         git.git("remote", "add", "origin", remote.toString())
         Files.writeString(repo.root.resolve("base.txt"), "my edits\n")
         val target = directory.resolve("new worktree")
