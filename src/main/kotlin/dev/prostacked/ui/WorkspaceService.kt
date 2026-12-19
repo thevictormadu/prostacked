@@ -25,6 +25,7 @@ import javax.swing.SwingUtilities
 
 internal data class SuggestionKey(val commentId: Long, val index: Int)
 
+private const val AI_OFFERED = "prostacked.ai.offered"
 internal const val AI_OFF = "Choose an AI provider in Settings → Tools → ProStacked → AI Provider to turn on AI features."
 
 internal data class WorkspaceState(
@@ -188,6 +189,23 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         notify("AI features are off", "$AI_OFF Nothing was sent to an AI provider.", NotificationType.INFORMATION, "Turn On AI") {
             com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.AiProviderConfigurable::class.java)
         }
+    }
+
+    /** Once per installation, after the first successful refresh, tell people AI is off and how to turn it on. */
+    private fun offerAi() {
+        val properties = com.intellij.ide.util.PropertiesComponent.getInstance()
+        if (demo || aiProvider() != null || properties.getBoolean(AI_OFFERED)) return
+        properties.setValue(AI_OFFERED, true)
+        NotificationGroupManager.getInstance().getNotificationGroup("ProStacked").createNotification("ProStacked AI is off",
+            "ProStacked can review PRs, analyze feedback, fix review comments and draft PR descriptions with " +
+                "Copilot, Codex, Claude Code or Gemini CLI. Choose a provider to turn AI on. Nothing is sent until you do.",
+            NotificationType.INFORMATION).apply {
+            addAction(NotificationAction.createSimpleExpiring("Choose AI Provider…") {
+                if (!project.isDisposed) com.intellij.openapi.options.ShowSettingsUtil.getInstance()
+                    .showSettingsDialog(project, dev.prostacked.settings.AiProviderConfigurable::class.java)
+            })
+            addAction(NotificationAction.createSimpleExpiring("Not Now") {})
+        }.notify(project)
     }
 
     private fun notifyAiError(provider: AiProvider, detail: String) {
@@ -537,6 +555,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             Triple(pulls, stacks, snapshot)
         }) { (prs, stacks, snapshot) ->
             announceActivity(state.pulls, prs)
+            offerAi()
             refreshWorktrees()
             val selected = state.stack?.let { previous -> stacks.firstOrNull { sameStack(it, previous) } }
             change { current ->
