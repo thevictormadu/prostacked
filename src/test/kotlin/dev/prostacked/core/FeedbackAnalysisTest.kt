@@ -120,6 +120,21 @@ class FeedbackAnalysisTest {
         assertEquals("--", arguments[arguments.size - 2])
         assertContains(arguments.last(), command.completionFile.toString())
     }
+    @Test fun `Gemini fix sessions accept edits and load a policy that denies publishing commands`() {
+        val snapshot = fixture()
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val command = CopilotRunner(root, ProcessRunner { mapOf("gemini" to java) }, root.resolve(".git/sessions/receipt.json"),
+            options = CopilotOptions(model = "pro"), provider = AiProvider.GEMINI)
+            .prepareTerminalFix(snapshot, snapshot.threads.single(), Cancellation())
+        val arguments = command.arguments
+        assertEquals("auto_edit", arguments[arguments.indexOf("--approval-mode") + 1])
+        assertEquals("none", arguments[arguments.indexOf("--extensions") + 1])
+        assertEquals("pro", arguments[arguments.indexOf("--model") + 1])
+        val policy = kotlin.io.path.Path(arguments[arguments.indexOf("--policy") + 1]).toFile().readText()
+        listOf("\"git push\"", "\"git commit\"", "\"gh\"", "decision = \"deny\"", "\"write_file\", \"replace\"").forEach { assertContains(policy, it) }
+        assertEquals("--prompt-interactive", arguments[arguments.size - 2])
+        assertContains(arguments.last(), command.completionFile.toString())
+    }
     @Test fun `reply drafts stay private and reanalysis preserves edited drafts without duplication`() {
         val snapshot = fixture(); val thread = snapshot.threads.single()
         val assessment = Assessment(thread.id, "Recommended fix", "Reason", listOf("b.kt:1"), "Suggested response")

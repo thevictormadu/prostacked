@@ -93,7 +93,8 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         return ToolSettingsState(provider = provider,
             copilotPath = path(AiProvider.COPILOT), copilot = options(AiProvider.COPILOT),
             codexPath = path(AiProvider.CODEX), codex = options(AiProvider.CODEX),
-            claudePath = path(AiProvider.CLAUDE), claude = options(AiProvider.CLAUDE))
+            claudePath = path(AiProvider.CLAUDE), claude = options(AiProvider.CLAUDE),
+            geminiPath = path(AiProvider.GEMINI), gemini = options(AiProvider.GEMINI))
     }
     companion object {
         const val NONE = "None"

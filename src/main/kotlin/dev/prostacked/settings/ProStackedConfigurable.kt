@@ -47,7 +47,7 @@ class ProStackedConfigurable : SearchableConfigurable {
             group("More Settings") {
                 row {
                     link("AI Provider") { open(it.source as Component, AiProviderConfigurable.ID) }
-                        .comment("Copilot, Codex or Claude Code, model and request limits. AI is optional.")
+                        .comment("Copilot, Codex, Claude Code or Gemini CLI, model and request limits. AI is off until you choose a provider.")
                 }
                 row {
                     link("AI Review") { open(it.source as Component, AiReviewConfigurable.ID) }

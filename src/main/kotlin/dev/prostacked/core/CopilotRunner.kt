@@ -130,6 +130,11 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
                 "--add-dir", sessionDirectory.toAbsolutePath().toString(),
                 "--disallowed-tools") + claudeBashRules(forbidden) + listOf("Edit(.git/**)") +
                 (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim())) + listOf("--", prompt)
+            // Edits are accepted automatically; other commands still ask. A policy file denies git writes and gh.
+            AiProvider.GEMINI -> listOf(executable, "--approval-mode", "auto_edit", "--extensions", "none",
+                "--allowed-mcp-server-names", "none", "--include-directories", sessionDirectory.toAbsolutePath().toString(),
+                "--policy", Files.writeString(sessionDirectory.resolve("policy.toml"), geminiFixPolicy(forbidden)).toAbsolutePath().toString()) +
+                (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim())) + listOf("--prompt-interactive", prompt)
             AiProvider.COPILOT -> listOf(executable, "--interactive", prompt, "--no-auto-update", "--disable-builtin-mcps", "--no-custom-instructions",
             "--available-tools", "view,grep,glob,edit,create,bash", "--allow-tool", "read", "--allow-tool", "write",
             "--add-dir", sessionDirectory.toAbsolutePath().toString(), "--disallow-temp-dir") +
@@ -307,3 +312,18 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         }
     }
 }
+
+/** Gemini CLI policy for fix sessions: deny git writes, gh and edits inside .git. */
+internal fun geminiFixPolicy(forbidden: List<String>): String = """
+    [[rule]]
+    toolName = "run_shell_command"
+    commandPrefix = [${forbidden.joinToString(", ") { "\"$it\"" }}]
+    decision = "deny"
+    priority = 900
+
+    [[rule]]
+    toolName = ["write_file", "replace"]
+    argsPattern = '"file_path":"[^"]*\.git[\\/"]'
+    decision = "deny"
+    priority = 900
+""".trimIndent() + "\n"

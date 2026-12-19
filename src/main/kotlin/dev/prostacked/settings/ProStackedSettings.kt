@@ -11,18 +11,21 @@ data class ToolSettingsState(var ghPath: String = "", var copilotPath: String = 
                              var copilot: CopilotOptions = CopilotOptions(),
                              var provider: AiProvider? = null, var codexPath: String = "",
                              var codex: CopilotOptions = CopilotOptions(), var claudePath: String = "",
-                             var claude: CopilotOptions = CopilotOptions()) {
+                             var claude: CopilotOptions = CopilotOptions(), var geminiPath: String = "",
+                             var gemini: CopilotOptions = CopilotOptions()) {
     fun options(value: AiProvider) = when (value) {
         AiProvider.COPILOT -> copilot
         AiProvider.CODEX -> codex
         AiProvider.CLAUDE -> claude
+        AiProvider.GEMINI -> gemini
     }
     fun path(value: AiProvider) = when (value) {
         AiProvider.COPILOT -> copilotPath
         AiProvider.CODEX -> codexPath
         AiProvider.CLAUDE -> claudePath
+        AiProvider.GEMINI -> geminiPath
     }
-    fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "codex" to codexPath, "claude" to claudePath, "git" to gitPath)
+    fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "codex" to codexPath, "claude" to claudePath, "gemini" to geminiPath, "git" to gitPath)
         .filterValues { it.isNotBlank() }
 }
 /** Published when AI settings change so open tool windows can show or hide AI actions. */

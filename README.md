@@ -12,7 +12,7 @@ ProStacked brings PR browsing, published diffs, review conversations, private dr
 - Browse all PR changes or select an individual commit using the searchable commit picker.
 - Write inline and multiline comments and code suggestions. Save private drafts, publish individually, or submit a review with Comment, Approve, or Request changes.
 - Edit/delete your published review comments, reply to conversations, and resolve threads.
-- Review PR changes with Copilot, Codex or Claude Code, analyze published feedback, and open interactive AI fix sessions in the IDE terminal.
+- Review PR changes with Copilot, Codex, Claude Code or Gemini CLI, analyze published feedback, and open interactive AI fix sessions in the IDE terminal.
 - [Repair a stack](docs/user-guide.md#repair-a-stack) when PRs are stacked on GitHub but their branches started independently. Preview the replay, repair locally, then choose whether to publish.
 - Create stacks from selected local branches, add layers, push with per-PR draft/ready choices, sync, rebase, and unstack with optional cleanup.
 

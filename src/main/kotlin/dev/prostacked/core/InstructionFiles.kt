@@ -12,7 +12,7 @@ internal fun instructionFiles(root: Path, preferences: ReviewPreferences,
     val candidates = linkedSetOf<Path>()
     fun collect(directory: Path, project: Boolean) {
         if (!Files.isDirectory(directory)) return
-        val names = listOf("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "copilot-instructions.md", ".github/copilot-instructions.md") +
+        val names = listOf("AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "GEMINI.md", "copilot-instructions.md", ".github/copilot-instructions.md") +
             if (project) emptyList() else listOf(".copilot/copilot-instructions.md")
         names.map(directory::resolve).filterTo(candidates) { Files.isRegularFile(it) && it.toRealPath().startsWith(directory.toRealPath()) }
         if (project) {
@@ -24,7 +24,7 @@ internal fun instructionFiles(root: Path, preferences: ReviewPreferences,
             }
         }
     }
-    if (preferences.includeHomeInstructions) { collect(home, false); collect(codexHome, false); collect(home.resolve(".claude"), false) }
+    if (preferences.includeHomeInstructions) { collect(home, false); collect(codexHome, false); collect(home.resolve(".claude"), false); collect(home.resolve(".gemini"), false) }
     if (preferences.includeProjectInstructions) collect(root, true)
     var bytes = 0L
     return candidates.distinctBy { it.toRealPath() }.map { path ->

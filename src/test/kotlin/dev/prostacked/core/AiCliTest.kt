@@ -169,4 +169,42 @@ class AiCliTest {
         assertEquals("Inspecting context…", aiProgressDescription(com.google.gson.JsonParser.parseString(
             """{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}""").asJsonObject))
     }
+    @Test fun `Gemini reviews run read-only in plan mode and join the streamed answer after the last tool call`() {
+        val image = ReviewAttachment(root.resolve("refs/screen.png"), "screen.png", null)
+        var sent = emptyList<String>(); var prompt = ""
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                sent = arguments; prompt = input.orEmpty()
+                return CommandResult(0, listOf(
+                    """{"type":"init","session_id":"s","model":"pro"}""",
+                    """{"type":"message","role":"user","content":"Review"}""",
+                    """{"type":"message","role":"assistant","content":"Let me look.","delta":true}""",
+                    """{"type":"tool_use","tool_name":"read_file","tool_id":"1"}""",
+                    """{"type":"tool_result","tool_id":"1","status":"success"}""",
+                    """{"type":"error","severity":"warning","message":"Loop detection is approaching its limit"}""",
+                    """{"type":"message","role":"assistant","content":"```json\n{\"findings\":","delta":true}""",
+                    """{"type":"message","role":"assistant","content":"[]}\n```","delta":true}""",
+                    """{"type":"result","status":"success","stats":{}}"""
+                ).joinToString("\n"), "")
+            }
+        }
+        val result = AiCli(AiProvider.GEMINI, runner, root, CopilotOptions(model = "pro"), listOf(image))
+            .call("Review these changes", Cancellation()) {}
+        assertTrue(result.getAsJsonArray("findings").isEmpty)
+        assertEquals("gemini", sent.first())
+        assertEquals("plan", sent[sent.indexOf("--approval-mode") + 1])
+        assertEquals("stream-json", sent[sent.indexOf("--output-format") + 1])
+        assertEquals("", sent[sent.indexOf("--prompt") + 1])
+        assertEquals(root.resolve("refs").toString(), sent[sent.indexOf("--include-directories") + 1])
+        assertEquals("pro", sent[sent.indexOf("--model") + 1])
+        assertFalse("--yolo" in sent)
+        assertContains(prompt, "Attached file: ${image.path}")
+    }
+    @Test fun `Gemini error results are readable`() {
+        val message = assertFailsWith<IllegalStateException> {
+            parseAiResult("""{"type":"result","status":"error","error":{"type":"Error","message":"[API Error: API key not valid.]"}}""", AiProvider.GEMINI)
+        }.message.orEmpty()
+        assertContains(message, "Gemini CLI"); assertContains(message, "API key not valid")
+        assertEquals("Inspecting context…", aiProgressDescription(com.google.gson.JsonParser.parseString("""{"type":"tool_use"}""").asJsonObject))
+    }
 }
