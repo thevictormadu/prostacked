@@ -11,7 +11,14 @@ import javax.swing.*
 internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
     internal class Inputs(provider: AiProvider) {
         val executable = executableField()
-        val model = dev.prostacked.ui.ReviewModelPicker(provider, ProcessRunner { ProStackedToolSettings.get().state.overrides() })
+        // Discovery uses the executable typed here, even before Apply.
+        val model = dev.prostacked.ui.ReviewModelPicker(provider, ProcessRunner {
+            ProStackedToolSettings.get().state.overrides() + executable.text.trim().takeIf(String::isNotEmpty)?.let { mapOf(provider.executable to it) }.orEmpty()
+        })
+        val reload = com.intellij.ui.components.ActionLink("Reload") { model.refreshModels() }.also { link ->
+            link.toolTipText = "Ask ${provider.label} for its models again"
+            model.loadingChanged = { loading -> link.isEnabled = !loading; link.text = if (loading) "Loading…" else "Reload" }
+        }
         val timeout = JBIntSpinner(15, 1, 60)
         val findings = JBIntSpinner(20, 1, 100)
         val files = JBIntSpinner(40, 1, 100)
@@ -55,7 +62,10 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
                             .comment("Leave blank to find <code>${value.executable}</code> on your PATH. " +
                                 "Enter a path without quotes or arguments. Sign in with <code>${value.login}</code> in a terminal.")
                     }
-                    row("Model:") { cell(fields.model).comment("CLI default uses the provider's own default model.") }
+                    row("Model:") {
+                        cell(fields.model).gap(RightGap.SMALL)
+                        cell(fields.reload)
+                    }.rowComment("CLI default uses the provider's own default model. Choose Reload after installing or signing in.")
                     group("Request Limits") {
                         row("Request timeout:") { cell(fields.timeout).gap(RightGap.SMALL); label("minutes") }
                         row("Maximum findings:") { cell(fields.findings) }

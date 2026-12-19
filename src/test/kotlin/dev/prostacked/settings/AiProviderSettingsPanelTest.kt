@@ -63,6 +63,16 @@ class AiProviderSettingsPanelTest {
             assertFalse(shown("AI features are off"))
         }
     }
+    @Test fun `reload link shows progress while models load`() {
+        SwingUtilities.invokeAndWait {
+            val fields = AiProviderSettingsPanel().inputs.getValue(AiProvider.CODEX)
+            assertEquals("Reload", fields.reload.text); assertTrue(fields.reload.isEnabled)
+            fields.model.loadingChanged(true)
+            assertEquals("Loading…", fields.reload.text); assertFalse(fields.reload.isEnabled)
+            fields.model.loadingChanged(false)
+            assertEquals("Reload", fields.reload.text); assertTrue(fields.reload.isEnabled)
+        }
+    }
     @Test fun `provider inputs fit a narrow settings viewport`() {
         SwingUtilities.invokeAndWait {
             val providerPanel = AiProviderSettingsPanel().apply { select(AiProvider.COPILOT) }
