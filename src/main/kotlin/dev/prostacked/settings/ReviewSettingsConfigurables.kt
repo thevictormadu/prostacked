@@ -3,6 +3,7 @@ package dev.prostacked.settings
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.util.ui.JBUI
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.ui.JBIntSpinner
 import com.intellij.ui.components.JBCheckBox
@@ -56,7 +57,11 @@ abstract class ReviewPreferencesConfigurable : SearchableConfigurable {
     override fun disposeUIResources() { panel = null }
 
     protected companion object {
-        fun choice(vararg values: String) = ComboBox(values)
+        /** ComboBox caps its default width, which truncates long options in the field and its popup. */
+        fun choice(vararg values: String) = ComboBox(values).apply {
+            val metrics = getFontMetrics(font)
+            setMinimumAndPreferredWidth(values.maxOf { metrics.stringWidth(it) } + JBUI.scale(56))
+        }
         fun area() = JBTextArea(4, 40).apply { lineWrap = true; wrapStyleWord = true }
         fun number() = JBIntSpinner(0, 0, 10000)
         fun JBIntSpinner.int(): Int { commitEdit(); return number }
@@ -150,7 +155,7 @@ class CodeConventionsConfigurable : ReviewPreferencesConfigurable() {
             row("Naming:") { cell(naming).columns(COLUMNS_LARGE) }
             row("Comments:") { cell(comments) }
             row("Dependencies:") { cell(dependencies) }
-            row("Annotations and generated code:") { cell(annotations) }
+            row("Annotations:") { cell(annotations) }
         }
         group("Limits") {
             row { comment("Advisory starting points, not merge gates. Set 0 to turn a limit off.") }
