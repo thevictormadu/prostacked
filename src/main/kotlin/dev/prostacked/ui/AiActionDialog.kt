@@ -99,7 +99,7 @@ internal class AiActionDialog(
     }
     private fun openSettings() {
         com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project,
-            dev.prostacked.settings.ProStackedConfigurable::class.java)
+            dev.prostacked.settings.AiProviderConfigurable::class.java)
         checkAgain()
     }
     private fun updateAvailability() {

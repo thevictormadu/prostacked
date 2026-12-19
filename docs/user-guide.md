@@ -9,7 +9,7 @@
 3. Install Git and GitHub CLI and run `gh auth login` in your terminal. Use an account with access to the repository. If something is missing, the empty inbox says what and offers a fix: an install link, **Sign in with gh auth login…** (opens a Terminal tab and refreshes after you sign in), or help adding a GitHub remote, plus **Retry**.
 4. For stack authoring, install the extension with `gh extension install github/gh-stack`.
 5. For AI features, install and authenticate **Copilot CLI** or **Codex CLI**. Neither is required for ordinary PR browsing and manual reviews.
-6. Open **View → Tool Windows → ProStacked**. Choose **ProStacked Settings…** from the tool window ⋮ menu to open **Settings → Tools → ProStacked**. Use **Check Connection** to check manual review requirements. Configure optional stack and AI tools when you use them.
+6. Open **View → Tool Windows → ProStacked**. Choose **ProStacked Settings…** from the tool window ⋮ menu to open **Settings → Tools → ProStacked**. The main page holds the GitHub CLI and Git paths; choose **Test Connection** to see which required and optional tools are ready. Child pages in the Settings tree hold **AI Provider**, **AI Review** and **Code Conventions**.
 
 ## Your first review
 
@@ -62,13 +62,13 @@ The same picker is available while creating a PR. It changes the preview only; t
 
 ## Using AI
 
-Choose **Copilot** or **Codex** in **Settings → Tools → ProStacked → Tools & connection**. Each provider retains its own executable, model, and limits. Select a discovered model, enter a model ID, or leave **CLI default** selected. Authenticate through the provider's CLI; ProStacked does not ask you to paste access tokens into its settings.
+Choose **Copilot** or **Codex** in **Settings → Tools → ProStacked → AI Provider**. Each provider retains its own executable, model, and request limits. Select a discovered model, enter a model ID, or leave **CLI default** selected. Authenticate through the provider's CLI; ProStacked does not ask you to paste access tokens into its settings.
 
 - **Review with AI** reviews the PR changes and creates private draft comments. Inspect them before submitting a review.
 - **Analyze feedback** evaluates published review conversations and drafts replies. It does not publish replies or modify code.
 - **Fix** opens an interactive session with the selected AI CLI in the IDE terminal. Follow progress and permission prompts there. When the AI reports completion, its session ends and the same tab returns to a shell. Inspect local changes and run tests before committing.
 - Expand **Context and options (optional)** to add instructions and files, enable strict mode, or change the provider and model for this review. Analyze and Fix share the same options for a single run, with strict mode available only for reviews.
-- **Review focus** and coding preferences guide architecture, correctness, tests, formatting, dependencies, and maintainability. They are prompt guidance, not enforced CI gates. Project/home instruction files are separate opt-in settings.
+- **AI Review** (what to report, focus areas, guidance files, architecture) and **Code Conventions** (style and advisory limits) under **Settings → Tools → ProStacked** guide AI reviews and fixes. They are prompt guidance, not enforced CI gates. Project and home-folder instruction files are separate opt-in settings.
 
 Purple identifies AI actions and generated content. Draft indicators use amber, with a purple outline when a file contains AI-generated drafts. AI requests send relevant code and enabled context to the selected provider; its account and data policies apply.
 

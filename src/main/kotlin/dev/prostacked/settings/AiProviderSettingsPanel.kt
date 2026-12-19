@@ -2,13 +2,10 @@ package dev.prostacked.settings
 
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.JBIntSpinner
-import com.intellij.ui.components.JBLabel
-import com.intellij.util.ui.UIUtil
-import com.intellij.util.ui.FormBuilder
+import com.intellij.ui.dsl.builder.*
 import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
-import java.awt.CardLayout
 import javax.swing.*
 
 internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
@@ -26,7 +23,6 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         }
     }
     val inputs = AiProvider.entries.associateWith { Inputs(it) }
-    private val cards = JPanel(CardLayout())
     val selector = ComboBox(AiProvider.entries.toTypedArray()).apply {
         renderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, selected: Boolean, focus: Boolean) =
@@ -37,32 +33,45 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         }
         accessibleContext.accessibleName = "AI provider"
     }
+    private val sections = mutableMapOf<AiProvider, RowsRange>()
     var provider = AiProvider.COPILOT; private set
+
     init {
+        isOpaque = false
+        add(panel {
+            row("Provider:") { cell(selector) }
+            AiProvider.entries.forEach { value ->
+                val fields = inputs.getValue(value)
+                sections[value] = rowsRange {
+                    row("Executable:") {
+                        cell(fields.executable).align(AlignX.FILL)
+                            .comment("Leave blank to find <code>${value.executable}</code> on your PATH. " +
+                                "Enter a path without quotes or arguments. Sign in with <code>${value.executable} login</code> in a terminal.")
+                    }
+                    row("Model:") { cell(fields.model).comment("CLI default uses the provider's own default model.") }
+                    group("Request Limits") {
+                        row("Request timeout:") { cell(fields.timeout).gap(RightGap.SMALL); label("minutes") }
+                        row("Maximum findings:") { cell(fields.findings) }
+                        row("Maximum files per batch:") { cell(fields.files) }
+                        row("Batch size:") {
+                            cell(fields.characters).gap(RightGap.SMALL); label("characters")
+                        }.rowComment("Large reviews are split into batches. Smaller batches are slower but more focused.")
+                    }
+                }
+            }
+            row {
+                comment("AI actions send code to the selected provider. Reviews create unpublished comments; " +
+                    "publishing is always your choice. ProStacked stores no access tokens.")
+            }
+        })
         selector.addActionListener { select(selector.selectedItem as AiProvider) }
-        add(FormBuilder.createFormBuilder().addLabeledComponent("Provider:", selector).panel, BorderLayout.NORTH)
-        AiProvider.entries.forEach { value ->
-            val fields = inputs.getValue(value)
-            val note = JBLabel("<html>${value.label}: leave blank to discover <code>${value.executable}</code>. " +
-                "Enter an executable path, without quotes or command arguments. Sign in with <code>${value.executable} login</code> in a terminal.</html>").apply {
-                componentStyle = UIUtil.ComponentStyle.SMALL; fontColor = UIUtil.FontColor.BRIGHTER; setAllowAutoWrapping(true) }
-            cards.add(FormBuilder.createFormBuilder()
-                .addLabeledComponent("Executable:", fields.executable)
-                .addComponentToRightColumn(note, 0)
-                .addLabeledComponent("Model:", fields.model)
-                .addLabeledComponent("Timeout per request (minutes):", fields.timeout)
-                .addLabeledComponent("Maximum findings per review:", fields.findings)
-                .addLabeledComponent("Maximum files per review batch:", fields.files)
-                .addLabeledComponent("Target source characters per batch:", fields.characters)
-                .panel, value.name)
-        }
-        add(cards)
         select(AiProvider.COPILOT)
     }
+
     fun select(value: AiProvider) {
         provider = value
         if (selector.selectedItem != value) selector.selectedItem = value
-        (cards.layout as CardLayout).show(cards, value.name)
+        sections.forEach { (key, rows) -> rows.visible(key == value) }
         revalidate(); repaint()
     }
     fun load(state: ToolSettingsState) {

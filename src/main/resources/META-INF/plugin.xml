@@ -50,6 +50,7 @@
       <li>Review shortcuts: Next/Previous Changed File (Ctrl+Alt+Shift+] / [) and Next/Previous Review Comment (Ctrl+Alt+Shift+. / ,), covering unresolved threads and your drafts.</li>
       <li>Status bar shows the open PR for your current branch, with its merge status. Click it to open the review.</li>
       <li>Notifications when your review is requested, your PR is approved or gets a changes request, or checks fail on your PR. Each has an Open link and can be muted under Settings › Notifications › ProStacked Activity.</li>
+      <li>Redesigned settings. <b>Tools › ProStacked</b> now holds the GitHub CLI and Git paths and a <b>Test Connection</b> check with a clear status for each tool. AI Provider, AI Review and Code Conventions are separate pages in the Settings tree, with grouped fields, units beside numbers, radio buttons for the review scope and wrapped hints.</li>
       <li>Fixed: the inbox could keep showing pending checks for minutes after they passed. It discarded a refresh when another tab updated the list at the same time; both results are now merged.</li>
       <li>A PR that needs approval says so: the header shows <b>Approval required before merging</b> and the disabled merge item reads <b>Merge pull request… (approval required)</b>. Other blockers such as failing or pending checks and conflicts are named the same way.</li>
       <li>Fewer GitHub API requests: unchanged data is revalidated with ETags, which do not use your rate limit. When the limit runs low, ProStacked warns you and pauses automatic refresh until it resets.</li>
@@ -82,6 +83,9 @@
   <depends>org.jetbrains.plugins.terminal</depends>
   <extensions defaultExtensionNs="com.intellij">
     <applicationConfigurable parentId="tools" id="dev.prostacked.settings" displayName="ProStacked" instance="dev.prostacked.settings.ProStackedConfigurable"/>
+    <applicationConfigurable parentId="dev.prostacked.settings" id="dev.prostacked.settings.ai" displayName="AI Provider" instance="dev.prostacked.settings.AiProviderConfigurable"/>
+    <applicationConfigurable parentId="dev.prostacked.settings" id="dev.prostacked.settings.review" displayName="AI Review" instance="dev.prostacked.settings.AiReviewConfigurable"/>
+    <applicationConfigurable parentId="dev.prostacked.settings" id="dev.prostacked.settings.conventions" displayName="Code Conventions" instance="dev.prostacked.settings.CodeConventionsConfigurable"/>
     <toolWindow id="ProStacked" canCloseContents="true" anchor="left" factoryClass="dev.prostacked.ui.ProStackedToolWindowFactory" icon="/icons/prostacked.svg"/>
     <fileEditorProvider implementation="dev.prostacked.ui.ReviewEditorProvider"/>
     <diff.DiffExtension implementation="dev.prostacked.ui.ReviewDiffExtension"/>

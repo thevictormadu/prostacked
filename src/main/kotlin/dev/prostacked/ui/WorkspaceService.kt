@@ -179,7 +179,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             if (!project.isDisposed) AiErrorDetails(project, feedback.title, feedback.detail).show()
         })
         notification.addAction(NotificationAction.createSimple("AI Settings") {
-            com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.ProStackedConfigurable::class.java)
+            com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.AiProviderConfigurable::class.java)
         })
         if (feedback.install) notification.addAction(NotificationAction.createSimpleExpiring("Install ${provider.label}") {
             com.intellij.ide.BrowserUtil.browse(provider.installUrl)
