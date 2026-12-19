@@ -24,7 +24,7 @@ internal fun instructionFiles(root: Path, preferences: ReviewPreferences,
             }
         }
     }
-    if (preferences.includeHomeInstructions) { collect(home, false); collect(codexHome, false) }
+    if (preferences.includeHomeInstructions) { collect(home, false); collect(codexHome, false); collect(home.resolve(".claude"), false) }
     if (preferences.includeProjectInstructions) collect(root, true)
     var bytes = 0L
     return candidates.distinctBy { it.toRealPath() }.map { path ->

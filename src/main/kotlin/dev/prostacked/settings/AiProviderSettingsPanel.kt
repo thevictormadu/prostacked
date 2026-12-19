@@ -46,7 +46,7 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
                     row("Executable:") {
                         cell(fields.executable).align(AlignX.FILL)
                             .comment("Leave blank to find <code>${value.executable}</code> on your PATH. " +
-                                "Enter a path without quotes or arguments. Sign in with <code>${value.executable} login</code> in a terminal.")
+                                "Enter a path without quotes or arguments. Sign in with <code>${value.login}</code> in a terminal.")
                     }
                     row("Model:") { cell(fields.model).comment("CLI default uses the provider's own default model.") }
                     group("Request Limits") {
@@ -75,13 +75,17 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         revalidate(); repaint()
     }
     fun load(state: ToolSettingsState) {
-        inputs.getValue(AiProvider.COPILOT).load(state.copilotPath, state.copilot)
-        inputs.getValue(AiProvider.CODEX).load(state.codexPath, state.codex)
+        inputs.forEach { (value, fields) -> fields.load(state.path(value), state.options(value)) }
         select(state.provider)
     }
-    fun settings() = ToolSettingsState(copilotPath = inputs.getValue(AiProvider.COPILOT).executable.text.trim(),
-        copilot = inputs.getValue(AiProvider.COPILOT).options(), provider = provider,
-        codexPath = inputs.getValue(AiProvider.CODEX).executable.text.trim(), codex = inputs.getValue(AiProvider.CODEX).options())
+    fun settings(): ToolSettingsState {
+        fun path(value: AiProvider) = inputs.getValue(value).executable.text.trim()
+        fun options(value: AiProvider) = inputs.getValue(value).options()
+        return ToolSettingsState(provider = provider,
+            copilotPath = path(AiProvider.COPILOT), copilot = options(AiProvider.COPILOT),
+            codexPath = path(AiProvider.CODEX), codex = options(AiProvider.CODEX),
+            claudePath = path(AiProvider.CLAUDE), claude = options(AiProvider.CLAUDE))
+    }
     companion object {
         private fun JBIntSpinner.int(): Int { commitEdit(); return number }
     }

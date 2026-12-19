@@ -121,7 +121,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     private fun aiRunner(repo: Repository, selection: AiActionOptions? = null): CopilotRunner {
         val tools = dev.prostacked.settings.ProStackedToolSettings.get().state
         val provider = selection?.provider ?: tools.provider
-        val options = if (provider == AiProvider.CODEX) tools.codex else tools.copilot
+        val options = tools.options(provider)
         return CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
             dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
             options.copy(model = selection?.model ?: options.model), provider = provider,

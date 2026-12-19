@@ -11,6 +11,7 @@ import com.intellij.ui.components.JBRadioButton
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.*
+import dev.prostacked.core.AiProvider
 import dev.prostacked.core.ProcessRunner
 import dev.prostacked.core.ReviewPreferences
 import javax.swing.JComponent
@@ -29,9 +30,10 @@ class AiProviderConfigurable : SearchableConfigurable {
     override fun apply() {
         try {
             val next = edited()
-            next.copilot.validate(); next.codex.validate()
+            AiProvider.entries.forEach { next.options(it).validate() }
             val runner = ProcessRunner { next.overrides() }
-            next.overrides().keys.filter { it == "copilot" || it == "codex" }.forEach(runner::executable)
+            val executables = AiProvider.entries.map { it.executable }
+            next.overrides().keys.filter { it in executables }.forEach(runner::executable)
             ProStackedToolSettings.get().loadState(next)
         } catch (e: Exception) { throw ConfigurationException(e.message ?: "Invalid AI provider settings") }
     }
@@ -104,7 +106,7 @@ class AiReviewConfigurable : ReviewPreferencesConfigurable() {
                     "and .github/instructions/*.instructions.md in the repository.")
             }
             row {
-                cell(homeInstructions).comment("Instruction files in ~/.codex (or CODEX_HOME) and ~/.copilot. Your home folder is not scanned.")
+                cell(homeInstructions).comment("Instruction files in ~/.codex (or CODEX_HOME), ~/.copilot and ~/.claude. Your home folder is not scanned.")
             }
             row { comment("Included files are sent to the selected AI provider.") }
         }

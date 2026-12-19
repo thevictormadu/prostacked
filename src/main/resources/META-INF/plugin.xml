@@ -4,7 +4,7 @@
   <vendor email="thevictormadu@gmail.com" url="https://github.com/thevictormadu/prostacked">ProStacked</vendor>
   <description><![CDATA[
     <p><b>Review pull requests, manage stacked branches, and work through feedback without leaving your IDE.</b></p>
-    <p>ProStacked brings GitHub pull requests, published diffs, review conversations, and stack management into IntelliJ IDEA, Rider, and compatible IntelliJ-based IDEs. Optional AI assistance works with GitHub Copilot CLI or OpenAI Codex CLI.</p>
+    <p>ProStacked brings GitHub pull requests, published diffs, review conversations, and stack management into IntelliJ IDEA, Rider, and compatible IntelliJ-based IDEs. Optional AI assistance works with GitHub Copilot CLI, OpenAI Codex CLI or Claude Code.</p>
 
     <h3>Review code in context</h3>
     <ul>
@@ -35,7 +35,7 @@
     <h3>Manage the PR lifecycle</h3>
     <p>Create draft or ready pull requests, assign reviewers and assignees, add labels, request reviews, and close, reopen, or merge PRs. Merge actions respect GitHub's reported readiness. PR and stack lists refresh automatically while ProStacked is visible.</p>
 
-    <p><b>Requirements:</b> a compatible IntelliJ Platform 2025.1 or newer IDE with Git and Terminal support, a local GitHub.com repository, Git, and authenticated GitHub CLI. Stack operations require <code>gh-stack</code>. AI features require an installed and authenticated Copilot CLI or Codex CLI and use the selected provider's account and data policies.</p>
+    <p><b>Requirements:</b> a compatible IntelliJ Platform 2025.1 or newer IDE with Git and Terminal support, a local GitHub.com repository, Git, and authenticated GitHub CLI. Stack operations require <code>gh-stack</code>. AI features require an installed and authenticated Copilot CLI, Codex CLI or Claude Code and use the selected provider's account and data policies.</p>
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
@@ -50,6 +50,7 @@
       <li>Review shortcuts: Next/Previous Changed File (Ctrl+Alt+Shift+] / [) and Next/Previous Review Comment (Ctrl+Alt+Shift+. / ,), covering unresolved threads and your drafts.</li>
       <li>Status bar shows the open PR for your current branch, with its merge status. Click it to open the review.</li>
       <li>Notifications when your review is requested, your PR is approved or gets a changes request, or checks fail on your PR. Each has an Open link and can be muted under Settings › Notifications › ProStacked Activity.</li>
+      <li>New AI provider: Claude Code. Choose it in the AI Provider settings or the AI action dialog for reviews, feedback analysis and fix sessions. Reviews may only read files and run read-only git commands, and the <code>opus</code>, <code>sonnet</code> and <code>haiku</code> model aliases are offered.</li>
       <li>Redesigned settings. <b>Tools › ProStacked</b> now holds the GitHub CLI and Git paths and a <b>Test Connection</b> check with a clear status for each tool. AI Provider, AI Review and Code Conventions are separate pages in the Settings tree, with grouped fields, units beside numbers, radio buttons for the review scope and wrapped hints.</li>
       <li>Fixed: the inbox could keep showing pending checks for minutes after they passed. It discarded a refresh when another tab updated the list at the same time; both results are now merged.</li>
       <li>A PR that needs approval says so: the header shows <b>Approval required before merging</b> and the disabled merge item reads <b>Merge pull request… (approval required)</b>. Other blockers such as failing or pending checks and conflicts are named the same way.</li>

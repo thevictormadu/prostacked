@@ -10,9 +10,21 @@ import dev.prostacked.core.AiProvider
 data class ToolSettingsState(var ghPath: String = "", var copilotPath: String = "", var gitPath: String = "",
                              var copilot: CopilotOptions = CopilotOptions(),
                              var provider: AiProvider = AiProvider.COPILOT, var codexPath: String = "",
-                             var codex: CopilotOptions = CopilotOptions()) {
-    fun options() = if (provider == AiProvider.CODEX) codex else copilot
-    fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "codex" to codexPath, "git" to gitPath).filterValues { it.isNotBlank() }
+                             var codex: CopilotOptions = CopilotOptions(), var claudePath: String = "",
+                             var claude: CopilotOptions = CopilotOptions()) {
+    fun options() = options(provider)
+    fun options(value: AiProvider) = when (value) {
+        AiProvider.COPILOT -> copilot
+        AiProvider.CODEX -> codex
+        AiProvider.CLAUDE -> claude
+    }
+    fun path(value: AiProvider) = when (value) {
+        AiProvider.COPILOT -> copilotPath
+        AiProvider.CODEX -> codexPath
+        AiProvider.CLAUDE -> claudePath
+    }
+    fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "codex" to codexPath, "claude" to claudePath, "git" to gitPath)
+        .filterValues { it.isNotBlank() }
 }
 @Service(Service.Level.APP)
 @State(name = "ProStackedTools", storages = [Storage(value = "prostacked-tools.xml", roamingType = RoamingType.DISABLED)])

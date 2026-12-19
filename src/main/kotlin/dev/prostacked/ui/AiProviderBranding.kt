@@ -9,9 +9,11 @@ import dev.prostacked.core.AiProvider
 internal object AiProviderBranding {
     private val codex = IconLoader.getIcon("/icons/codexProvider.svg", javaClass)
     private val copilot = IconLoader.getIcon("/icons/copilotProvider.svg", javaClass)
+    private val claude = IconLoader.getIcon("/icons/claudeProvider.svg", javaClass)
     fun icon(provider: AiProvider) = when (provider) {
         AiProvider.CODEX -> codex
         AiProvider.COPILOT -> copilot
+        AiProvider.CLAUDE -> claude
     }
     fun label(provider: AiProvider) = JBLabel("Powered by ${provider.label}", icon(provider), JBLabel.LEADING).apply {
         foreground = UIUtil.getContextHelpForeground()
