@@ -39,11 +39,11 @@ internal data class AiActionOptions(
 
 internal class AiActionDialog(
     private val project: Project, private val root: Path, private val runner: ProcessRunner, private val demo: Boolean, pr: Int,
-    private val action: AiAction, private val threads: List<ReviewThread>,
+    private val action: AiAction, private val threads: List<ReviewThread>, initialProvider: AiProvider,
     initialInstructions: String = "", initialFiles: List<String> = emptyList(), initialStrictScope: Boolean = false,
 ) : DialogWrapper(project) {
     private val tools = ProStackedToolSettings.get().state
-    private var provider = tools.provider
+    private var provider = initialProvider
         private set
     private val models = AiProvider.entries.associateWith {
         ReviewModelPicker(it, runner, discoverEnabled = !demo).apply { text = tools.options(it).model }

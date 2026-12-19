@@ -36,6 +36,8 @@ class AiProviderConfigurable : SearchableConfigurable {
             next.overrides().keys.filter { it in executables }.forEach(runner::executable)
             ProStackedToolSettings.get().loadState(next)
         } catch (e: Exception) { throw ConfigurationException(e.message ?: "Invalid AI provider settings") }
+        com.intellij.openapi.application.ApplicationManager.getApplication().messageBus
+            .syncPublisher(AiSettingsListener.TOPIC).changed()
     }
     override fun reset() { ai?.load(ProStackedToolSettings.get().state) }
     override fun disposeUIResources() { panel = null; ai = null }

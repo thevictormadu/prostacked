@@ -278,6 +278,7 @@ internal class PullRequestCreationPanel(
         title.isEditable = !busy; description.isEditable = !busy
         progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; progress.isVisible = busy; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
+        generate.isVisible = state.aiEnabled
         generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.FeedbackAi
         val request = request()
         val problem = request?.let { runCatching { it.validate() }.exceptionOrNull()?.message }
@@ -354,9 +355,10 @@ internal class PullRequestCreationPanel(
     }
     private fun generateDescription() {
         val repo = repository; val comparison = preview ?: return
+        val provider = service.requireAi() ?: return
         if (description.text.isNotBlank() && !confirm(service.project, "Generate description", "Replace the current description with an AI-generated draft?", "Generate")) return
         val tools = ProStackedToolSettings.get().state
-        val provider = tools.provider; val aiOptions = tools.options().copy()
+        val aiOptions = tools.options(provider).copy()
         val preferences = ProStackedReviewSettings.get(service.project).state.copy()
         val heading = title.text
         service.aiTask("Generating PR description", { token ->

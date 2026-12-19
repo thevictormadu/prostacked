@@ -23,10 +23,11 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         }
     }
     val inputs = AiProvider.entries.associateWith { Inputs(it) }
-    val selector = ComboBox(AiProvider.entries.toTypedArray()).apply {
+    /** "None" is first and the default: AI features stay off until a provider is chosen. */
+    val selector = ComboBox<Any>((listOf<Any>(NONE) + AiProvider.entries).toTypedArray()).apply {
         renderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, selected: Boolean, focus: Boolean) =
-                super.getListCellRendererComponent(list, (value as? AiProvider)?.label.orEmpty(), index, selected, focus).apply {
+                super.getListCellRendererComponent(list, (value as? AiProvider)?.label ?: NONE, index, selected, focus).apply {
                     (this as JLabel).icon = (value as? AiProvider)?.let(dev.prostacked.ui.AiProviderBranding::icon)
                     iconTextGap = JBUI.scale(6)
                 }
@@ -34,12 +35,18 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
         accessibleContext.accessibleName = "AI provider"
     }
     private val sections = mutableMapOf<AiProvider, RowsRange>()
-    var provider = AiProvider.COPILOT; private set
+    var provider: AiProvider? = null; private set
+    private lateinit var off: Row
+    private lateinit var privacy: Row
 
     init {
         isOpaque = false
         add(panel {
             row("Provider:") { cell(selector) }
+            off = row {
+                comment("AI features are off. Choose a provider to turn on AI reviews, feedback analysis, fixes and PR descriptions. " +
+                    "Nothing is sent to an AI provider until you do.")
+            }
             AiProvider.entries.forEach { value ->
                 val fields = inputs.getValue(value)
                 sections[value] = rowsRange {
@@ -59,18 +66,20 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
                     }
                 }
             }
-            row {
+            privacy = row {
                 comment("AI actions send code to the selected provider. Reviews create unpublished comments; " +
                     "publishing is always your choice. ProStacked stores no access tokens.")
             }
         })
-        selector.addActionListener { select(selector.selectedItem as AiProvider) }
-        select(AiProvider.COPILOT)
+        selector.addActionListener { select(selector.selectedItem as? AiProvider) }
+        select(null)
     }
 
-    fun select(value: AiProvider) {
+    fun select(value: AiProvider?) {
         provider = value
-        if (selector.selectedItem != value) selector.selectedItem = value
+        val item = value ?: NONE
+        if (selector.selectedItem != item) selector.selectedItem = item
+        off.visible(value == null); privacy.visible(value != null)
         sections.forEach { (key, rows) -> rows.visible(key == value) }
         revalidate(); repaint()
     }
@@ -87,6 +96,7 @@ internal class AiProviderSettingsPanel : JPanel(BorderLayout()) {
             claudePath = path(AiProvider.CLAUDE), claude = options(AiProvider.CLAUDE))
     }
     companion object {
+        const val NONE = "None"
         private fun JBIntSpinner.int(): Int { commitEdit(); return number }
     }
 }

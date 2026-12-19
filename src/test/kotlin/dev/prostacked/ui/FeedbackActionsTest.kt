@@ -51,6 +51,18 @@ class FeedbackActionsTest {
             assertTrue(children(view).filterIsInstance<com.intellij.ui.components.ActionLink>().all { !it.isEnabled })
         }
     }
+    @Test fun `AI actions are hidden while AI is off`() {
+        SwingUtilities.invokeAndWait {
+            val thread = ReviewThread("thread", "a.kt", 1, null, DiffSide.RIGHT, false, false,
+                listOf(ReviewComment(1, "comment", "reviewer", "Feedback", "", "")))
+            fun labels(ai: Boolean) = children(PublishedReviewThreadCard(thread, LineAnchor("head", "a.kt", DiffSide.RIGHT, 1, 1), { "code" }, emptySet(),
+                { Color.WHITE }, {}, {}, aiEnabled = ai).apply { update(null, false, false, false, false, null) })
+                .filterIsInstance<AbstractButton>().map { it.text }
+            assertTrue(labels(true).any { it.startsWith("Analyze") } && labels(true).any { it.startsWith("Fix") })
+            assertFalse(labels(false).any { it.startsWith("Analyze") || it.startsWith("Fix") })
+            assertTrue("Reply" in labels(false))
+        }
+    }
     @Test fun `dismissing an assessment requires confirmation and cancel preserves it`() {
         SwingUtilities.invokeAndWait {
             var dismissed = 0

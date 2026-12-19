@@ -393,6 +393,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         aiAnimation.update(state.aiReviewRunning)
         aiReview.disabledIcon = aiAnimation.icon.takeIf { state.aiReviewRunning }
         aiReview.isEnabled = !state.busy && !state.offline
+        aiReview.isVisible = state.aiEnabled
         aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
         val s = state.snapshot ?: return
         val other = state.repository?.let { repo -> otherPrWorktree(state.worktrees, s.pr, repo.slug, repo.root) }

@@ -21,6 +21,7 @@ internal class PublishedReviewThreadCard(
     private val commitSuggestion: CommitSuggestionAction? = null,
     private val generateReply: () -> Unit = {},
     private val prOpen: Boolean = true,
+    private val aiEnabled: Boolean = true,
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
     private var mountedDrafts = emptyList<InlineCommentCard>()
@@ -82,10 +83,10 @@ internal class PublishedReviewThreadCard(
             thread.comments.forEachIndexed { index, comment ->
                 val canResolve = presentation.demo || (if (thread.resolved) thread.viewerCanUnresolve else thread.viewerCanResolve) == true
                 val actions = if (index != 0) emptyList() else listOfNotNull(
-                    action(if (presentation.analyzing) "Analyzing…" else "Analyze", sparkle = ProStackedIcons.FeedbackAi, running = presentation.analyzing,
+                    if (!aiEnabled) null else action(if (presentation.analyzing) "Analyzing…" else "Analyze", sparkle = ProStackedIcons.FeedbackAi, running = presentation.analyzing,
                         description = "Assess this published conversation with AI.", run = analyze),
                     // A merged or closed PR has no branch left to fix.
-                    if (!prOpen) null else action(if (presentation.fixing) "Fix in terminal…" else "Fix", sparkle = ProStackedIcons.FeedbackAi, running = presentation.fixing, enabled = !presentation.fixing,
+                    if (!prOpen || !aiEnabled) null else action(if (presentation.fixing) "Fix in terminal…" else "Fix", sparkle = ProStackedIcons.FeedbackAi, running = presentation.fixing, enabled = !presentation.fixing,
                         description = "Open an interactive AI CLI terminal with this feedback and code location. Follow progress there and inspect local edits in the Commit tool window.", run = fix),
                     action("Reply", description = "Write your own reply as a private draft.", run = reply),
                     action(if (thread.resolved) "Reopen" else "Resolve", enabled = canResolve,

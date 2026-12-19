@@ -13,7 +13,7 @@ import javax.swing.JPanel
 internal data class ConnectionResult(val label: String, val ready: Boolean, val detail: String, val optional: Boolean = false)
 
 /** Runs each tool once; optional capabilities never make manual review look broken. */
-internal fun checkConnection(runner: ProcessRunner, root: Path, repository: Boolean, provider: AiProvider): List<ConnectionResult> {
+internal fun checkConnection(runner: ProcessRunner, root: Path, repository: Boolean, provider: AiProvider?): List<ConnectionResult> {
     fun check(label: String, optional: Boolean, hint: String, vararg args: String): ConnectionResult {
         val result = runCatching { runner.run(root, args.toList(), timeout = Duration.ofSeconds(20)) }.getOrNull()
         val ready = result?.code == 0
@@ -31,7 +31,8 @@ internal fun checkConnection(runner: ProcessRunner, root: Path, repository: Bool
         if (repository) check("Repository", false, "Check repository access and its GitHub remote.",
             "gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner") else null,
         check("Stacks", true, "Optional. Install with gh extension install github/gh-stack.", "gh", "stack", "--help"),
-        check(provider.label, true, "Optional. Install ${provider.label} or set its path under AI Provider.", provider.executable, "--version"),
+        provider?.let { check(it.label, true, "Optional. Install ${it.label} or set its path under AI Provider.", it.executable, "--version") }
+            ?: ConnectionResult("AI", false, "Off. Choose a provider under AI Provider to turn on AI features.", optional = true),
     )
 }
 

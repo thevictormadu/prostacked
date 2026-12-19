@@ -6,13 +6,12 @@ import dev.prostacked.core.CopilotOptions
 import dev.prostacked.core.ReviewPreferences
 import dev.prostacked.core.AiProvider
 
-/** Never stores tokens; the CLIs retain responsibility for authentication. */
+/** Never stores tokens; the CLIs retain responsibility for authentication. A null [provider] means AI features are off. */
 data class ToolSettingsState(var ghPath: String = "", var copilotPath: String = "", var gitPath: String = "",
                              var copilot: CopilotOptions = CopilotOptions(),
-                             var provider: AiProvider = AiProvider.COPILOT, var codexPath: String = "",
+                             var provider: AiProvider? = null, var codexPath: String = "",
                              var codex: CopilotOptions = CopilotOptions(), var claudePath: String = "",
                              var claude: CopilotOptions = CopilotOptions()) {
-    fun options() = options(provider)
     fun options(value: AiProvider) = when (value) {
         AiProvider.COPILOT -> copilot
         AiProvider.CODEX -> codex
@@ -26,6 +25,14 @@ data class ToolSettingsState(var ghPath: String = "", var copilotPath: String = 
     fun overrides() = mapOf("gh" to ghPath, "copilot" to copilotPath, "codex" to codexPath, "claude" to claudePath, "git" to gitPath)
         .filterValues { it.isNotBlank() }
 }
+/** Published when AI settings change so open tool windows can show or hide AI actions. */
+fun interface AiSettingsListener {
+    fun changed()
+    companion object {
+        @JvmField val TOPIC = com.intellij.util.messages.Topic.create("ProStacked AI settings", AiSettingsListener::class.java)
+    }
+}
+
 @Service(Service.Level.APP)
 @State(name = "ProStackedTools", storages = [Storage(value = "prostacked-tools.xml", roamingType = RoamingType.DISABLED)])
 class ProStackedToolSettings : PersistentStateComponent<ToolSettingsState> {
