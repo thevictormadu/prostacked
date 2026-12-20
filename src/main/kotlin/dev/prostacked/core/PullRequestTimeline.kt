@@ -4,11 +4,13 @@ import com.google.gson.JsonObject
 
 /** Timeline objects have different schemas for commits, comments, reviews, and issue events. */
 object PullRequestTimeline {
-    fun parse(events: List<JsonObject>): List<PullRequestActivity> = events.mapIndexed { index, event ->
+    /** [commitUsers] maps commit SHAs to their linked GitHub users, which timeline commit events lack. */
+    fun parse(events: List<JsonObject>, commitUsers: Map<String, JsonObject> = emptyMap()): List<PullRequestActivity> = events.mapIndexed { index, event ->
         val kind = event.str("event")
         val sha = event.str("sha").ifBlank { event.str("commit_id") }
-        val user = event.child("actor").takeIf { it.str("login").isNotBlank() } ?: event.child("user")
-        val actor = user.str("login")
+        val user = if (kind == "committed") commitUsers[sha] ?: JsonObject()
+            else event.child("actor").takeIf { it.str("login").isNotBlank() } ?: event.child("user")
+        val actor = (if (kind == "committed") "" else user.str("login"))
             .ifBlank { event.child("author").str("name") }.ifBlank { "GitHub" }
         val date = event.str("created_at").ifBlank { event.str("submitted_at") }
             .ifBlank { event.child("author").str("date") }.ifBlank { event.child("committer").str("date") }

@@ -169,7 +169,13 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     }
     open fun reviewComments(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/comments").map(::comment)
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
-    fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
+    fun activity(repo: Repository, number: Int): List<PullRequestActivity> {
+        val events = pages("repos/${repo.slug}/issues/$number/timeline")
+        // Timeline commits carry only the git author; the PR commits endpoint has the linked GitHub user.
+        val commitUsers = if (events.none { it.str("event") == "committed" }) emptyMap() else
+            runCatching { pages("repos/${repo.slug}/pulls/$number/commits").associate { it.str("sha") to it.child("author") } }.getOrDefault(emptyMap())
+        return PullRequestTimeline.parse(events, commitUsers)
+    }
     open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
     private val commentFields = "nodes { databaseId id author { login avatarUrl(size: 48) } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
     fun threads(repo: Repository, number: Int): List<ReviewThread> {

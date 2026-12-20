@@ -20,6 +20,14 @@ class PullRequestTimelineTest {
         assertEquals("requested changes", result[2].title)
         assertEquals("maintainer", result.last().author)
     }
+    @Test fun `committed events take the avatar of the linked GitHub user but keep the git author name`() {
+        val events = listOf(objectOf("event" to "committed", "sha" to "abc", "author" to mapOf("name" to "Madu")),
+            objectOf("event" to "committed", "sha" to "def", "author" to mapOf("name" to "Unlinked")))
+        val linked = objectOf("login" to "thevictormadu", "avatar_url" to "https://avatars.githubusercontent.com/u/1?v=4")
+        val result = PullRequestTimeline.parse(events, mapOf("abc" to linked))
+        assertEquals(listOf("Madu", "Unlinked"), result.map { it.author })
+        assertEquals(listOf("https://avatars.githubusercontent.com/u/1?v=4", null), result.map { it.avatarUrl })
+    }
     @Test fun `missing users timestamps and new event kinds do not break a cached timeline`() {
         val result = PullRequestTimeline.parse(listOf(objectOf("event" to "future_event"), objectOf("event" to "review_requested", "requested_team" to mapOf("name" to "Backend"))))
         assertEquals("GitHub", result.first().author)
