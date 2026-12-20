@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: plugin-and-test-results
           path: verified
@@ -37,7 +37,7 @@ jobs:
           zip="prostacked-${TAG#v}.zip"
           unzip -tq "$zip"
           sha256sum "$zip" | tee SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: marketplace-${{ inputs.tag || github.ref_name }}
           path: verified/distributions/
@@ -54,7 +54,7 @@ jobs:
       group: jetbrains-marketplace
       cancel-in-progress: false
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: marketplace-${{ github.ref_name }}
       - run: sha256sum --check SHA256SUMS
