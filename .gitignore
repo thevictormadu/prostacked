@@ -8,3 +8,14 @@
 
 /demo-project/.idea/
 /demo-project/.rider/
+
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+*.pem
+*.key
+*.keystore
+local.properties
+fixtures-private/
