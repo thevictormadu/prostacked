@@ -5,6 +5,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.notification.NotificationGroupManager
@@ -1011,7 +1012,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         lastEditor = kind
         val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr, this) }
         try {
-            FileEditorManager.getInstance(project).openFile(file, focus)
+            check(OpenFileDescriptor(project, file).navigateInEditor(project, focus)) {
+                "No editor could open ${file.name}."
+            }
         } catch (error: ProcessCanceledException) {
             throw error
         } catch (error: Exception) {

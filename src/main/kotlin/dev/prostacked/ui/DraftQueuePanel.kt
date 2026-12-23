@@ -61,11 +61,14 @@ internal class DraftQueuePanel(
     private val summary = com.intellij.ui.components.JBLabel().apply {
         componentStyle = com.intellij.util.ui.UIUtil.ComponentStyle.SMALL; fontColor = com.intellij.util.ui.UIUtil.FontColor.BRIGHTER
     }
-    private val selectAll = ActionLink("Select all") {
-        val eligible = model.elements().toList().filter(::canInclude)
-        val all = eligible.all { it.id in included }
-        eligible.filter { (it.id in included) == all }.forEach { include(it, !all) }
-    }.apply { autoHideOnDisable = false }
+    private val selectAll = ActionLink("Select all").apply {
+        autoHideOnDisable = false
+        addActionListener {
+            val eligible = this@DraftQueuePanel.model.elements().toList().filter(::canInclude)
+            val all = eligible.all { it.id in included }
+            eligible.filter { (it.id in included) == all }.forEach { include(it, !all) }
+        }
+    }
     private val header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
         border = JBUI.Borders.empty(6, 12, 2, 12)

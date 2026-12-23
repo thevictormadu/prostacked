@@ -55,9 +55,12 @@ internal class PublishedReviewThreadCard(
     private fun action(
         text: String, sparkle: Icon? = null, running: Boolean = false,
         enabled: Boolean = true, description: String, run: () -> Unit,
-    ) = (if (sparkle != null) AiActionButton(text, sparkle, running, run) else ActionLink(text) {
-        runCatching(run).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") }
-    }.apply { autoHideOnDisable = false }).apply {
+    ) = (if (sparkle != null) AiActionButton(text, sparkle, running, run) else ActionLink(text).apply {
+        autoHideOnDisable = false
+        addActionListener {
+            runCatching(run).onFailure { com.intellij.openapi.ui.Messages.showErrorDialog(it.message ?: "The action could not be completed.", "ProStacked") }
+        }
+    }).apply {
         isEnabled = enabled && !presentation.busy && !presentation.offline
         toolTipText = description
     }

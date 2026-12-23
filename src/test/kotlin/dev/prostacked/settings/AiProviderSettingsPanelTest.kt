@@ -10,7 +10,7 @@ import kotlin.test.*
 
 class AiProviderSettingsPanelTest {
     @Test fun `provider switching and reset preserve distinct executable and model settings`() {
-        SwingUtilities.invokeAndWait {
+        onSettingsEdt {
             val panel = AiProviderSettingsPanel()
             // The platform disables SVG loading by default on a headless test runner.
             val headless = GraphicsEnvironment.isHeadless()
@@ -47,7 +47,7 @@ class AiProviderSettingsPanelTest {
     }
     @Test fun `AI is off until a provider is explicitly chosen`() {
         assertNull(ToolSettingsState().provider)
-        SwingUtilities.invokeAndWait {
+        onSettingsEdt {
             val panel = AiProviderSettingsPanel()
             assertNull(panel.provider)
             val none = panel.selector.renderer.getListCellRendererComponent(JList<Any>(), AiProviderSettingsPanel.NONE, 0, false, false) as JLabel
@@ -64,7 +64,7 @@ class AiProviderSettingsPanelTest {
         }
     }
     @Test fun `reload link shows progress while models load`() {
-        SwingUtilities.invokeAndWait {
+        onSettingsEdt {
             val fields = AiProviderSettingsPanel().inputs.getValue(AiProvider.CODEX)
             assertEquals("Reload", fields.reload.text); assertTrue(fields.reload.isEnabled)
             fields.model.loadingChanged(true)
@@ -74,7 +74,7 @@ class AiProviderSettingsPanelTest {
         }
     }
     @Test fun `provider inputs fit a narrow settings viewport`() {
-        SwingUtilities.invokeAndWait {
+        onSettingsEdt {
             val providerPanel = AiProviderSettingsPanel().apply { select(AiProvider.COPILOT) }
             val pane = JScrollPane(providerPanel, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
             pane.setSize(480, 600)

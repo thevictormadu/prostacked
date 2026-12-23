@@ -3,12 +3,11 @@ package dev.prostacked.settings
 import dev.prostacked.core.*
 import java.nio.file.Path
 import java.time.Duration
-import javax.swing.SwingUtilities
 import kotlin.test.*
 
 class SettingsPagesTest {
     @Test fun `each review page saves only its own preferences`() {
-        SwingUtilities.invokeAndWait {
+        onSettingsEdt {
             val saved = ReviewPreferences(scope = "All issues in changed files", security = false, naming = "camelCase", maxParameters = 9)
             val review = AiReviewConfigurable().apply { build(); load(saved) }
             val conventions = CodeConventionsConfigurable().apply { build(); load(saved) }
