@@ -106,6 +106,35 @@ class FeedbackAnalysisTest {
         assertEquals("My existing local edit", Files.readString(root.resolve("a.kt")))
         assertEquals(staged, git.git("diff", "--cached")); assertEquals(snapshot.localHead, git.head())
     }
+    @Test fun `Claude fix sessions accept edits but block publishing commands and pass the prompt after the options`() {
+        val snapshot = fixture()
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val command = CopilotRunner(root, ProcessRunner { mapOf("claude" to java) }, root.resolve(".git/sessions/receipt.json"),
+            options = CopilotOptions(model = "opus"), provider = AiProvider.CLAUDE)
+            .prepareTerminalFix(snapshot, snapshot.threads.single(), Cancellation())
+        val arguments = command.arguments
+        assertEquals("acceptEdits", arguments[arguments.indexOf("--permission-mode") + 1])
+        assertContains(arguments, "--safe-mode")
+        listOf("Bash(git push *)", "Bash(git commit *)", "Bash(gh *)", "Edit(.git/**)").forEach { assertContains(arguments, it) }
+        assertEquals("opus", arguments[arguments.indexOf("--model") + 1])
+        assertEquals("--", arguments[arguments.size - 2])
+        assertContains(arguments.last(), command.completionFile.toString())
+    }
+    @Test fun `Gemini fix sessions accept edits and load a policy that denies publishing commands`() {
+        val snapshot = fixture()
+        val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val command = CopilotRunner(root, ProcessRunner { mapOf("gemini" to java) }, root.resolve(".git/sessions/receipt.json"),
+            options = CopilotOptions(model = "pro"), provider = AiProvider.GEMINI)
+            .prepareTerminalFix(snapshot, snapshot.threads.single(), Cancellation())
+        val arguments = command.arguments
+        assertEquals("auto_edit", arguments[arguments.indexOf("--approval-mode") + 1])
+        assertEquals("none", arguments[arguments.indexOf("--extensions") + 1])
+        assertEquals("pro", arguments[arguments.indexOf("--model") + 1])
+        val policy = kotlin.io.path.Path(arguments[arguments.indexOf("--policy") + 1]).toFile().readText()
+        listOf("\"git push\"", "\"git commit\"", "\"gh\"", "decision = \"deny\"", "\"write_file\", \"replace\"").forEach { assertContains(policy, it) }
+        assertEquals("--prompt-interactive", arguments[arguments.size - 2])
+        assertContains(arguments.last(), command.completionFile.toString())
+    }
     @Test fun `reply drafts stay private and reanalysis preserves edited drafts without duplication`() {
         val snapshot = fixture(); val thread = snapshot.threads.single()
         val assessment = Assessment(thread.id, "Recommended fix", "Reason", listOf("b.kt:1"), "Suggested response")

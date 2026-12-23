@@ -6,7 +6,7 @@ plugins {
     id("com.gradleup.shadow") version "9.6.1" apply false
 }
 group = "dev.prostacked"
-version = "0.3.0"
+version = "0.3.1"
 repositories {
     mavenCentral()
     intellijPlatform { defaultRepositories() }

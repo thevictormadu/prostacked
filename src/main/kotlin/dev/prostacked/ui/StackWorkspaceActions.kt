@@ -40,16 +40,18 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
     fun loadComposer(stack: PrStack?, ready: (StackComposerPanel) -> Unit) {
         val repo = service.state.repository ?: return
         if (service.state.busy) return
-        fun show(branches: List<String>) {
+        fun show(loaded: Pair<List<BranchRef>, ComposerBranches>) {
             if (service.state.repository != repo) return
-            val base = stack?.layers?.lastOrNull()?.branch ?: branches.firstOrNull { it == "main" } ?: branches.firstOrNull().orEmpty()
+            val (refs, details) = loaded
+            val branches = refs.map { it.name }
+            val base = stack?.layers?.lastOrNull()?.branch ?: details.defaultBranch?.takeIf { it in branches }
+                ?: branches.firstOrNull { it == "main" } ?: branches.firstOrNull().orEmpty()
             val excluded = service.state.stacks.flatMap { it.layers }.map { it.branch }.toSet()
-            val panel = StackComposerPanel(branches, base, excluded, stack != null, stack, service)
-            com.intellij.ui.ComboboxSpeedSearch.installOn(panel.base)
-            ready(panel)
+            ready(StackComposerPanel(branches, base, excluded, stack != null, stack, service, details))
         }
-        if (service.demo) show((service.state.stacks.flatMap { listOf(it.base) + it.layers.map { layer -> layer.branch } } + "main").distinct())
-        else service.task("Loading local branches", { _ -> service.git(repo).branches() }, ::show)
+        if (service.demo) show((service.state.stacks.flatMap { listOf(it.base) + it.layers.map { layer -> layer.branch } } + "main").distinct()
+            .map { BranchRef(it, "refs/heads/$it", true) } to ComposerBranches(defaultBranch = "main"))
+        else service.task("Loading branches", { token -> composerBranches(service.git(repo), repo.remote, token) }, ::show)
     }
 
     fun submitComposer(stack: PrStack?, panel: StackComposerPanel, onCreated: (PrStack) -> Unit) {
@@ -83,17 +85,29 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
                 onCreated(created)
             }
         }
-        if (service.demo) submit(null)
-        else service.task("Checking branch ancestry", { token ->
-            service.git(repo).composerReplay(baseBranch, plan, token)
-        }) { replay ->
+        if (service.demo) { submit(null); return }
+        val remotePlan = panel.remotePlan
+        if (remotePlan.isNotEmpty() && !confirm(service.project, "Track remote branches?",
+                "${remotePlan.joinToString(", ")} ${if (remotePlan.size == 1) "exists" else "exist"} only on ${repo.remote}. " +
+                    "ProStacked will create local branches tracking them.\n\n" +
+                    "Restacking or syncing the stack later can rewrite and force-push these branches. " +
+                    "Only stack branches you own or have agreed to update.", "Track and continue")) return
+        var tracked = emptyList<String>()
+        fun untrack() { if (tracked.isNotEmpty()) service.task("Removing tracked branches", { _ -> tracked.forEach { service.git(repo).git("branch", "-D", it) } }) {} }
+        service.task("Checking branch ancestry", { token ->
+            val git = service.git(repo)
+            val created = git.exclusive { git.trackRemoteBranches(listOf(baseBranch) + plan, repo.remote) }
+            try { created to git.composerReplay(baseBranch, plan, token) }
+            catch (e: Exception) { created.forEach { runCatching { git.git("branch", "-D", it) } }; throw e }
+        }) { (created, replay) ->
+            tracked = created
             if (service.state.repository != repo || service.state.busy) return@task
             if (replay != null && !confirm(service.project, "Restack existing branches?",
                     "These branches need new parents. This rewrites local history before running gh stack. " +
                         "The local changes remain if the CLI fails. Published branches may need a force push.\n\n" +
                         replay.changes.entries.joinToString("\n") { (name, status) -> "$name · $status" } +
                         "\n\nOriginal tips will be saved under ${replay.backup}/",
-                    if (stack == null) "Restack and create" else "Restack and add")) return@task
+                    if (stack == null) "Restack and create" else "Restack and add")) { untrack(); return@task }
             if (service.state.repository == repo && !service.state.busy) submit(replay)
         }
     }
@@ -268,4 +282,14 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
             service.refresh()
         }
     }
+}
+
+/** Local and remote-tracking branches, most recent first; the remote is fetched first when reachable. */
+internal fun composerBranches(git: GitWorkspace, remote: String, token: Cancellation): Pair<List<BranchRef>, ComposerBranches> {
+    runCatching { git.runner.run(git.root, listOf("git", "fetch", "--no-tags", "--quiet", remote), cancellation = token) }
+    token.check()
+    val refs = git.branchRefs(remote).byRecency()
+    val default = runCatching { git.git("symbolic-ref", "--quiet", "--short", "refs/remotes/$remote/HEAD").removePrefix("$remote/") }.getOrNull()
+    return refs to ComposerBranches(refs.associate { it.name to it.updated }, refs.filterNot { it.local }.map { it.name }.toSet(),
+        runCatching { git.branch() }.getOrNull(), default)
 }

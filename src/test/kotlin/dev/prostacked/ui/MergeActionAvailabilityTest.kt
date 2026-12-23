@@ -30,4 +30,15 @@ class MergeActionAvailabilityTest {
         assertNotNull(state.copy(snapshot = snapshot.copy(checks = listOf(CheckResult("Tests", "completed", "failure", "")))).mergeActionBlockedReason())
         assertNotNull(state.copy(snapshot = snapshot.copy(checks = listOf(CheckResult("Tests", "in_progress", "", "")))).mergeActionBlockedReason())
     }
+
+    @Test fun `a PR awaiting approval says so in the header and merge menu`() {
+        val pr = PullRequest(7, "Title", "", "alex", "feature", "main", "head", "base", "open", false, "", "", "acme/app",
+            mergeable = "blocked", reviewDecision = "REVIEW_REQUIRED", checksStatus = "SUCCESS")
+        val state = WorkspaceState(branch = "feature", snapshot = ReviewSnapshot(pr, emptyList(), emptyList(), emptyList(), emptyList(), "head"))
+        assertEquals("Merge pull request… (approval required)", mergeMenuText(state.mergeActionBlockedReason()))
+        assertEquals("Approval required before merging", pr.approvalNote())
+        assertNull(pr.copy(draft = true).approvalNote())
+        assertNull(pr.copy(reviewDecision = "APPROVED").approvalNote())
+        assertEquals("Merge pull request…", mergeMenuText(null))
+    }
 }

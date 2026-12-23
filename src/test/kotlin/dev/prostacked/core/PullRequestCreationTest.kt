@@ -53,7 +53,7 @@ class PullRequestCreationTest {
             }
             if (method == "POST") return objectOf()
             if (endpoint == "repos/acme/app") return objectOf("default_branch" to "main", "owner" to objectOf("type" to "Organization"))
-            if (endpoint.contains("/collaborators?")) return json.toJsonTree(listOf(objectOf("login" to "me"), objectOf("login" to "alex")))
+            if (endpoint.contains("/collaborators?")) return json.toJsonTree(listOf(objectOf("login" to "me"), objectOf("login" to "alex", "avatar_url" to "https://avatars.githubusercontent.com/u/7")))
             if (endpoint.contains("/teams?")) return json.toJsonTree(listOf(objectOf("slug" to "engineering", "name" to "Engineering")))
             if (endpoint.contains("/assignees?")) return json.toJsonTree(listOf(objectOf("login" to "alex")))
             if (endpoint.contains("/labels?")) return json.toJsonTree(listOf(objectOf("name" to "bug", "color" to "ff0000")))
@@ -153,8 +153,14 @@ class PullRequestCreationTest {
         assertEquals("main", options.defaultBase)
         assertTrue(options.bases.all { it.ref.startsWith("refs/remotes/origin/") })
         assertTrue(options.heads.any { it.name == "feature/new" && it.local })
+        assertEquals("main", options.heads.first().name, "the current branch is pinned first")
+        assertEquals("main", options.bases.first().name, "the default branch is pinned first")
+        assertTrue(options.heads.all { it.updated > 0 })
         assertEquals(setOf("alex", "engineering"), options.reviewers.map { it.id }.toSet())
         assertEquals("ff0000", options.labels.single().color)
+        val alex = options.reviewers.single { it.id == "alex" }
+        assertTrue(alex.person); assertEquals("https://avatars.githubusercontent.com/u/7", alex.avatarUrl)
+        assertTrue(options.assignees.all { it.person }); assertFalse(options.labels.single().person)
     }
     @Test fun `description uses the selected AI provider and returns editable text without a GitHub write`() {
         val (repo, _) = setup(); val api = Api(repo, runner)

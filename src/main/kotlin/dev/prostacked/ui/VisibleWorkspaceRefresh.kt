@@ -92,6 +92,27 @@ internal fun List<PullRequest>.withReadiness(latest: PullRequest) = map { row ->
         reviewDecision = latest.reviewDecision, onlyOptionalCheckIssues = latest.onlyOptionalCheckIssues)
 }
 
+/**
+ * Three-way merge of a list read that raced with local edits (another tab's poll, a created PR).
+ * Rows nobody touched since the read began take the fetched value; local edits, additions and removals win.
+ */
+internal fun <T, K> mergeFetched(expected: List<T>, current: List<T>, fetched: List<T>, key: (T) -> K): List<T> {
+    val before = expected.associateBy(key)
+    val now = current.associateBy(key)
+    val fetchedKeys = fetched.mapTo(mutableSetOf(), key)
+    val added = current.filter { key(it) !in before && key(it) !in fetchedKeys }
+    return added + fetched.mapNotNull { row ->
+        val k = key(row)
+        val local = now[k]
+        when {
+            k !in before -> local ?: row
+            local == null -> null
+            local != before[k] -> local
+            else -> row
+        }
+    }
+}
+
 /** Keep navigation changes made during a read, but discard results after a foreground update. */
 internal fun refreshedWorkspaceLists(
     expected: WorkspaceState, current: WorkspaceState,
@@ -101,14 +122,15 @@ internal fun refreshedWorkspaceLists(
     if (current.busy || current.offline) return current
     // A simultaneous inbox poll can replace the shared lists while the editor is reading checks.
     val listsChanged = current.pulls != expected.pulls || current.stacks != expected.stacks
-    if (listsChanged && review == null) return current
     if (current !== expected && current != expected.copy(selectedDiffPath = current.selectedDiffPath,
-            pulls = current.pulls, stacks = current.stacks)) return current
+            message = current.message, pulls = current.pulls, stacks = current.stacks)) return current
     if (listsChanged && review != null && current.pulls.any {
             it.number == review.pr.number && (it.headSha != review.pr.headSha || it.base != review.pr.base ||
                 (review.publishedBaseSha != null && it.baseSha != review.publishedBaseSha))
         }) return current
-    var next = if (listsChanged) current else current.copy(pulls = pulls, stacks = stacks)
+    var next = if (!listsChanged) current.copy(pulls = pulls, stacks = stacks)
+        else current.copy(pulls = mergeFetched(expected.pulls, current.pulls, pulls) { it.number },
+            stacks = mergeFetched(expected.stacks, current.stacks, stacks) { WorkspaceTarget.of(it) })
     val old = current.snapshot
     if (review != null && old != null && old.pr.number == review.pr.number && review != old) {
         val path = DiffFileNavigation(old.files, current.selectedDiffPath)

@@ -89,3 +89,41 @@ class OpenSettingsAction : ProStackedAction() {
         ShowSettingsUtil.getInstance().showSettingsDialog(e.project, dev.prostacked.settings.ProStackedConfigurable::class.java)
     }
 }
+
+/** Review navigation that works from the diff, the Summary tab or the tool window, with default shortcuts in plugin.xml. */
+abstract class ReviewNavigationAction : ProStackedAction() {
+    override fun update(e: AnActionEvent) { e.presentation.isEnabled = active(e)?.state?.snapshot?.files?.isNotEmpty() == true }
+}
+
+abstract class ReviewFileAction(private val delta: Int) : ReviewNavigationAction() {
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = active(e) ?: return
+        val snapshot = service.state.snapshot ?: return
+        val navigation = DiffFileNavigation(snapshot.files, service.state.selectedDiffPath)
+        val file = if (navigation.index < 0) (if (delta > 0) navigation.files.firstOrNull() else navigation.files.lastOrNull())
+            else navigation.adjacent(delta)
+        if (file == null) service.message(if (delta > 0) "This is the last changed file." else "This is the first changed file.")
+        else service.openDiff(file, focus = true)
+    }
+}
+
+abstract class ReviewCommentAction(private val delta: Int) : ReviewNavigationAction() {
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = active(e) ?: return
+        val state = service.state
+        val snapshot = state.snapshot ?: return
+        val stops = commentStops(snapshot, service.drafts())
+        val target = adjacentComment(snapshot, stops, state.selectedDiffPath, state.reviewCommentTarget, delta)
+        val file = target?.let { t -> snapshot.files.firstOrNull { it.path == t.path } }
+        if (target == null || file == null) service.message(when {
+            stops.isEmpty() -> "No unresolved comments or drafts in this pull request."
+            delta > 0 -> "No more comments after this one."
+            else -> "No comments before this one."
+        }) else service.openDiff(file, focus = true, target = target.copy(requestId = java.util.UUID.randomUUID().toString()))
+    }
+}
+
+class NextReviewFileAction : ReviewFileAction(1)
+class PreviousReviewFileAction : ReviewFileAction(-1)
+class NextReviewCommentAction : ReviewCommentAction(1)
+class PreviousReviewCommentAction : ReviewCommentAction(-1)

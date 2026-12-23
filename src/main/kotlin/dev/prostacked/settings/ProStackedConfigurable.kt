@@ -1,182 +1,102 @@
 package dev.prostacked.settings
 
+import com.intellij.ide.DataManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.options.SearchableConfigurable
-import com.intellij.openapi.ui.ComboBox
-import com.intellij.ui.JBIntSpinner
-import dev.prostacked.ProStackedBundle.message
-import com.intellij.ui.dsl.builder.*
+import com.intellij.openapi.options.ex.Settings
 import com.intellij.openapi.project.ProjectManager
-import com.intellij.ui.components.*
-import com.intellij.util.ui.JBUI
-import dev.prostacked.core.*
+import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.dsl.builder.*
+import dev.prostacked.core.ProcessRunner
+import java.awt.Component
 import java.nio.file.Path
-import java.time.Duration
-import javax.swing.*
+import javax.swing.JButton
+import javax.swing.JComponent
+import javax.swing.SwingUtilities
 
+/** Tools › ProStacked: command-line tools and a connection test. AI and review pages are children in the Settings tree. */
 class ProStackedConfigurable : SearchableConfigurable {
     private var panel: JComponent? = null
-    private val gh = executableField(); private val git = executableField()
-    private val aiSettings = AiProviderSettingsPanel()
-    private val projectInstructions = JBCheckBox(message("settings.include.project.instruction.files"))
-    private val homeInstructions = JBCheckBox(message("settings.include.home.folder.instruction.files"))
-    private val architecture = choice("Follow project conventions", "Layered", "Domain-driven", "Feature-based / vertical slices", "Clean / hexagonal", "Custom boundaries below")
-    private val boundaries = area()
-    private val scope = choice("New or worsened issues", "All issues in changed files")
-    private val correctness = JBCheckBox(message("settings.correctness.concurrency.and.data.integrity"))
-    private val security = JBCheckBox(message("settings.security.and.input.validation"))
-    private val tests = JBCheckBox(message("settings.tests.and.assertions"))
-    private val maintainability = JBCheckBox(message("settings.maintainability.cohesion.and.duplication"))
-    private val performance = JBCheckBox(message("settings.performance.and.resource.lifecycle"))
-    private val compatibility = JBCheckBox(message("settings.api.and.backward.compatibility"))
-    private val formatting = choice("Follow repository formatter and .editorconfig", "Prefer minimal formatting changes", "Use custom guidance below")
-    private val naming = JBTextField()
-    private val comments = choice("Explain intent and non-obvious decisions", "Follow project conventions", "Document public APIs", "Minimal comments; prefer clear names")
-    private val dependencies = choice("Follow project conventions", "Prefer standard library and explicit code", "Prefer established maintained libraries")
-    private val annotations = choice("Follow project conventions", "Prefer explicit code over annotations / code generation", "Prefer idiomatic framework annotations")
-    private val parameters = number(); private val methodLines = number(); private val fileLines = number()
-    private val nesting = number(); private val complexity = number(); private val lineWidth = number()
-    private val instructions = area()
-    private val connectionStatus = JBTextArea(4, 35).apply { isEditable = false; lineWrap = true; wrapStyleWord = true; isOpaque = false; isVisible = false }
+    private val gh = executableField()
+    private val git = executableField()
+    private val checking = JBLabel("Checking tools and GitHub sign-in…", AnimatedIcon.Default.INSTANCE, JBLabel.LEADING).apply { isVisible = false }
+    private val results = ConnectionResultsPanel()
     private var disposed = false
 
-    override fun getId() = "dev.prostacked.settings"
+    override fun getId() = ID
     override fun getDisplayName() = "ProStacked"
     override fun createComponent(): JComponent {
         disposed = false
-        return panel ?: JBTabbedPane().apply {
-            addTab(message("settings.tools.connection"), page {
-                row { comment(message("settings.all.settings.on.this.page")) }
-                row(message("settings.github.cli")) { cell(gh).align(AlignX.FILL) }
-                row(message("settings.git")) { cell(git).align(AlignX.FILL) }
-                row { comment(message("settings.manual.review.uses.git.and")) }
-                group(message("settings.optional.ai.provider")) {
-                    row { cell(aiSettings).align(AlignX.FILL) }
-                    row { comment(message("settings.ai.actions.send.code.to")) }
+        return panel ?: panel {
+            group("Command-Line Tools") {
+                row("GitHub CLI:") {
+                    cell(gh).align(AlignX.FILL)
+                        .comment("Leave blank to find <code>gh</code> on your PATH. Sign in with <code>gh auth login</code> in a terminal.")
                 }
-                row { button(message("settings.check.connection")) { checkConnection(it.source as JButton) } }
-                row { cell(connectionStatus).align(AlignX.FILL) }
-            })
-            addTab(message("settings.review.focus"), page {
-                row { comment(message("settings.review.preferences.apply.to.all")) }
-                row(message("settings.review.scope")) { cell(scope) }
-                group(message("settings.instruction.files")) {
-                    row { cell(projectInstructions) }
-                    row { cell(homeInstructions) }
-                    row { comment(message("settings.include.coding.guidance.from.agents")) }
+                row("Git:") {
+                    cell(git).align(AlignX.FILL).comment("Leave blank to find <code>git</code> on your PATH.")
                 }
-                group(message("settings.focus.areas")) {
-                    listOf(correctness, security, tests, maintainability, performance, compatibility).forEach { box -> row { cell(box) } }
+                row {
+                    button("Test Connection") { test(it.source as JButton) }
+                    cell(checking)
                 }
-                group(message("settings.architecture")) {
-                    row(message("settings.style")) { cell(architecture) }
-                    row { scrollCell(boundaries).align(AlignX.FILL).label(message("settings.module.layer.boundaries"), LabelPosition.TOP)
-                        .comment(message("settings.describe.allowed.dependency.directions.domains")) }
+                row { cell(results).align(AlignX.FILL) }
+            }
+            group("More Settings") {
+                row {
+                    link("AI Provider") { open(it.source as Component, AiProviderConfigurable.ID) }
+                        .comment("Copilot, Codex, Claude Code or Gemini CLI, model and request limits. AI is off until you choose a provider.")
                 }
-            })
-            addTab(message("settings.conventions.limits"), page {
-                row(message("settings.formatting")) { cell(formatting) }
-                row(message("settings.naming.conventions")) { cell(naming).align(AlignX.FILL) }
-                row(message("settings.comments")) { cell(comments) }
-                row(message("settings.dependencies")) { cell(dependencies) }
-                row(message("settings.annotations.generated.code")) { cell(annotations) }
-                group(message("settings.limits")) {
-                    row { comment(message("settings.advisory.starting.limits.not.codescene")) }
-                    row(message("settings.maximum.parameters.per.function")) { cell(parameters) }
-                    row(message("settings.maximum.lines.per.function")) { cell(methodLines) }
-                    row(message("settings.maximum.lines.per.file")) { cell(fileLines) }
-                    row(message("settings.maximum.nesting.depth")) { cell(nesting) }
-                    row(message("settings.maximum.cyclomatic.complexity")) { cell(complexity) }
-                    row(message("settings.preferred.line.width")) { cell(lineWidth) }
+                row {
+                    link("AI Review") { open(it.source as Component, AiReviewConfigurable.ID) }
+                        .comment("What AI reviews report and which guidance files they read.")
                 }
-                row { scrollCell(instructions).align(AlignX.FILL).label(message("settings.additional.review.guidance"), LabelPosition.TOP)
-                    .comment(message("settings.the.reviewer.must.explain.impact")) }
-            })
-            panel = this
-            reset()
-        }
+                row {
+                    link("Code Conventions") { open(it.source as Component, CodeConventionsConfigurable.ID) }
+                        .comment("Style preferences and advisory size limits for AI reviews and fixes.")
+                }
+            }
+            row { comment("These settings apply to all projects. Tool paths are stored only on this computer; no access tokens are stored.") }
+        }.also { panel = it; reset() }
     }
-    private fun tools() = aiSettings.settings().copy(ghPath = gh.text.trim(), gitPath = git.text.trim())
-    private fun preferences() = ReviewPreferences(architecture.selected(), boundaries.text, scope.selected(),
-        correctness.isSelected, security.isSelected, tests.isSelected, maintainability.isSelected, performance.isSelected, compatibility.isSelected,
-        formatting.selected(), naming.text, comments.selected(), dependencies.selected(), annotations.selected(),
-        parameters.int(), methodLines.int(), fileLines.int(), nesting.int(), complexity.int(), lineWidth.int(), instructions.text,
-        projectInstructions.isSelected, homeInstructions.isSelected)
-    override fun isModified() = panel != null && runCatching { tools() != ProStackedToolSettings.get().state || preferences() != ProStackedReviewSettings.get().state }.getOrDefault(true)
+
+    override fun isModified() = panel != null && ProStackedToolSettings.get().state.let { it.ghPath != gh.text.trim() || it.gitPath != git.text.trim() }
     override fun apply() {
+        val next = ProStackedToolSettings.get().state.copy(ghPath = gh.text.trim(), gitPath = git.text.trim())
         try {
-            val toolState = tools(); val reviewState = preferences()
-            toolState.copilot.validate(); toolState.codex.validate(); reviewState.validate()
-            val runner = ProcessRunner { toolState.overrides() }
-            toolState.overrides().keys.filter { it in setOf("gh", "git", toolState.provider.executable) }.forEach(runner::executable)
-            ProStackedToolSettings.get().loadState(toolState)
-            ProStackedReviewSettings.get().loadState(reviewState)
-        } catch (e: Exception) { throw ConfigurationException(e.message ?: "Invalid ProStacked settings") }
+            val runner = ProcessRunner { next.overrides() }
+            next.overrides().keys.filter { it == "gh" || it == "git" }.forEach(runner::executable)
+        } catch (e: Exception) { throw ConfigurationException(e.message ?: "Invalid tool path") }
+        ProStackedToolSettings.get().loadState(next)
     }
     override fun reset() {
-        val t = ProStackedToolSettings.get().state
-        gh.text = t.ghPath; git.text = t.gitPath; aiSettings.load(t)
-        val r = ProStackedReviewSettings.get().state
-        architecture.selectedItem = r.architecture; boundaries.text = r.boundaries; scope.selectedItem = r.scope
-        correctness.isSelected = r.correctness; security.isSelected = r.security; tests.isSelected = r.tests
-        maintainability.isSelected = r.maintainability; performance.isSelected = r.performance; compatibility.isSelected = r.compatibility
-        formatting.selectedItem = r.formatting; naming.text = r.naming; comments.selectedItem = r.comments
-        dependencies.selectedItem = r.dependencies; annotations.selectedItem = r.annotations
-        parameters.number = r.maxParameters; methodLines.number = r.maxMethodLines; fileLines.number = r.maxFileLines
-        nesting.number = r.maxNesting; complexity.number = r.maxComplexity; lineWidth.number = r.lineWidth; instructions.text = r.customInstructions
-        projectInstructions.isSelected = r.includeProjectInstructions; homeInstructions.isSelected = r.includeHomeInstructions
+        val state = ProStackedToolSettings.get().state
+        gh.text = state.ghPath; git.text = state.gitPath
     }
-    private fun checkConnection(button: JButton) {
-        val state = tools()
+
+    private fun test(button: JButton) {
+        val state = ProStackedToolSettings.get().state.copy(ghPath = gh.text.trim(), gitPath = git.text.trim())
         val project = ProjectManager.getInstance().openProjects.firstOrNull { !it.isDisposed }
         val root = Path.of(project?.basePath ?: System.getProperty("user.home"))
-        button.isEnabled = false; connectionStatus.isVisible = true; connectionStatus.text = "Checking installed tools and GitHub sign-in…"
-        button.icon = com.intellij.ui.AnimatedIcon.Default.INSTANCE
-        button.disabledIcon = button.icon
+        button.isEnabled = false; checking.isVisible = true; results.show(emptyList())
         ApplicationManager.getApplication().executeOnPooledThread {
-            val runner = ProcessRunner { state.overrides() }
-            fun checkTool(label: String, vararg args: String): Pair<Boolean, String> {
-                val result = runCatching { runner.run(root, args.toList(), timeout = Duration.ofSeconds(20)) }.getOrNull()
-                val ready = result?.code == 0
-                val detail = when {
-                    ready && label == "Stacks" -> "available"
-                    ready -> result.stdout.lineSequence().firstOrNull().orEmpty().take(150)
-                    label == "GitHub account" -> "run gh auth login"
-                    label == "Repository" -> "check repository access and the GitHub remote"
-                    label == "Stacks" -> "install with gh extension install github/gh-stack"
-                    else -> "check installation and executable path"
-                }
-                return ready to "$label: $detail"
-            }
-            val required = listOf(checkTool("Git", "git", "--version"), checkTool("GitHub CLI", "gh", "--version"),
-                checkTool("GitHub account", "gh", "api", "user", "--jq", ".login")) +
-                if (project == null) emptyList() else listOf(checkTool("Repository", "gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"))
-            val summary = if (required.all { it.first }) "Manual review ready" else "Manual review needs setup"
-            val manual = (listOf(summary) + required.map { it.second }).joinToString("\n")
+            val found = checkConnection(ProcessRunner { state.overrides() }, root, project != null, state.provider)
             SwingUtilities.invokeLater {
-                if (!disposed && project?.isDisposed != true) connectionStatus.text = "$manual\nChecking optional tools…"
-            }
-            val stacks = checkTool("Stacks", "gh", "stack", "--help").second
-            val ai = checkTool(state.provider.label, state.provider.executable, "--version").second
-            SwingUtilities.invokeLater {
-                if (!disposed && project?.isDisposed != true) {
-                    connectionStatus.text = "$manual\nOptional capabilities\n$stacks\n$ai\nModel access is checked when you run an AI action."
-                    button.isEnabled = true
-                    button.icon = null; button.disabledIcon = null
-                }
+                if (disposed) return@invokeLater
+                checking.isVisible = false; button.isEnabled = true
+                results.show(found)
             }
         }
     }
+
+    private fun open(source: Component, id: String) {
+        val settings = Settings.KEY.getData(DataManager.getInstance().getDataContext(source)) ?: return
+        settings.find(id)?.let(settings::select)
+    }
+
     override fun disposeUIResources() { disposed = true; panel = null }
 
-    private fun page(content: Panel.() -> Unit) = JBScrollPane(panel(content).withBorder(JBUI.Borders.empty(10, 16)))
-        .apply { border = JBUI.Borders.empty(); horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER }
-    companion object {
-        private fun number() = JBIntSpinner(0, 0, 10000)
-        private fun choice(vararg values: String) = ComboBox(values)
-        private fun area() = JBTextArea(4, 35).apply { lineWrap = true; wrapStyleWord = true }
-        private fun JBIntSpinner.int(): Int { commitEdit(); return number }
-        private fun JComboBox<String>.selected() = selectedItem as String
-    }
+    companion object { const val ID = "dev.prostacked.settings" }
 }

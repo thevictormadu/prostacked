@@ -11,7 +11,7 @@ internal fun aiFailureFeedback(provider: AiProvider, detail: String): AiFailureF
         badPath -> "Check the ${provider.label} CLI executable path"
         else -> "${provider.label} AI request failed"
     }, when {
-        missing -> "Install ${provider.label} CLI, run ${provider.executable} login, then select its executable in ProStacked settings.\n\n$detail"
+        missing -> "Install ${provider.label} CLI, run ${provider.login}, then select its executable in ProStacked settings.\n\n$detail"
         badPath -> "Choose a valid executable in Settings > Tools > ProStacked.\n\n$detail"
         else -> detail
     }, missing)

@@ -14,7 +14,7 @@ class AiFailureFeedbackTest {
         for (provider in AiProvider.entries) {
             val missing = aiFailureFeedback(provider, "${provider.executable} was not found. Install it.")
             assertTrue(missing.install)
-            assertContains(missing.detail, "${provider.executable} login")
+            assertContains(missing.detail, "run ${provider.login}")
             val model = aiFailureFeedback(provider, "Model sample not found for your account")
             assertFalse(model.install); assertContains(model.detail, "Model sample not found")
             assertContains(model.title, provider.label)

@@ -20,6 +20,18 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
     fun branches(): List<String> = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").lines().filter { it.isNotBlank() }
     fun remotes(): List<String> = git("remote").lines().filter { it.isNotBlank() }
     fun commonDir(): Path = root.resolve(git("rev-parse", "--git-common-dir")).normalize().toAbsolutePath()
+    fun gitDir(): Path = root.resolve(git("rev-parse", "--git-dir")).normalize().toAbsolutePath()
+    fun activity(): Map<String, Long> = runCatching { reflogActivity(commonDir(), gitDir()) }.getOrDefault(emptyMap())
+    /** Local branches, plus [remote]'s remote-tracking branches when given, each with its latest activity. */
+    fun branchRefs(remote: String? = null): List<BranchRef> = parseBranchRefs(
+        git(*(listOf("for-each-ref", "--format=$BRANCH_REF_FORMAT", "refs/heads") + listOfNotNull(remote?.let { "refs/remotes/$it" })).toTypedArray()),
+        remote, activity())
+    /** Creates local branches tracking [remote] for names that exist only there; returns the names created. */
+    fun trackRemoteBranches(names: List<String>, remote: String): List<String> {
+        val local = branches().toSet()
+        return names.distinct().filter { it !in local && runner.run(root, listOf("git", "rev-parse", "--verify", "--quiet", "refs/remotes/$remote/$it")).code == 0 }
+            .onEach { git("branch", "--track", it, "$remote/$it") }
+    }
     fun <T> exclusive(block: () -> T): T = FileChannel.open(commonDir().resolve("prostacked-operation.lock"),
         StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
         val lock = try { channel.tryLock() } catch (_: java.nio.channels.OverlappingFileLockException) { null }

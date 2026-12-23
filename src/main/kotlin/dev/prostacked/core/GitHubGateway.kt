@@ -16,7 +16,19 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
         val args = mutableListOf("gh", "api", "--hostname", "github.com", "-X", method, endpoint,
             "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10")
         if (body != null) args.addAll(listOf("--input", "-"))
-        val result = runner.run(root, args, body?.let(json::toJson)).checked("GitHub $method ${endpoint.substringBefore('?')}")
+        // Headers give rate-limit state; GET responses are revalidated with their ETag, and a 304 costs no quota.
+        args.add("-i")
+        val cacheKey = endpoint.takeIf { method == "GET" }
+        val cached = cacheKey?.let(GitHubRateLimits.responses::get)
+        if (cached != null) args.addAll(listOf("-H", "If-None-Match: ${cached.etag}"))
+        val raw = runner.run(root, args, body?.let(json::toJson))
+        val response = parseGhResponse(raw.stdout)
+        GitHubRateLimits.record(response.headers)
+        val result = if (response.status == 304 && cached != null) cached.body
+        else raw.copy(stdout = response.body).checked("GitHub $method ${endpoint.substringBefore('?')}").also { text ->
+            val etag = response.headers["etag"]
+            if (cacheKey != null && etag != null) GitHubRateLimits.responses.put(cacheKey, etag, text)
+        }
         return if (result.isBlank()) JsonObject() else JsonParser.parseString(result)
     }
     fun pages(endpoint: String, collection: String? = null): List<JsonObject> {
@@ -157,7 +169,13 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     }
     open fun reviewComments(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/comments").map(::comment)
     open fun conversation(repo: Repository, number: Int) = pages("repos/${repo.slug}/issues/$number/comments").map(::comment)
-    fun activity(repo: Repository, number: Int) = PullRequestTimeline.parse(pages("repos/${repo.slug}/issues/$number/timeline"))
+    fun activity(repo: Repository, number: Int): List<PullRequestActivity> {
+        val events = pages("repos/${repo.slug}/issues/$number/timeline")
+        // Timeline commits carry only the git author; the PR commits endpoint has the linked GitHub user.
+        val commitUsers = if (events.none { it.str("event") == "committed" }) emptyMap() else
+            runCatching { pages("repos/${repo.slug}/pulls/$number/commits").associate { it.str("sha") to it.child("author") } }.getOrDefault(emptyMap())
+        return PullRequestTimeline.parse(events, commitUsers)
+    }
     open fun reviews(repo: Repository, number: Int) = pages("repos/${repo.slug}/pulls/$number/reviews")
     private val commentFields = "nodes { databaseId id author { login avatarUrl(size: 48) } body url createdAt viewerCanUpdate viewerCanDelete pullRequestReview { state } } pageInfo { hasNextPage endCursor }"
     fun threads(repo: Repository, number: Int): List<ReviewThread> {
@@ -231,8 +249,22 @@ open class GitHubGateway(val root: Path, val runner: ProcessRunner) {
     }
     fun createPull(repo: Repository, head: String, base: String, title: String, body: String, draft: Boolean) =
         pr(api("repos/${repo.slug}/pulls", "POST", objectOf("head" to head, "base" to base, "title" to title, "body" to body, "draft" to draft)).obj())
-    fun branches(repo: Repository): List<String> =
-        pages("repos/${repo.slug}/branches").map { it.str("name") }.sorted()
+    /** Remote branches, most recently committed first with the default branch pinned; name order if GraphQL is unavailable. */
+    fun branches(repo: Repository): RemoteBranches = runCatching {
+        val refs = mutableListOf<BranchRef>(); var cursor: String? = null; var default = ""; var page = 0
+        do {
+            val query = "query(\$owner:String!,\$name:String!,\$cursor:String){repository(owner:\$owner,name:\$name){defaultBranchRef{name} refs(refPrefix:\"refs/heads/\",first:100,after:\$cursor,orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name target{...on Commit{committedDate}}}pageInfo{hasNextPage endCursor}}}}"
+            val repository = graphql(query, objectOf("owner" to repo.owner, "name" to repo.name, "cursor" to cursor)).child("repository")
+            default = repository.child("defaultBranchRef").str("name")
+            val c = repository.child("refs")
+            c.items("nodes").forEach { node ->
+                val time = runCatching { java.time.Instant.parse(node.child("target").str("committedDate")).epochSecond }.getOrDefault(0)
+                refs.add(BranchRef(node.str("name"), "refs/heads/${node.str("name")}", false, time))
+            }
+            cursor = c.child("pageInfo").str("endCursor").takeIf { c.child("pageInfo").bool("hasNextPage") }
+        } while (cursor != null && ++page < 20)
+        RemoteBranches(refs.byRecency().pinned(default) { it.name }, default.ifEmpty { null })
+    }.getOrElse { RemoteBranches(pages("repos/${repo.slug}/branches").map { BranchRef(it.str("name"), "refs/heads/${it.str("name")}", false) }.sortedBy { it.name }, null) }
     fun changePullBase(repo: Repository, number: Int, base: String) =
         api("repos/${repo.slug}/pulls/$number", "PATCH", objectOf("base" to base))
     fun updatePull(repo: Repository, number: Int, title: String, body: String, base: String) =

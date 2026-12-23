@@ -46,6 +46,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     private var navigatedRequest: String? = null
     private var shownThreads: List<ReviewThread>? = null
     private var shownAiComments = emptySet<Long>()
+    private var shownAiEnabled = true
     private val gutters = mutableMapOf<Editor, Pair<CommentTarget, RangeHighlighter>>()
     private var disposed = false
     private fun editor(side: DiffSide): Editor? = when (viewer) {
@@ -95,9 +96,9 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         val published = snapshot.threads.filter { it.path == review.file.path && !it.outdated && it.line != null }
         val allDrafts = service.drafts()
         val knownAiComments = published.flatMap { it.comments }.filter { hasKnownAiOrigin(it, allDrafts) }.map { it.id }.toSet()
-        if (shownThreads != published || shownAiComments != knownAiComments) {
+        if (shownThreads != published || shownAiComments != knownAiComments || shownAiEnabled != service.state.aiEnabled) {
             threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); threadPanels.clear(); shownThreads = published
-            shownAiComments = knownAiComments
+            shownAiComments = knownAiComments; shownAiEnabled = service.state.aiEnabled
             published.forEach { thread ->
                 val anchor = LineAnchor(snapshot.pr.headSha, thread.path, thread.side, thread.startLine ?: thread.line!!, thread.line!!)
                 val body = PublishedReviewThreadCard(thread, anchor, { source(anchor) },
@@ -108,7 +109,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     }, analyze = { if (active()) service.analyze(listOf(thread)) },
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
                     generateReply = { if (active()) service.generateReply(thread) },
-                    prOpen = snapshot.pr.state == "open",
+                    prOpen = snapshot.pr.state == "open", aiEnabled = service.state.aiEnabled,
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
                     commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
                         val pr = snapshot.pr

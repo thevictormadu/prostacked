@@ -39,14 +39,14 @@ internal data class AiActionOptions(
 
 internal class AiActionDialog(
     private val project: Project, private val root: Path, private val runner: ProcessRunner, private val demo: Boolean, pr: Int,
-    private val action: AiAction, private val threads: List<ReviewThread>,
+    private val action: AiAction, private val threads: List<ReviewThread>, initialProvider: AiProvider,
     initialInstructions: String = "", initialFiles: List<String> = emptyList(), initialStrictScope: Boolean = false,
 ) : DialogWrapper(project) {
     private val tools = ProStackedToolSettings.get().state
-    private var provider = tools.provider
+    private var provider = initialProvider
         private set
     private val models = AiProvider.entries.associateWith {
-        ReviewModelPicker(it, runner, discoverEnabled = !demo).apply { text = if (it == AiProvider.CODEX) tools.codex.model else tools.copilot.model }
+        ReviewModelPicker(it, runner, discoverEnabled = !demo).apply { text = tools.options(it).model }
     }
     fun selection() = AiActionOptions(provider, models.getValue(provider).text, instructions,
         files.toList(), action == AiAction.REVIEW && strictScope)
@@ -99,7 +99,7 @@ internal class AiActionDialog(
     }
     private fun openSettings() {
         com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project,
-            dev.prostacked.settings.ProStackedConfigurable::class.java)
+            dev.prostacked.settings.AiProviderConfigurable::class.java)
         checkAgain()
     }
     private fun updateAvailability() {
@@ -156,7 +156,7 @@ internal class AiActionDialog(
             else -> "Options · context included" + if (strictScope) " · strict mode" else ""
         }
     }
-    private fun providerName(value: AiProvider) = if (value == AiProvider.COPILOT) "GitHub Copilot" else "Codex"
+    private fun providerName(value: AiProvider) = if (value == AiProvider.COPILOT) "GitHub Copilot" else value.label
     private fun selectProvider(value: AiProvider) {
         controls.remove(models.getValue(provider))
         provider = value

@@ -300,6 +300,30 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         else service.message("No Git repository found. Open or initialize a Git repository, then refresh ProStacked.")
     }
 
+    /** First-run guidance in the empty inbox, with a fix for each missing prerequisite and a retry. */
+    private fun showSetup(issue: dev.prostacked.core.SetupIssue) {
+        val link = com.intellij.ui.SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES
+        prList.emptyText.clear()
+        prList.emptyText.appendLine(issue.title, com.intellij.ui.SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES, null)
+        prList.emptyText.appendLine(issue.detail, com.intellij.ui.SimpleTextAttributes.GRAYED_ATTRIBUTES, null)
+        when (issue) {
+            dev.prostacked.core.SetupIssue.GH_MISSING -> {
+                prList.emptyText.appendLine("Install GitHub CLI", link) { com.intellij.ide.BrowserUtil.browse("https://cli.github.com") }
+                prList.emptyText.appendLine("Set its path in Settings", link) {
+                    com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(service.project, dev.prostacked.settings.ProStackedConfigurable::class.java)
+                }
+            }
+            dev.prostacked.core.SetupIssue.SIGNED_OUT -> prList.emptyText.appendLine("Sign in with gh auth login…", link) {
+                runCatching { SetupTerminal.signIn(service.project, projectRoot() ?: Path.of(System.getProperty("user.home")), service.runner, ::refreshNow) }
+                    .onFailure { service.message(it.message ?: "Could not open the terminal. Run gh auth login, then refresh.") }
+            }
+            dev.prostacked.core.SetupIssue.NOT_GITHUB -> prList.emptyText.appendLine("How to add a GitHub remote", link) {
+                com.intellij.ide.BrowserUtil.browse("https://docs.github.com/en/get-started/getting-started-with-git/managing-remote-repositories")
+            }
+        }
+        prList.emptyText.appendLine("Retry", link) { refreshNow() }
+    }
+
     fun refreshNow() {
         val active = service.tabs?.active() ?: service
         active.clearPickerCaches()
@@ -382,8 +406,8 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             setMinimumSize(JBUI.size(240, 0))
         }
 
-    private fun checkedOption(text: String, selected: Boolean, enabled: Boolean = true, apply: (Boolean) -> Unit) =
-        object : DumbAwareAction(text, null, if (selected) AllIcons.Actions.Checked else null) {
+    private fun checkedOption(text: String, selected: Boolean, enabled: Boolean = true, icon: Icon? = null, apply: (Boolean) -> Unit) =
+        object : DumbAwareAction(text, null, icon ?: if (selected) AllIcons.Actions.Checked else null) {
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
             override fun actionPerformed(e: AnActionEvent) = apply(!selected)
             override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled }
@@ -391,23 +415,26 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
 
     private fun filterPopup(name: String, anchor: JComponent): ListPopup {
         val group = DefaultActionGroup()
-        fun option(text: String, selected: Boolean, apply: () -> PullRequestFilter) {
-            group.add(checkedOption(text, selected) { applyFilters(apply()) })
+        fun option(text: String, selected: Boolean, icon: Icon? = null, apply: () -> PullRequestFilter) {
+            group.add(checkedOption(text, selected, icon = icon) { applyFilters(apply()) })
         }
+        // The anchor is showing, so avatars not yet cached repaint once loaded; most are already cached by the list.
+        fun avatar(login: String, selected: Boolean) = checkedAvatar(selected, githubAvatar(login, service.avatarUrl(login), anchor))
         when (name) {
             "State" -> PullRequestState.entries.forEach { value -> option(value.label, filters.state == value) { filters.copy(state = value) } }
             "Review" -> PullRequestReview.entries.forEach { value -> option(value.label, filters.review == value) { filters.copy(review = value) } }
             "Sort" -> PullRequestSort.entries.forEach { value -> option(value.label, filters.sort == value) { filters.copy(sort = value) } }
             "Author" -> {
-                option("Any author", filters.author == null) { filters.copy(author = null) }
+                option("Any author", filters.author == null, checkedAvatar(filters.author == null, null)) { filters.copy(author = null) }
                 if (service.state.account.isNotBlank()) {
-                    option("Me (${service.state.account})", filters.author == service.state.account) { filters.copy(author = service.state.account) }
+                    val me = service.state.account
+                    option("Me ($me)", filters.author == me, avatar(me, filters.author == me)) { filters.copy(author = me) }
                 }
                 group.addSeparator()
                 val values = service.state.pulls.map { it.author }
                     .filter(String::isNotBlank).distinct().sortedBy(String::lowercase)
                 values.filter { it != service.state.account }.forEach { value ->
-                    option(value, filters.author == value) { filters.copy(author = value) }
+                    option(value, filters.author == value, avatar(value, filters.author == value)) { filters.copy(author = value) }
                 }
                 if (values.isEmpty()) group.add(object : DumbAwareAction("No ${name.lowercase()}s in loaded PRs") {
                     override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -484,6 +511,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         }
         when {
             state.busy -> prList.emptyText.text = dev.prostacked.ProStackedBundle.message("empty.prs.loading")
+            state.setup != null -> showSetup(state.setup)
             state.repository == null -> prList.emptyText.setText(if (state.message.startsWith("No Git repository")) dev.prostacked.ProStackedBundle.message("empty.prs.noGit") else dev.prostacked.ProStackedBundle.message("empty.prs.notLoaded"))
                 .withAction(prList, dev.prostacked.ProStackedBundle.message("empty.refresh"), "ProStacked.Refresh")
             state.pulls.isEmpty() -> prList.emptyText.setText(dev.prostacked.ProStackedBundle.message("empty.prs.none"))

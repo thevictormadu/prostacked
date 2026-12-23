@@ -58,7 +58,7 @@ class AiCliTest {
         assertEquals(detail, readableAiError(json.toJson(objectOf("error" to objectOf("message" to detail)))))
     }
     @Test fun `both providers use their own CLI model and read-only review commands`() {
-        for (provider in AiProvider.entries) {
+        for (provider in listOf(AiProvider.COPILOT, AiProvider.CODEX)) {
             val images = listOf("first.png", "second.jpg").map { ReviewAttachment(root.resolve(it), it, null) }
             var called = false
             val runner = object : ProcessRunner() {
@@ -130,5 +130,81 @@ class AiCliTest {
                 CommandResult(1, "", "Authentication failed: please run codex login")
         }
         assertContains(assertFails { AiCli(AiProvider.CODEX, runner, root, CopilotOptions(), null).call("review", Cancellation()) {} }.message.orEmpty(), "please run codex login")
+    }
+
+    @Test fun `Claude reviews run in print mode with read-only tools and read the final result event`() {
+        val image = ReviewAttachment(root.resolve("refs/screen.png"), "screen.png", null)
+        var sent = emptyList<String>(); var prompt = ""
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                sent = arguments; prompt = input.orEmpty()
+                return CommandResult(0, listOf(
+                    """{"type":"system","subtype":"init"}""",
+                    """{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}""",
+                    """{"type":"result","subtype":"success","is_error":false,"result":"Here is the review:\n```json\n{\"findings\":[]}\n```"}"""
+                ).joinToString("\n"), "")
+            }
+        }
+        val result = AiCli(AiProvider.CLAUDE, runner, root, CopilotOptions(model = "sonnet"), listOf(image))
+            .call("Review these changes", Cancellation()) {}
+        assertTrue(result.getAsJsonArray("findings").isEmpty)
+        val arguments = sent
+        assertEquals(listOf("claude", "-p"), arguments.take(2))
+        assertEquals("stream-json", arguments[arguments.indexOf("--output-format") + 1])
+        assertEquals("dontAsk", arguments[arguments.indexOf("--permission-mode") + 1])
+        assertContains(arguments, "--safe-mode"); assertContains(arguments, "--strict-mcp-config")
+        assertEquals("Read,Grep,Glob,Bash", arguments[arguments.indexOf("--tools") + 1])
+        assertContains(arguments, "Bash(git diff *)"); assertFalse(arguments.any { it.startsWith("Bash(git push") || it == "Bash" })
+        assertEquals(root.resolve("refs").toString(), arguments[arguments.indexOf("--add-dir") + 1])
+        assertEquals("sonnet", arguments[arguments.indexOf("--model") + 1])
+        assertContains(prompt, "Attached file: ${image.path}")
+    }
+    @Test fun `Claude assessments get no tools and Claude errors are readable`() {
+        assertEquals("", claudePrintArguments(emptyList(), emptyList()).let { it[it.indexOf("--tools") + 1] })
+        assertFalse("--allowed-tools" in claudePrintArguments(emptyList(), emptyList()))
+        val message = assertFailsWith<IllegalStateException> {
+            parseAiResult("""{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Invalid API key"]}""", AiProvider.CLAUDE)
+        }.message.orEmpty()
+        assertContains(message, "Claude Code"); assertContains(message, "Invalid API key")
+        assertEquals("Inspecting context…", aiProgressDescription(com.google.gson.JsonParser.parseString(
+            """{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}""").asJsonObject))
+    }
+    @Test fun `Gemini reviews run read-only in plan mode and join the streamed answer after the last tool call`() {
+        val image = ReviewAttachment(root.resolve("refs/screen.png"), "screen.png", null)
+        var sent = emptyList<String>(); var prompt = ""
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                sent = arguments; prompt = input.orEmpty()
+                return CommandResult(0, listOf(
+                    """{"type":"init","session_id":"s","model":"pro"}""",
+                    """{"type":"message","role":"user","content":"Review"}""",
+                    """{"type":"message","role":"assistant","content":"Let me look.","delta":true}""",
+                    """{"type":"tool_use","tool_name":"read_file","tool_id":"1"}""",
+                    """{"type":"tool_result","tool_id":"1","status":"success"}""",
+                    """{"type":"error","severity":"warning","message":"Loop detection is approaching its limit"}""",
+                    """{"type":"message","role":"assistant","content":"```json\n{\"findings\":","delta":true}""",
+                    """{"type":"message","role":"assistant","content":"[]}\n```","delta":true}""",
+                    """{"type":"result","status":"success","stats":{}}"""
+                ).joinToString("\n"), "")
+            }
+        }
+        val result = AiCli(AiProvider.GEMINI, runner, root, CopilotOptions(model = "pro"), listOf(image))
+            .call("Review these changes", Cancellation()) {}
+        assertTrue(result.getAsJsonArray("findings").isEmpty)
+        assertEquals("gemini", sent.first())
+        assertEquals("plan", sent[sent.indexOf("--approval-mode") + 1])
+        assertEquals("stream-json", sent[sent.indexOf("--output-format") + 1])
+        assertEquals("", sent[sent.indexOf("--prompt") + 1])
+        assertEquals(root.resolve("refs").toString(), sent[sent.indexOf("--include-directories") + 1])
+        assertEquals("pro", sent[sent.indexOf("--model") + 1])
+        assertFalse("--yolo" in sent)
+        assertContains(prompt, "Attached file: ${image.path}")
+    }
+    @Test fun `Gemini error results are readable`() {
+        val message = assertFailsWith<IllegalStateException> {
+            parseAiResult("""{"type":"result","status":"error","error":{"type":"Error","message":"[API Error: API key not valid.]"}}""", AiProvider.GEMINI)
+        }.message.orEmpty()
+        assertContains(message, "Gemini CLI"); assertContains(message, "API key not valid")
+        assertEquals("Inspecting context…", aiProgressDescription(com.google.gson.JsonParser.parseString("""{"type":"tool_use"}""").asJsonObject))
     }
 }

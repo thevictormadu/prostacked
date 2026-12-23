@@ -5,6 +5,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.notification.NotificationGroupManager
@@ -24,6 +25,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.swing.SwingUtilities
 
 internal data class SuggestionKey(val commentId: Long, val index: Int)
+
+private const val AI_OFFERED = "prostacked.ai.offered"
+internal const val AI_OFF = "Choose an AI provider in Settings → Tools → ProStacked → AI Provider to turn on AI features."
 
 internal data class WorkspaceState(
     val repository: Repository? = null, val account: String = "", val pulls: List<PullRequest> = emptyList(),
@@ -46,6 +50,9 @@ internal data class WorkspaceState(
     val pausedConflict: ResolutionPlan? = null,
     val stackDetails: StackDetails? = null, val stackDetailsError: String? = null,
     val operationLabel: String? = null, val operationKind: OperationKind? = null, val stackFeedback: StackOperationFeedback? = null,
+    val setup: SetupIssue? = null,
+    /** False until a provider is chosen in settings; AI actions are hidden while off. */
+    val aiEnabled: Boolean = false,
 )
 
 @Service(Service.Level.PROJECT)
@@ -68,7 +75,12 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listeners = CopyOnWriteArrayList<(WorkspaceState) -> Unit>()
     private var cancellation = Cancellation()
-    @Volatile var state: WorkspaceState = home?.state?.tabInitialState() ?: WorkspaceState(); private set
+    @Volatile var state: WorkspaceState = (home?.state?.tabInitialState() ?: WorkspaceState()).copy(aiEnabled = aiProvider() != null); private set
+    private val aiSettings = com.intellij.openapi.application.ApplicationManager.getApplication().messageBus.connect().apply {
+        subscribe(dev.prostacked.settings.AiSettingsListener.TOPIC, dev.prostacked.settings.AiSettingsListener {
+            change { it.copy(aiEnabled = aiProvider() != null) }
+        })
+    }
     val dataDir: Path = Path.of(PathManager.getSystemPath(), "prostacked", if (demo) "demo" else "live")
     private val cache: WorkspaceCache = home?.cache ?: WorkspaceCache(dataDir.resolve("workspaces"))
     val reviewActions by lazy { WorkspaceActions(this) }
@@ -119,8 +131,8 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
     private fun aiRunner(repo: Repository, selection: AiActionOptions? = null): CopilotRunner {
         val tools = dev.prostacked.settings.ProStackedToolSettings.get().state
-        val provider = selection?.provider ?: tools.provider
-        val options = if (provider == AiProvider.CODEX) tools.codex else tools.copilot
+        val provider = selection?.provider ?: aiProvider() ?: error(AI_OFF)
+        val options = tools.options(provider)
         return CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
             dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
             options.copy(model = selection?.model ?: options.model), provider = provider,
@@ -147,6 +159,15 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         listeners.forEach { it(state) }
     }
     @Volatile private var stackTerminal: StackOperationTerminal? = null
+    /** A GitHub avatar URL already seen for [login] in loaded PRs, comments or reviews. */
+    fun avatarUrl(login: String): String? = state.let { s ->
+        s.pulls.firstOrNull { it.author.equals(login, true) && it.avatarUrl != null }?.avatarUrl
+            ?: s.snapshot?.let { snap ->
+                (snap.conversation + snap.threads.flatMap { it.comments }).firstOrNull { it.author.equals(login, true) && it.avatarUrl != null }?.avatarUrl
+                    ?: snap.reviewerStatuses?.firstOrNull { it.author.equals(login, true) && it.avatarUrl != null }?.avatarUrl
+                    ?: snap.pr.avatarUrl.takeIf { snap.pr.author.equals(login, true) }
+            }
+    }
     fun message(text: String) {
         stackTerminal?.append(text)
         change { it.copy(message = text) }
@@ -161,6 +182,33 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             notify("AI context attached", detail, NotificationType.INFORMATION)
         }
     }
+    /** The provider chosen in settings; null means AI is off. The demo always has AI so its features can be shown. */
+    fun aiProvider(): AiProvider? = dev.prostacked.settings.ProStackedToolSettings.get().state.provider ?: AiProvider.COPILOT.takeIf { demo }
+
+    /** Returns the provider, or explains how to turn AI on when it is off. */
+    fun requireAi(): AiProvider? = aiProvider() ?: null.also {
+        notify("AI features are off", "$AI_OFF Nothing was sent to an AI provider.", NotificationType.INFORMATION, "Turn On AI") {
+            com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.AiProviderConfigurable::class.java)
+        }
+    }
+
+    /** Once per installation, after the first successful refresh, tell people AI is off and how to turn it on. */
+    private fun offerAi() {
+        val properties = com.intellij.ide.util.PropertiesComponent.getInstance()
+        if (demo || aiProvider() != null || properties.getBoolean(AI_OFFERED)) return
+        properties.setValue(AI_OFFERED, true)
+        NotificationGroupManager.getInstance().getNotificationGroup("ProStacked").createNotification("ProStacked AI is off",
+            "ProStacked can review PRs, analyze feedback, fix review comments and draft PR descriptions with " +
+                "Copilot, Codex, Claude Code or Gemini CLI. Choose a provider to turn AI on. Nothing is sent until you do.",
+            NotificationType.INFORMATION).apply {
+            addAction(NotificationAction.createSimpleExpiring("Choose AI Provider…") {
+                if (!project.isDisposed) com.intellij.openapi.options.ShowSettingsUtil.getInstance()
+                    .showSettingsDialog(project, dev.prostacked.settings.AiProviderConfigurable::class.java)
+            })
+            addAction(NotificationAction.createSimpleExpiring("Not Now") {})
+        }.notify(project)
+    }
+
     private fun notifyAiError(provider: AiProvider, detail: String) {
         val feedback = aiFailureFeedback(provider, detail)
         val notification = NotificationGroupManager.getInstance().getNotificationGroup("ProStacked")
@@ -169,7 +217,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             if (!project.isDisposed) AiErrorDetails(project, feedback.title, feedback.detail).show()
         })
         notification.addAction(NotificationAction.createSimple("AI Settings") {
-            com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.ProStackedConfigurable::class.java)
+            com.intellij.openapi.options.ShowSettingsUtil.getInstance().showSettingsDialog(project, dev.prostacked.settings.AiProviderConfigurable::class.java)
         })
         if (feedback.install) notification.addAction(NotificationAction.createSimpleExpiring("Install ${provider.label}") {
             com.intellij.ide.BrowserUtil.browse(provider.installUrl)
@@ -269,7 +317,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }
     }
     private fun <T> runTask(label: String, kind: OperationKind, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
-                            aiProvider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider,
+                            aiProvider: AiProvider? = aiProvider(),
                             committingSuggestion: SuggestionKey? = null,
                             done: (T) -> Unit = {}) {
         if (state.busy) { message("Wait for the current operation, or cancel it first."); return }
@@ -299,13 +347,13 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     }
                     runCatching { done(value) }.onFailure {
                         message(it.message ?: "Could not update the view.")
-                        if (aiOperation) notifyAiError(aiProvider, it.message ?: "Could not open the AI result.")
+                        if (aiOperation && aiProvider != null) notifyAiError(aiProvider, it.message ?: "Could not open the AI result.")
                         else notify("Operation completed; view update failed", it.message ?: "Refresh ProStacked to update the view.", NotificationType.WARNING)
                     }
                 }, onFailure = { error ->
                     failed(error)
                     val cancelled = error is java.util.concurrent.CancellationException || error is ProcessCanceledException
-                    if (notifyOutcome && aiOperation && !cancelled) notifyAiError(aiProvider, error.message ?: "The AI operation failed.")
+                    if (notifyOutcome && aiOperation && aiProvider != null && !cancelled) notifyAiError(aiProvider, error.message ?: "The AI operation failed.")
                     else if (notifyOutcome) notify(if (cancelled) "$label cancelled" else "$label failed",
                         error.message ?: if (cancelled) "Inspect any partial changes before retrying." else "The operation could not be completed.",
                         if (cancelled) NotificationType.INFORMATION else NotificationType.ERROR)
@@ -335,12 +383,17 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 cache.write(repo, account, pulls, stacks)
                 WorkspaceState(repo, account, pulls, stacks, branch = runCatching { GitWorkspace(root, runner).branch() }.getOrDefault("Detached HEAD"), message = "Ready for manual review. Open a PR to read its published changes.")
             } catch (e: Exception) {
-                if (cached == null) throw e
+                if (cached == null) {
+                    if (e is java.util.concurrent.CancellationException) throw e
+                    val issue = diagnoseSetup(root, runner) ?: throw e
+                    return@task WorkspaceState(setup = issue, message = "${issue.title}. ${issue.detail}")
+                }
                 WorkspaceState(Repository(root, cached.owner, cached.name, cached.remote), cached.account, cached.pulls, cached.stacks,
                     branch = runCatching { GitWorkspace(root, runner).branch() }.getOrDefault("Detached HEAD"), offline = true,
                     message = "Offline cache · ${e.message}. Private drafts remain available; reconnect before publishing.")
             }
         }) { loaded ->
+            if (loaded.setup != null) { change { loaded }; return@task }
             change { loaded.copy(activeFixThreads = it.activeFixThreads, activeFixProviders = it.activeFixProviders, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher(); refreshWorktrees()
             if (!loaded.offline) loadStackMembership(loaded)
         }
@@ -379,6 +432,51 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
     fun cancelBackgroundRefresh() { backgroundRefresh?.cancel(); backgroundRefresh = null }
 
+    private var rateLimitNotice: java.time.Instant? = null
+    /** True while GitHub's rate limit is low; automatic refresh waits for the reset so manual actions keep a reserve. */
+    fun rateLimitPaused(): Boolean {
+        val owner = home ?: this
+        val low = GitHubRateLimits.low() ?: return false
+        if (owner.rateLimitNotice != low.reset) {
+            owner.rateLimitNotice = low.reset
+            val time = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault()).format(low.reset)
+            notify("GitHub rate limit is low",
+                "${low.remaining} of ${low.limit} ${low.resource} requests left until $time. Automatic refresh is paused until then; manual refresh still works.",
+                NotificationType.WARNING)
+        }
+        return true
+    }
+
+    private val announced = mutableSetOf<String>()
+    /** Balloons for review requests, review outcomes and failed checks; muted from Settings › Notifications. */
+    private fun announceActivity(before: List<PullRequest>, after: List<PullRequest>) {
+        val owner = home ?: this
+        if (demo || project.isDisposed) return
+        val repo = state.repository ?: return
+        pullActivity(state.account, before, after)
+            .filter { owner.announced.add("${repo.slug}:${it.pr.number}:${it.kind}:${it.pr.headSha}") }
+            .forEach { activity ->
+                val pr = activity.pr
+                val detail = when (activity.kind) {
+                    PullActivityKind.REVIEW_REQUESTED -> "${pr.author} requested your review"
+                    PullActivityKind.APPROVED -> "A reviewer approved your pull request"
+                    PullActivityKind.CHANGES_REQUESTED -> "A reviewer requested changes"
+                    PullActivityKind.CHECKS_FAILED -> "A check failed on ${pr.head}"
+                }
+                NotificationGroupManager.getInstance().getNotificationGroup("ProStacked Activity")
+                    .createNotification(activity.kind.title,
+                        "<b>#${pr.number}</b> ${StringUtil.escapeXmlEntities(pr.title.take(200))}<br>${StringUtil.escapeXmlEntities(detail)}",
+                        if (activity.kind == PullActivityKind.CHECKS_FAILED) NotificationType.WARNING else NotificationType.INFORMATION)
+                    .addAction(NotificationAction.createSimpleExpiring("Open") {
+                        if (!project.isDisposed) {
+                            com.intellij.openapi.wm.ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.show()
+                            owner.openReview(pr)
+                        }
+                    })
+                    .notify(project)
+            }
+    }
+
     private data class BackgroundUpdate(
         val pulls: List<PullRequest>, val stacks: List<PrStack>, val review: ReviewSnapshot?, val details: StackDetails?,
     )
@@ -388,6 +486,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                             checksOnly: Boolean = false, stillVisible: () -> Boolean) {
         val before = state; val repo = before.repository ?: return
         if (demo || before.busy || before.offline || backgroundRefresh != null || !stillVisible()) return
+        if (rateLimitPaused()) return
         val token = Cancellation(); backgroundRefresh = token
         scope.launch {
             val result = runCatching {
@@ -427,6 +526,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     backgroundRefresh = null
                     if (stillVisible()) result.onSuccess { update ->
                         val next = refreshedWorkspaceLists(before, state, update.pulls, update.stacks, update.review, update.details)
+                        announceActivity(before.pulls, next.pulls)
                         if (next != state) {
                             val pr = next.snapshot?.pr
                             if (pr != null && pr.headSha != before.snapshot?.pr?.headSha)
@@ -455,6 +555,8 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             val snapshot = if (old != null) load(repo, old.pr.number) else null
             Triple(pulls, stacks, snapshot)
         }) { (prs, stacks, snapshot) ->
+            announceActivity(state.pulls, prs)
+            offerAi()
             refreshWorktrees()
             val selected = state.stack?.let { previous -> stacks.firstOrNull { sameStack(it, previous) } }
             change { current ->
@@ -465,6 +567,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     assessments = if (current.snapshot?.pr?.headSha == snapshot?.pr?.headSha) current.assessments else emptyMap(),
                     revision = current.revision + 1)
             }
+            rateLimitPaused()
             stackReadError?.let { notify("Stack refresh incomplete", "Pull requests were refreshed, but the previous stack list was retained.\n$it", NotificationType.WARNING) }
             selected?.let(::refreshStackDetails)
         }
@@ -674,7 +777,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
 
     fun withReviewCheckout(action: String, needsAi: Boolean = false,
-                           provider: AiProvider = dev.prostacked.settings.ProStackedToolSettings.get().state.provider, proceed: () -> Unit) {
+                           provider: AiProvider? = aiProvider(), proceed: () -> Unit) {
         val snapshot = state.snapshot ?: return
         val repo = state.repository ?: return
         if (state.offline || state.busy || !checkoutAvailable()) return
@@ -707,6 +810,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             change { it.copy(worktrees = worktrees) }
             if (!current() || !checkoutAvailable()) return@task
             if (needsAi && !demo) {
+                if (provider == null) { requireAi(); return@task }
                 if (runCatching { runner.executable(provider.executable) }.isFailure) {
                     notifyAiError(provider, "Install ${provider.label} CLI or configure its executable in ProStacked Settings, then retry $action.")
                     return@task
@@ -908,7 +1012,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         lastEditor = kind
         val file = editorFiles.getOrPut(key) { ReviewVirtualFile(key, pr, this) }
         try {
-            FileEditorManager.getInstance(project).openFile(file, focus)
+            check(OpenFileDescriptor(project, file).navigateInEditor(project, focus)) {
+                "No editor could open ${file.name}."
+            }
         } catch (error: ProcessCanceledException) {
             throw error
         } catch (error: Exception) {
@@ -1081,7 +1187,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }
     }
     fun generateReply(thread: ReviewThread) {
-        if (state.busy || state.offline) return
+        if (state.busy || state.offline || requireAi() == null) return
         val repo = state.repository ?: return
         val snapshot = state.snapshot ?: return
         val current = snapshot.threads.firstOrNull { it.id == thread.id } ?: return
@@ -1134,11 +1240,12 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
     private fun withAiOptions(action: AiAction, threads: List<ReviewThread> = emptyList(), proceed: (AiActionOptions) -> Unit) {
         if (state.busy || state.offline) return
+        val provider = requireAi() ?: return
         val repo = state.repository ?: return
         val pr = state.snapshot?.pr ?: return
         val account = state.account
         val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
-        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads,
+        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider,
             saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
             saved?.strictScope(repo.slug, pr.number) == true)
         if (!dialog.showAndGet()) return
@@ -1265,7 +1372,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     fun closeEditors() {
         if (!project.isDisposed) editorFiles.values.toList().forEach { FileEditorManager.getInstance(project).closeFile(it) }
     }
-    override fun dispose() { disposed = true; tabs = null; stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
+    override fun dispose() { disposed = true; aiSettings.disconnect(); tabs = null; stackTerminal?.finish("Project closed; operation cancelled. Inspect any partial changes."); stackTerminal = null; cancelBackgroundRefresh(); cancellation.cancel(); scope.cancel(); listeners.clear(); editorFiles.clear() }
     companion object { fun get(project: Project) = project.getService(WorkspaceHost::class.java).home }
 }
 

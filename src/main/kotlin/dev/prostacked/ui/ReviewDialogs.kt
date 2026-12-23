@@ -70,9 +70,10 @@ internal class ThreadDialog(private val service: WorkspaceService, private val t
             border = com.intellij.util.ui.JBUI.Borders.empty(8)
             preferredSize = com.intellij.util.ui.JBUI.size(580, 520)
             add(JBScrollPane(body))
-            add(column(row(button("Reply") { ComposeDialog(service, service.newDraft(DraftKind.REPLY, "", thread = thread)).show() },
-                button("Analyze") { service.analyze(listOf(thread)) },
-                button("Fix with AI") { close(OK_EXIT_CODE); service.fix(thread) }), row(button(if (thread.resolved) "Reopen thread" else "Resolve thread") {
+            val reply = button("Reply") { ComposeDialog(service, service.newDraft(DraftKind.REPLY, "", thread = thread)).show() }
+            val ai = if (!service.state.aiEnabled) emptyList() else listOf(button("Analyze") { service.analyze(listOf(thread)) },
+                button("Fix with AI") { close(OK_EXIT_CODE); service.fix(thread) })
+            add(column(row(*(listOf(reply) + ai).toTypedArray()), row(button(if (thread.resolved) "Reopen thread" else "Resolve thread") {
                     if (confirm(service.project, "Update thread", "${if (thread.resolved) "Reopen" else "Resolve"} this conversation on GitHub?", "Update thread")) {
                         close(OK_EXIT_CODE); service.resolveFeedback(thread)
                     }

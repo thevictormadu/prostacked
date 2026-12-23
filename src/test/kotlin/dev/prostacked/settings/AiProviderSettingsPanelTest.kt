@@ -10,7 +10,7 @@ import kotlin.test.*
 
 class AiProviderSettingsPanelTest {
     @Test fun `provider switching and reset preserve distinct executable and model settings`() {
-        SwingUtilities.invokeAndWait {
+        onSettingsEdt {
             val panel = AiProviderSettingsPanel()
             // The platform disables SVG loading by default on a headless test runner.
             val headless = GraphicsEnvironment.isHeadless()
@@ -35,17 +35,47 @@ class AiProviderSettingsPanelTest {
             panel.select(AiProvider.CODEX)
             val saved = panel.settings()
             assertEquals(AiProvider.CODEX, saved.provider)
-            assertEquals("codex-model", saved.options().model)
+            assertEquals("codex-model", saved.options(AiProvider.CODEX).model)
             assertEquals("/tools/copilot", saved.overrides()["copilot"])
             assertEquals("/tools/codex", saved.overrides()["codex"])
             panel.load(ToolSettingsState())
-            assertEquals(AiProvider.COPILOT, panel.provider)
+            assertNull(panel.provider)
+            assertEquals(AiProviderSettingsPanel.NONE, panel.selector.selectedItem)
+            assertNull(panel.settings().provider)
             assertTrue(panel.inputs.values.all { it.executable.text.isEmpty() && it.model.text.isEmpty() })
         }
     }
+    @Test fun `AI is off until a provider is explicitly chosen`() {
+        assertNull(ToolSettingsState().provider)
+        onSettingsEdt {
+            val panel = AiProviderSettingsPanel()
+            assertNull(panel.provider)
+            val none = panel.selector.renderer.getListCellRendererComponent(JList<Any>(), AiProviderSettingsPanel.NONE, 0, false, false) as JLabel
+            assertEquals("None", none.text); assertNull(none.icon)
+            fun shown(text: String) = generateSequence(listOf<java.awt.Component>(panel)) { level ->
+                level.filterIsInstance<Container>().flatMap { it.components.toList() }.takeIf { it.isNotEmpty() }
+            }.flatten().any { it.isVisible && (it as? JComponent)?.let { c -> (c as? JLabel)?.text ?: (c as? javax.swing.text.JTextComponent)?.text }.orEmpty().contains(text) }
+            assertTrue(shown("AI features are off"))
+            assertFalse(panel.inputs.getValue(AiProvider.COPILOT).executable.isVisible)
+            panel.selector.selectedItem = AiProvider.CLAUDE
+            assertEquals(AiProvider.CLAUDE, panel.provider)
+            assertTrue(panel.inputs.getValue(AiProvider.CLAUDE).executable.isVisible)
+            assertFalse(shown("AI features are off"))
+        }
+    }
+    @Test fun `reload link shows progress while models load`() {
+        onSettingsEdt {
+            val fields = AiProviderSettingsPanel().inputs.getValue(AiProvider.CODEX)
+            assertEquals("Reload", fields.reload.text); assertTrue(fields.reload.isEnabled)
+            fields.model.loadingChanged(true)
+            assertEquals("Loading…", fields.reload.text); assertFalse(fields.reload.isEnabled)
+            fields.model.loadingChanged(false)
+            assertEquals("Reload", fields.reload.text); assertTrue(fields.reload.isEnabled)
+        }
+    }
     @Test fun `provider inputs fit a narrow settings viewport`() {
-        SwingUtilities.invokeAndWait {
-            val providerPanel = AiProviderSettingsPanel()
+        onSettingsEdt {
+            val providerPanel = AiProviderSettingsPanel().apply { select(AiProvider.COPILOT) }
             val pane = JScrollPane(providerPanel, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER)
             pane.setSize(480, 600)
             fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }

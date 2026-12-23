@@ -61,11 +61,14 @@ internal class DraftQueuePanel(
     private val summary = com.intellij.ui.components.JBLabel().apply {
         componentStyle = com.intellij.util.ui.UIUtil.ComponentStyle.SMALL; fontColor = com.intellij.util.ui.UIUtil.FontColor.BRIGHTER
     }
-    private val selectAll = ActionLink("Select all") {
-        val eligible = model.elements().toList().filter(::canInclude)
-        val all = eligible.all { it.id in included }
-        eligible.filter { (it.id in included) == all }.forEach { include(it, !all) }
-    }.apply { autoHideOnDisable = false }
+    private val selectAll = ActionLink("Select all").apply {
+        autoHideOnDisable = false
+        addActionListener {
+            val eligible = this@DraftQueuePanel.model.elements().toList().filter(::canInclude)
+            val all = eligible.all { it.id in included }
+            eligible.filter { (it.id in included) == all }.forEach { include(it, !all) }
+        }
+    }
     private val header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false
         border = JBUI.Borders.empty(6, 12, 2, 12)
@@ -137,7 +140,8 @@ internal class DraftQueuePanel(
                 }, BorderLayout.WEST)
                 add(CommentListRow().apply {
                     update(l, draft.body, details, selected, draftStatuses(draft),
-                        accent = if (draft.aiGenerated) ReviewCommentCard.AI_ACCENT else ReviewCommentCard.HUMAN_DRAFT_ACCENT)
+                        accent = if (draft.aiGenerated) ReviewCommentCard.AI_ACCENT else ReviewCommentCard.HUMAN_DRAFT_ACCENT,
+                        avatar = if (draft.aiGenerated) ProStackedIcons.ReviewAi else githubAvatar(draft.account, authorAvatar(draft.account), l))
                 })
             }
         }
@@ -166,6 +170,8 @@ internal class DraftQueuePanel(
             horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
         })
     }
+    /** Resolves a login to its GitHub avatar URL when one is known. */
+    var authorAvatar: (String) -> String? = { null }
     fun update(snapshot: ReviewSnapshot, drafts: List<ReviewDraft>, included: Set<String>, busy: Boolean, selectedDraftId: String? = null) {
         this.snapshot = snapshot
         this.included = included

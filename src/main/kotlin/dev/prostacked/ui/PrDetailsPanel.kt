@@ -393,6 +393,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         aiAnimation.update(state.aiReviewRunning)
         aiReview.disabledIcon = aiAnimation.icon.takeIf { state.aiReviewRunning }
         aiReview.isEnabled = !state.busy && !state.offline
+        aiReview.isVisible = state.aiEnabled
         aiReview.text = if (state.aiReviewRunning) "Reviewing with AI…" else "Review with AI"
         val s = state.snapshot ?: return
         val other = state.repository?.let { repo -> otherPrWorktree(state.worktrees, s.pr, repo.slug, repo.root) }
@@ -439,6 +440,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             else if (pages.selectedIndex == 2) pages.selectedIndex = 0
         } finally { updatingTabs = false }
         val draftRows = currentDrafts(s, allDrafts)
+        drafts.authorAvatar = service::avatarUrl
         drafts.update(s, draftRows, service.progress.get(service.session()).choice(draftRows, s.pr.headSha).ids, state.busy,
             state.reviewCommentTarget?.draftId)
         reviews.update(s)

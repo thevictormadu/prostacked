@@ -119,16 +119,30 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
             "This signals the IDE to show a fix summary for human inspection, not that tests necessarily passed. " +
             "If blocked or unable to finish, use status failed with the same summary fields and explain why. Do not signal completion while still working or awaiting input. " +
             references.map { it.str("path") }.filter(String::isNotBlank).joinToString("") { " Reference attachment: @$it." }
-        val args = if (provider == AiProvider.CODEX) listOf(executable, "--no-alt-screen", "--sandbox", "workspace-write", "-a", "on-request",
+        val forbidden = listOf("git add", "git commit", "git push", "git reset", "git checkout", "git switch", "git restore", "git stash", "git clean", "gh")
+        val args = when (provider) {
+            AiProvider.CODEX -> listOf(executable, "--no-alt-screen", "--sandbox", "workspace-write", "-a", "on-request",
             "-c", "project_doc_max_bytes=0", "--add-dir", sessionDirectory.toAbsolutePath().toString()) +
             (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim())) + attachments.flatMap(::codexImageArguments) + listOf("--", prompt)
-        else listOf(executable, "--interactive", prompt, "--no-auto-update", "--disable-builtin-mcps", "--no-custom-instructions",
+            // Edits are accepted automatically; other commands still ask in the terminal. The prompt follows "--"
+            // because --add-dir and the tool lists take several values.
+            AiProvider.CLAUDE -> listOf(executable, "--safe-mode", "--strict-mcp-config", "--permission-mode", "acceptEdits",
+                "--add-dir", sessionDirectory.toAbsolutePath().toString(),
+                "--disallowed-tools") + claudeBashRules(forbidden) + listOf("Edit(.git/**)") +
+                (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim())) + listOf("--", prompt)
+            // Edits are accepted automatically; other commands still ask. A policy file denies git writes and gh.
+            AiProvider.GEMINI -> listOf(executable, "--approval-mode", "auto_edit", "--extensions", "none",
+                "--allowed-mcp-server-names", "none", "--include-directories", sessionDirectory.toAbsolutePath().toString(),
+                "--policy", Files.writeString(sessionDirectory.resolve("policy.toml"), geminiFixPolicy(forbidden)).toAbsolutePath().toString()) +
+                (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim())) + listOf("--prompt-interactive", prompt)
+            AiProvider.COPILOT -> listOf(executable, "--interactive", prompt, "--no-auto-update", "--disable-builtin-mcps", "--no-custom-instructions",
             "--available-tools", "view,grep,glob,edit,create,bash", "--allow-tool", "read", "--allow-tool", "write",
             "--add-dir", sessionDirectory.toAbsolutePath().toString(), "--disallow-temp-dir") +
-            listOf("git add", "git commit", "git push", "git reset", "git checkout", "git switch", "git restore", "git stash", "git clean", "gh").flatMap {
+            forbidden.flatMap {
                 listOf("--deny-tool", "shell($it)")
             } + listOf("--deny-tool", "write(.git)", "--deny-tool", "write(.git/**)") +
             (if (options.model.isBlank()) emptyList() else listOf("--model", options.model.trim()))
+        }
         return AiTerminalCommand(root, "Fix review feedback", args, completionFile)
     }
     private fun publishedSource(snapshot: ReviewSnapshot, file: ChangedFile, repo: Repository, cancel: Cancellation): PublishedReviewFile {
@@ -298,3 +312,18 @@ class CopilotRunner(private val root: Path, private val runner: ProcessRunner, p
         }
     }
 }
+
+/** Gemini CLI policy for fix sessions: deny git writes, gh and edits inside .git. */
+internal fun geminiFixPolicy(forbidden: List<String>): String = """
+    [[rule]]
+    toolName = "run_shell_command"
+    commandPrefix = [${forbidden.joinToString(", ") { "\"$it\"" }}]
+    decision = "deny"
+    priority = 900
+
+    [[rule]]
+    toolName = ["write_file", "replace"]
+    argsPattern = '"file_path":"[^"]*\.git[\\/"]'
+    decision = "deny"
+    priority = 900
+""".trimIndent() + "\n"

@@ -26,7 +26,7 @@ object LiveAiProviderSmoke {
         val file = ChangedFile("math_utils.py", null, "added", 2, 0, "@@ -0,0 +1,2 @@\n+def add(a, b):\n+    return a - b")
         val snapshot = ReviewSnapshot(pr, listOf(file), emptyList(), emptyList(), emptyList(), head)
         println("Live ${provider.label} review: temporary fixture $root")
-        val engine = CopilotRunner(root, runner, root.resolve(".git/fix-receipt.json"), options = settings.options(), provider = settings.provider)
+        val engine = CopilotRunner(root, runner, root.resolve(".git/fix-receipt.json"), options = settings.options(provider), provider = provider)
         val drafts = engine.review(snapshot, "reviewer", Repository(root, "fixture", "local"), Cancellation(), ::println)
         git.ensureClean(); check(git.head() == head)
         check(drafts.all { it.state == DraftState.DRAFT && it.aiGenerated && it.anchor?.path == file.path })

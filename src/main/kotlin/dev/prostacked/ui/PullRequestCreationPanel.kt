@@ -278,6 +278,7 @@ internal class PullRequestCreationPanel(
         title.isEditable = !busy; description.isEditable = !busy
         progress.icon = if (busy) AnimatedIcon.Default.INSTANCE else null; progress.isVisible = busy; cancel.isVisible = busy
         generate.isEnabled = !busy && preview?.files?.isNotEmpty() == true
+        generate.isVisible = state.aiEnabled
         generate.icon = if (busy && state.message == "Generating PR description") AnimatedIcon.Default.INSTANCE else ProStackedIcons.FeedbackAi
         val request = request()
         val problem = request?.let { runCatching { it.validate() }.exceptionOrNull()?.message }
@@ -305,6 +306,7 @@ internal class PullRequestCreationPanel(
             val selected = candidates.filter { it.selectionKey() in chosen }
             link.text = if (selected.isEmpty()) empty else selected.joinToString(", ") { it.label }
             link.toolTipText = link.text
+            link.icon = avatarStack(selected.filter { it.person || it.team }.mapNotNull { personIcon(it.id, it.avatarUrl, it.team, link) })
         }
         selection(reviewerLink, options?.reviewers.orEmpty(), reviewers, "No reviewers")
         selection(assigneeLink, options?.assignees.orEmpty(), assignees, "Unassigned")
@@ -321,7 +323,9 @@ internal class PullRequestCreationPanel(
     private fun branches(anchor: JComponent, isHead: Boolean) {
         popup?.cancel()
         val choices = (if (isHead) options?.heads else options?.bases).orEmpty()
-        val step = branchPopupStep(if (isHead) "Head branch" else "Base branch", choices, if (isHead) head else base) { branch ->
+        val pinned = if (isHead) options?.current else options?.defaultBase
+        val step = branchPopupStep(if (isHead) "Head branch" else "Base branch", choices, if (isHead) head else base,
+            pinned, if (isHead) "current" else "default") { branch ->
             if (isHead && !selectHead(branch.name)) return@branchPopupStep
             if (isHead) head = branch else base = branch
             loadPreview()
@@ -351,9 +355,10 @@ internal class PullRequestCreationPanel(
     }
     private fun generateDescription() {
         val repo = repository; val comparison = preview ?: return
+        val provider = service.requireAi() ?: return
         if (description.text.isNotBlank() && !confirm(service.project, "Generate description", "Replace the current description with an AI-generated draft?", "Generate")) return
         val tools = ProStackedToolSettings.get().state
-        val provider = tools.provider; val aiOptions = tools.options().copy()
+        val aiOptions = tools.options(provider).copy()
         val preferences = ProStackedReviewSettings.get(service.project).state.copy()
         val heading = title.text
         service.aiTask("Generating PR description", { token ->
@@ -422,8 +427,10 @@ internal class PullRequestCreationPanel(
 }
 
 internal fun demoCreationOptions(): PullCreationOptions {
-    val branches = listOf("main", "feature/database", "feature/auth-api", "feature/signup").map { CreationBranch(it, "refs/heads/$it", true) }
-    return PullCreationOptions(branches, branches, "main", listOf(CreationOption("alex", "@alex"), CreationOption("sam", "@sam"), CreationOption("engineering", "acme/engineering · Team", true)),
+    val now = System.currentTimeMillis() / 1000
+    val branches = listOf("feature/signup" to 2 * 3600L, "feature/auth-api" to 26 * 3600L, "feature/database" to 3 * 86400L, "main" to 5 * 86400L)
+        .map { (name, age) -> CreationBranch(name, "refs/heads/$name", true, now - age) }
+    return PullCreationOptions(branches, branches.pinned("main") { it.name }, "main", listOf(CreationOption("alex", "@alex"), CreationOption("sam", "@sam"), CreationOption("engineering", "acme/engineering · Team", true)),
         listOf(CreationOption("you", "@you"), CreationOption("alex", "@alex"), CreationOption("sam", "@sam")),
         listOf(CreationOption("bug", "bug", color = "d73a4a"), CreationOption("enhancement", "enhancement", color = "a2eeef"), CreationOption("documentation", "documentation", color = "0075ca")))
 }
@@ -441,11 +448,20 @@ internal object SingleLineFilter : javax.swing.text.DocumentFilter() {
 }
 
 /** Native list popup for branch choice: hover, speed-search filtering and keyboard navigation come from the platform. */
-internal fun branchPopupStep(title: String, choices: List<CreationBranch>, current: CreationBranch?, chosen: (CreationBranch) -> Unit) =
-    object : com.intellij.openapi.ui.popup.util.BaseListPopupStep<CreationBranch>(title, choices) {
+internal fun branchPopupStep(title: String, choices: List<CreationBranch>, current: CreationBranch?, pinned: String? = null,
+                             pinnedTag: String = "", chosen: (CreationBranch) -> Unit): com.intellij.openapi.ui.popup.ListPopupStepEx<CreationBranch> =
+    object : com.intellij.openapi.ui.popup.util.BaseListPopupStep<CreationBranch>(title, choices),
+        com.intellij.openapi.ui.popup.ListPopupStepEx<CreationBranch> {
         override fun getTextFor(value: CreationBranch) = value.name
         override fun getIconFor(value: CreationBranch): Icon = AllIcons.Vcs.Branch
         override fun isSpeedSearchEnabled() = true
         override fun getDefaultOptionIndex() = choices.indexOfFirst { it.ref == current?.ref }.coerceAtLeast(0)
         override fun onChosen(selectedValue: CreationBranch, finalChoice: Boolean) = doFinalStep { chosen(selectedValue) }
+        override fun getSecondaryTextFor(value: CreationBranch): String? = branchSecondaryText(value.name, value.updated, pinned, pinnedTag)
+        override fun getTooltipTextFor(value: CreationBranch): String? = value.updated.takeIf { it > 0 }?.let { "Last activity " + exactDate(it * 1000) }
+        override fun setEmptyText(emptyText: com.intellij.util.ui.StatusText) { emptyText.text = "No matching branches" }
     }
+
+/** "current"/"default" for the pinned branch, otherwise a relative date such as "2 hours ago". */
+internal fun branchSecondaryText(name: String, updated: Long, pinned: String?, pinnedTag: String, now: Long = System.currentTimeMillis()): String? =
+    if (name == pinned && pinnedTag.isNotEmpty()) pinnedTag else updated.takeIf { it > 0 }?.let { relativeDate(it * 1000, now) }
