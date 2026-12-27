@@ -1,7 +1,7 @@
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     id("org.jetbrains.intellij.platform") version "2.20.1"
     id("com.gradleup.shadow") version "9.6.1" apply false
 }
@@ -35,11 +35,11 @@ dependencies {
         pluginVerifier()
     }
     implementation(files(shadedJsvg))
-    implementation("com.google.code.gson:gson:2.13.2")
-    implementation("org.commonmark:commonmark:0.24.0")
-    implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
+    implementation("com.google.code.gson:gson:2.15.0")
+    implementation("org.commonmark:commonmark:0.33.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.33.0")
     testImplementation(kotlin("test"))
-    testImplementation("org.junit.jupiter:junit-jupiter:5.12.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     // IntelliJ's JUnit 5 session listener also loads junit.framework.TestCase.
     testRuntimeOnly("junit:junit:4.13.2")
