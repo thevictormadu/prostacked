@@ -8,6 +8,14 @@ import java.nio.file.Path
 
 class DemoStartup : ProjectActivity {
     override suspend fun execute(project: Project) {
+        if (PullRequestNavigation.pending(project) != null) {
+            ApplicationManager.getApplication().invokeLater {
+                if (project.isDisposed) return@invokeLater
+                val root = project.basePath?.let(Path::of) ?: return@invokeLater
+                PullRequestNavigation.resume(project, root)
+                ToolWindowManager.getInstance(project).getToolWindow("ProStacked")?.show()
+            }
+        }
         if (!isDemoProject(project.basePath)) return
         ApplicationManager.getApplication().invokeLater {
             val service = WorkspaceService.get(project)
