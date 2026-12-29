@@ -32,7 +32,8 @@ internal fun WorkspaceState.tabScope(): String? = repository?.let {
 }
 
 internal data class WorkspaceTarget(val pr: Int? = null, val stack: Int? = null, val local: List<String>? = null,
-                                    val creationHead: String? = null, val newStack: Boolean = false) {
+                                    val creationHead: String? = null, val newStack: Boolean = false,
+                                    val creationBase: String? = null) {
     companion object {
         fun of(stack: PrStack) = stack.number?.let { WorkspaceTarget(stack = it) }
             ?: WorkspaceTarget(local = listOf(stack.base) + stack.layers.map { it.branch })
@@ -140,6 +141,13 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
 
     fun openCreation() = openForm(WorkspaceTarget(creationHead = home.state.branch))
 
+    /** The stack stays as the origin, so the created PR opens with its stack context. */
+    fun openLayerCreation(layer: LayerPullRequest) {
+        val target = WorkspaceTarget(creationHead = layer.head, creationBase = layer.base)
+        val entry = find(target) ?: add(target).apply { this.layer = layer; origin = layer.stack }
+        entry.show()
+    }
+
     fun openStackCreation() = openForm(WorkspaceTarget(newStack = true))
 
     private fun openForm(target: WorkspaceTarget) {
@@ -205,6 +213,7 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         var origin: PrStack? = null
         var stack: PrStack? = null
         var branch: String? = null
+        var layer: LayerPullRequest? = null
         var session: WorkspaceService? = null
         private var view: Disposable? = null
         private var refresh: VisibleWorkspaceRefresh? = null
@@ -222,7 +231,7 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
         }
 
         private fun selectHead(name: String): Boolean {
-            val next = WorkspaceTarget(creationHead = name)
+            val next = if (name == target.creationHead) target else WorkspaceTarget(creationHead = name)
             val existing = find(next)?.takeUnless { it === this }
             if (existing != null) {
                 existing.show()
@@ -293,7 +302,7 @@ internal class WorkspaceTabs(private val home: WorkspaceService, window: ToolWin
                 } else {
                     val head = requireNotNull(target.creationHead)
                     content.description = "New pull request · $head"
-                    PullRequestCreationPanel(service, head, ::selectHead) { result ->
+                    PullRequestCreationPanel(service, head, ::selectHead, layer) { result ->
                         pr = result
                         created(WorkspaceTarget(pr = result.number), result.title)
                     }

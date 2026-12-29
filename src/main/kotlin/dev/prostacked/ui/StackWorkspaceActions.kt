@@ -27,7 +27,12 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         val repo = service.state.repository ?: return
         loadComposer(stack) { panel ->
             val dialog = object : DialogWrapper(service.project) {
-                init { title = "Add Layer"; setOKButtonText("Add layer"); init() }
+                init {
+                    title = "Add Layers"
+                    panel.onPlanChanged = { setOKButtonText(addLayersLabel(panel.plan.size)) }
+                    setOKButtonText(addLayersLabel(panel.plan.size))
+                    init()
+                }
                 override fun createCenterPanel(): JComponent = standardDialogPanel(panel)
                 override fun doValidate(): ValidationInfo? = panel.validationError()?.let { ValidationInfo(it, panel.search) }
             }
@@ -66,18 +71,32 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         panel.error.text = ""
         val plan = panel.plan
         val baseBranch = panel.baseBranch
-        val created = stack?.copy(layers = stack.layers + StackLayer(plan.single(), null))
+        val created = stack?.copy(layers = stack.layers + plan.map { StackLayer(it, null) })
             ?: PrStack(null, baseBranch, plan.map { StackLayer(it, null) })
         fun submit(replay: StackReplay?) {
             if (!service.demo) saveWorkspaceDocuments()
-            service.stackTask(if (stack == null) "Creating stack" else "Adding stack layer", { token ->
-                if (service.demo) plan.last() else {
-                    if (replay != null) {
-                        StackModification(repo, service.runner).prepareBranches(baseBranch, plan, replay, token)
-                        service.message("Restacked locally. Backups saved under ${replay.backup}/")
+            fun restack(token: Cancellation) {
+                if (replay == null) return
+                StackModification(repo, service.runner).prepareBranches(baseBranch, plan, replay, token)
+                service.message("Restacked locally. Backups saved under ${replay.backup}/")
+            }
+            if (stack != null) {
+                service.stackTask("Adding stack layer", { token ->
+                    if (service.demo) StackAddResult(created, plan) else {
+                        restack(token)
+                        service.stackGateway(repo).addLayers(stack, plan, token, service::message)
                     }
-                    if (stack == null) service.stackGateway(repo).create(baseBranch, plan, token, service::message)
-                    else service.stackGateway(repo).addLayer(stack, plan.single(), token, service::message)
+                }, stack = created) { result ->
+                    // Keep the layers that were added even when a later one failed.
+                    service.rememberStack(result.stack, if (service.demo) plan.last() else service.state.branch)
+                    onCreated(result.stack)
+                }
+                return
+            }
+            service.stackTask("Creating stack", { token ->
+                if (service.demo) plan.last() else {
+                    restack(token)
+                    service.stackGateway(repo).create(baseBranch, plan, token, service::message)
                     service.git(repo).branch()
                 }
             }, stack = created) { branch ->
@@ -283,6 +302,8 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         }
     }
 }
+
+internal fun addLayersLabel(count: Int) = when (count) { 0 -> "Add layers"; 1 -> "Add 1 layer"; else -> "Add $count layers" }
 
 /** Local and remote-tracking branches, most recent first; the remote is fetched first when reachable. */
 internal fun composerBranches(git: GitWorkspace, remote: String, token: Cancellation): Pair<List<BranchRef>, ComposerBranches> {

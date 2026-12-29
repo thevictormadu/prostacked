@@ -7,6 +7,18 @@ import com.intellij.util.ui.JBUI
 import java.awt.*
 import javax.swing.*
 
+/** Related branches often share a long prefix, so keep both ends of the name. */
+internal fun middleEllipsis(text: String, metrics: FontMetrics, width: Int): String {
+    if (metrics.stringWidth(text) <= width) return text
+    fun shortened(kept: Int) = text.take(kept / 2) + "…" + text.takeLast(kept - kept / 2)
+    var low = 0; var high = text.length - 1
+    while (low < high) {
+        val middle = (low + high + 1) / 2
+        if (metrics.stringWidth(shortened(middle)) <= width) low = middle else high = middle - 1
+    }
+    return shortened(low)
+}
+
 /** Keep the branch, badge and counts together; separate layers with padding, not stretched text. */
 internal class StackComposerPreviewRenderer(
     private val base: () -> String, private val planned: () -> Set<String>, private val local: () -> Set<String>,
@@ -23,19 +35,24 @@ internal class StackComposerPreviewRenderer(
             value !in planned() -> "Existing"
             else -> null
         }
+        val badge = caption?.let { text ->
+            JPanel(GridBagLayout()).apply {
+                isOpaque = false
+                add(PullRequestStateBadge().apply { setState(text, list.font); this.text = text })
+            }
+        }
         val header = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
-            add(JBLabel(value).apply {
+            add(JBLabel().apply {
                 putClientProperty("html.disable", true)
                 foreground = if (highlighted) list.selectionForeground else list.foreground
                 font = JBFont.create(list.font, false).let { if (index == 0 && !isBase) it.asBold() else it.asPlain() }
+                // Row padding, the graph column and the gaps around it, then the badge.
+                val taken = JBUI.scale(8 + 20 + 8 + 10) + (badge?.let { it.preferredSize.width + JBUI.scale(8) } ?: 0)
+                text = middleEllipsis(value, getFontMetrics(font), if (list.width > 0) (list.width - taken).coerceAtLeast(JBUI.scale(60)) else Int.MAX_VALUE)
+                accessibleContext.accessibleName = value
             })
-            caption?.let { text ->
-                add(JPanel(GridBagLayout()).apply {
-                    isOpaque = false
-                    add(PullRequestStateBadge().apply { setState(text, list.font); this.text = text })
-                }, BorderLayout.EAST)
-            }
+            badge?.let { add(it, BorderLayout.EAST) }
         }
         val labels = JPanel(VerticalLayout(JBUI.scale(3))).apply {
             isOpaque = false

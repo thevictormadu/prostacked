@@ -62,8 +62,11 @@ class StackModification(private val repo: Repository, private val runner: Proces
         val bases = tracked.items("branches").mapIndexed { i, b ->
             val branch = b.str("branch")
             val parent = if (i == 0) stack.base else stack.layers[i - 1].branch
-            val base = b.str("base").ifBlank { git.git("merge-base", heads.getValue(parent), heads.getValue(branch)) }
-            require(runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", base, heads.getValue(branch))).code == 0) {
+            val saved = b.str("base").ifBlank { git.git("merge-base", heads.getValue(parent), heads.getValue(branch)) }
+            fun contained(ref: String) = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", ref, heads.getValue(branch))).code == 0
+            // After a plain git rebase the saved base is stale, but the branch still starts at its parent's tip.
+            val base = if (!contained(saved) && contained(heads.getValue(parent))) heads.getValue(parent) else saved
+            require(contained(base)) {
                 "The saved commit range for $branch is stale. Sync the stack before modifying it."
             }
             branch to base
@@ -263,23 +266,27 @@ class StackModification(private val repo: Repository, private val runner: Proces
         token.check()
         backUp(before, plan.backup)
         commit(saved) {}
-        after.filter { (name, sha) -> plan.layers.single { it.name == name }.remote != sha }
+        // Layers that were never pushed stay local; Push stack publishes them.
+        after.filter { (name, sha) -> plan.layers.single { it.name == name }.let { it.published && it.remote != sha } }
     }
 
     internal fun pushRepair(plan: StackRestorePlan, changed: Map<String, String>, token: Cancellation): String = locked {
         require(plan.replay != null && changed.isNotEmpty() && plan.remoteName == repo.remote)
         checkRestoreReady()
         require(changed.keys.all { it in plan.replay.rewritten }) { "Unexpected branch in repair push." }
-        val leases = plan.layers.map { layer ->
+        val published = plan.layers.filter { it.published }
+        require(changed.keys.all { name -> published.any { it.name == name } }) { "Unexpected branch in repair push." }
+        val leases = published.map { layer ->
             val expected = changed[layer.name] ?: layer.remote
             check(git.git("rev-parse", "--verify", "refs/heads/${layer.name}") == expected) { "Local branches changed. Review the stack again." }
             "--force-with-lease=refs/heads/${layer.name}:${layer.remote}"
         }
         val refs = changed.map { (name, sha) -> "$sha:refs/heads/$name" }
         val remoteHeads = git.git("ls-remote", "--heads", repo.remote, *(
-            listOf(plan.stack.base) + plan.layers.map { it.name }).map { "refs/heads/$it" }.toTypedArray())
+            listOf(plan.stack.base) + published.map { it.name }).map { "refs/heads/$it" }.toTypedArray())
             .lines().associate { it.substringAfter('\t') to it.substringBefore('\t') }
-        check(plan.replay.snapshot.heads.all { (name, sha) -> remoteHeads["refs/heads/$name"] == sha }) {
+        check(plan.replay.snapshot.heads.filterKeys { name -> name == plan.stack.base || published.any { it.name == name } }
+            .all { (name, sha) -> remoteHeads["refs/heads/$name"] == sha }) {
             "Remote branches changed. Nothing pushed. Review the stack again."
         }
         runner.run(repo.root, listOf("git", "push", "--atomic", "--no-follow-tags") + leases + repo.remote + refs,

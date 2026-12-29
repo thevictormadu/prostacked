@@ -346,6 +346,53 @@ class StackModificationTest {
         assertFalse(backend.previewRestore(stack, Cancellation()).changed)
     }
 
+    /** one is published; two and three exist only locally, with three started from main by mistake. */
+    private fun unpublished(): PrStack {
+        val stack = setup()
+        val remote = git.commonDir().resolve("test-origin.git")
+        git.git("init", "--bare", remote.toString()); git.git("remote", "add", "origin", remote.toString())
+        git.git("push", "origin", "main", "one")
+        git.git("switch", "-c", "three", "main"); commit("three", "third\n")
+        val catalog = git.commonDir().resolve("gh-stack")
+        val parsed = com.google.gson.JsonParser.parseString(Files.readString(catalog)).asJsonObject
+        parsed.items("stacks").single().getAsJsonArray("branches").add(objectOf("branch" to "three", "base" to git.git("rev-parse", "two")))
+        Files.writeString(catalog, json.toJson(parsed))
+        return stack.copy(layers = listOf(stack.layers.first(), StackLayer("two", null), StackLayer("three", null)))
+    }
+
+    @Test fun `repair handles layers that were never pushed and does not publish them`() {
+        val stack = unpublished(); val original = git.head()
+        val backend = StackModification(repo, runner)
+        val remoteBefore = git.git("ls-remote", "origin")
+        val plan = backend.previewRestore(stack, Cancellation())
+        assertTrue(plan.allowed, plan.toString())
+        assertEquals(listOf(true, false, false), plan.layers.map { it.published })
+        assertEquals(setOf("three"), plan.replay!!.changes.keys)
+        assertTrue(backend.restoreRemote(plan, Cancellation()).isEmpty(), "Local-only layers are not offered for a force push")
+        assertEquals(git.git("rev-parse", "two"), git.git("rev-parse", "three^"))
+        assertEquals(original, git.git("rev-parse", "${plan.backup}/three"))
+        assertEquals(remoteBefore, git.git("ls-remote", "origin"))
+        assertFalse(backend.previewRestore(stack, Cancellation()).changed)
+    }
+
+    @Test fun `repair pushes rewritten published layers without their local-only descendants`() {
+        val stack = unpublished()
+        git.git("switch", "main"); commit("trunk", "new trunk"); git.git("push", "origin", "main")
+        val backend = StackModification(repo, runner)
+        val plan = backend.previewRestore(stack, Cancellation())
+        val changed = backend.restoreRemote(plan, Cancellation())
+        assertEquals(setOf("one"), changed.keys)
+        backend.pushRepair(plan, changed, Cancellation())
+        val heads = git.git("ls-remote", "--heads", "origin").lines().map { it.substringAfter("refs/heads/") }
+        assertEquals(setOf("main", "one"), heads.toSet())
+        assertEquals(git.git("rev-parse", "one"), git.git("rev-parse", "origin/one"))
+    }
+
+    @Test fun `a published layer missing from the remote still stops the repair`() {
+        val stack = unpublished().let { it.copy(layers = it.layers.map { layer -> if (layer.branch == "two") layer.copy(pr = 2) else layer }) }
+        assertContains(assertFails { StackModification(repo, runner).previewRestore(stack, Cancellation()) }.message.orEmpty(), "Fetch stack branches")
+    }
+
     @Test fun `repair refuses a push after a remote update`() {
         val stack = independent()
         val backend = StackModification(repo, runner)

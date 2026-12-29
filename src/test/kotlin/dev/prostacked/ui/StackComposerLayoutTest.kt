@@ -10,7 +10,7 @@ import javax.swing.JButton
 class StackComposerLayoutTest {
     @Test fun `add layer command is visible before selection and updates after choosing a branch`() {
         SwingUtilities.invokeAndWait {
-            val panel = StackComposerPanel(listOf("main", "one"), "main", singleLayer = true)
+            val panel = StackComposerPanel(listOf("main", "one", "two"), "main", addingLayers = true)
             fun descendants(c: Container): List<java.awt.Component> = c.components.flatMap {
                 listOf(it) + if (it is Container) descendants(it) else emptyList()
             }
@@ -18,6 +18,12 @@ class StackComposerLayoutTest {
             assertEquals("$ gh stack add <branch>", command.text)
             panel.addChoice("one")
             assertEquals("$ gh stack add one", command.text)
+            var label = ""
+            panel.onPlanChanged = { label = addLayersLabel(panel.plan.size) }
+            panel.addChoice("two"); panel.addChoice("three")
+            assertEquals("", panel.error.text)
+            assertEquals("Add 3 layers", label)
+            assertEquals("$ gh stack add one\n$ gh stack add two\n$ gh stack add three", command.text)
             fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
             panel.setSize(panel.preferredSize); repeat(3) { layout(panel) }
             val footer = SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane::class.java, command)
@@ -75,6 +81,42 @@ class StackComposerLayoutTest {
                 assertEquals("release", form.baseBranch)
                 assertEquals(listOf("two", "one"), form.plan)
             }
+        }
+    }
+
+    @Test fun `long branch names shorten in the middle instead of scrolling sideways`() {
+        SwingUtilities.invokeAndWait {
+            val names = (1..5).map { "feature/PS-4220-persist-fixture-groups-and-fixtures-in-couchbase-stack-$it-part" }
+            val panel = StackComposerPanel(listOf("main") + names, "main", addingLayers = true)
+            names.take(2).forEach(panel::addChoice)
+            fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
+            panel.setSize(580, 480); repeat(3) { layout(panel) }
+            assertEquals(panel.available.parent.width, panel.available.width)
+            val metrics = panel.available.getFontMetrics(panel.available.font)
+            val short = names.map { middleEllipsis(it, metrics, 200) }
+            assertEquals(5, short.toSet().size)
+            short.forEach { assertTrue(metrics.stringWidth(it) <= 200 && it.startsWith("feature") && it.endsWith("-part")) }
+            assertEquals("main", middleEllipsis("main", metrics, 200))
+            val image = java.awt.image.BufferedImage(panel.width * 2, panel.height * 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
+            val graphics = image.createGraphics().apply { scale(2.0, 2.0); panel.paint(this) }
+            // Swing lays out nested cells only on a live screen, so place the preview rows by hand.
+            val origin = SwingUtilities.convertPoint(panel.layers, 0, 0, panel)
+            var y = origin.y
+            for (index in 0 until panel.layers.model.size) {
+                val name = panel.layers.model.getElementAt(index)
+                val cell = panel.layers.cellRenderer.getListCellRendererComponent(panel.layers, name, index, false, false) as Container
+                cell.setSize(panel.layers.width, cell.preferredSize.height); layout(cell)
+                fun labels(c: Container): List<javax.swing.JLabel> = c.components.flatMap { listOfNotNull(it as? javax.swing.JLabel) + if (it is Container) labels(it) else emptyList() }
+                val label = labels(cell).first { it.accessibleContext.accessibleName == name }
+                assertTrue(label.width >= label.preferredSize.width, "$name must not be cut again by the label")
+                if (name in names) assertTrue('…' in label.text && label.text.endsWith("-part"))
+                val row = graphics.create(origin.x, y, cell.width, cell.height)
+                cell.paint(row); row.dispose()
+                y += cell.height
+            }
+            graphics.dispose()
+            val path = java.nio.file.Path.of("build/reports/ui/add-layers.png")
+            java.nio.file.Files.createDirectories(path.parent); javax.imageio.ImageIO.write(image, "png", path.toFile())
         }
     }
 
