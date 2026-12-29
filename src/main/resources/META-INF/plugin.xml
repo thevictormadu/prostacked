@@ -41,6 +41,8 @@
   <change-notes><![CDATA[
     <p><b>0.3.1</b></p>
     <ul>
+      <li>Stacks grouped in the inbox list the first layer at the bottom, matching the stack view.</li>
+      <li>Right-click a stack heading in the inbox to copy the stack URL or all of its PR URLs, one per line. Both are also under <b>More stack actions</b> in a stack.</li>
       <li>Branch pickers list recently created or updated branches first, with relative dates. The current branch (head) or default branch (base) is pinned at the top.</li>
       <li>Changing a PR's base lists GitHub branches by latest commit.</li>
       <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>

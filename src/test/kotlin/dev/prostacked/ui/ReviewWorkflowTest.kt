@@ -35,13 +35,13 @@ class ReviewWorkflowTest {
             key.copy(repository = "other/app")).forEach { assertEquals(ReviewProgress(), reopened.get(it)) }
     }
 
-    @Test fun `grouping keeps standalone PRs and shows matching stack members in dependency order`() {
+    @Test fun `grouping keeps standalone PRs and shows matching stack members with the first layer at the bottom`() {
         val state = DemoData.state(directory)
         val filtered = listOf(140, 143, 139, 141).map { n -> state.pulls.single { it.number == n } }
         val group = groupInbox(filtered, state.stacks).single()
         assertEquals("Stack #12 · 2 of 3 PRs", group.label)
-        assertEquals(listOf(141, 143), group.visible.map { it.number })
-        assertEquals(listOf(140, 141, 143, 139), orderInbox(filtered, group.visible.associate { it.number to group }).map { it.number })
+        assertEquals(listOf(143, 141), group.visible.map { it.number })
+        assertEquals(listOf(140, 143, 141, 139), orderInbox(filtered, group.visible.associate { it.number to group }).map { it.number })
         assertEquals(filtered, orderInbox(filtered, emptyMap()))
     }
 
