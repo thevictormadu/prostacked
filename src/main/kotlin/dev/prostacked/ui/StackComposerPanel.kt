@@ -120,13 +120,21 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         })
         search.addDocumentListener(object : DocumentAdapter() { override fun textChanged(e: DocumentEvent) = refreshBranches() })
         search.textEditor.addActionListener { addChoice(available.selectedValue ?: search.text.trim()) }
-        base.addActionListener { layerModel.removeElement(baseBranch); refreshBranches() }
+        base.addActionListener { layerModel.removeElement(baseBranch); error.text = baseProblem().orEmpty(); refreshBranches() }
         layers.cellRenderer = StackComposerPreviewRenderer(
             { existingStack?.base ?: baseBranch }, { plan.toSet() }, { branches.toSet() }, { counts })
         layers.fixedCellWidth = 0
         layers.selectionMode = ListSelectionModel.SINGLE_SELECTION
         layers.addListSelectionListener { updatePreviewActions() }
+        error.text = baseProblem().orEmpty()
         refreshBranches()
+    }
+    /** `gh stack` can't tell two stacks apart when a branch is a layer in one and the base of the other. */
+    fun baseProblem(occupied: Set<String> = excluded): String? {
+        if (addingLayers || baseBranch !in occupied) return null
+        val name = middleEllipsis(baseBranch, error.getFontMetrics(error.font), JBUI.scale(220))
+        return "<html>${com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(name)} is already in a stack.<br>" +
+            "To build on it, open that stack and use Add layer.</html>"
     }
     fun addChoice(name: String) {
         val problem = when {
@@ -136,10 +144,10 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             layerModel.contains(name) -> "That branch is already selected."
             else -> null
         }
-        error.text = problem.orEmpty()
+        error.text = (problem ?: baseProblem()).orEmpty()
         if (problem == null) { layerModel.addElement(name); search.text = ""; refreshBranches() }
     }
-    fun validationError(): String? = if (baseBranch.isBlank()) "Select a base branch." else if (plan.isEmpty()) "Add at least one layer." else null
+    fun validationError(): String? = if (baseBranch.isBlank()) "Select a base branch." else baseProblem() ?: if (plan.isEmpty()) "Add at least one layer." else null
     private fun move(delta: Int) {
         val value = layers.selectedValue ?: return
         val index = layerModel.indexOf(value)

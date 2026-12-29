@@ -41,6 +41,7 @@ internal class StackCreationPanel(
     private fun load() {
         actions.loadComposer(null) { form ->
             composer = form
+            form.onPlanChanged = { render(service.state) }
             add(form)
             render(service.state)
         }
@@ -49,6 +50,7 @@ internal class StackCreationPanel(
     private fun render(state: WorkspaceState) {
         composer?.isVisible = !state.busy
         create.isVisible = composer != null && !state.busy
+        create.isEnabled = composer?.baseProblem() == null
         retry.isVisible = composer == null && !state.busy
         cancel.isVisible = state.busy
         status.icon = if (state.busy) AnimatedIcon.Default.INSTANCE else null
