@@ -173,6 +173,14 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         target.details?.layer?.pr?.let { item("Review PR #$it", { !service.state.busy }, ::review) }
         item("Checkout branch…", ::canCheckout, ::checkout)
         val stack = service.state.stack ?: return
+        fun publishable() = service.state.let { state ->
+            layerPullRequest(stack, state.stackDetails, target.branch, state.pulls, state.repository?.slug.orEmpty())
+        }
+        if (!target.base) publishable()?.let { layer ->
+            item("Push and create pull request…" + layer.blocker?.let { " ($it)" }.orEmpty(), {
+                service.state.let { !it.busy && !it.offline && !service.demo && it.stack == stack } && publishable()?.blocker == null
+            }) { publishable()?.takeIf { it.blocker == null }?.let { service.tabs?.openLayerCreation(it) } }
+        }
         if (!target.base) {
             group.addSeparator()
             foldItems(stack, target.branch).forEach { entry -> item(entry.text, { entry.enabled }, entry.run) }

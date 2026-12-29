@@ -71,6 +71,19 @@ class PullRequestCreation(private val repo: Repository, private val runner: Proc
         return PullCreationPreview(base, head, baseSha, headSha, mergeBase, commits, files)
     }
 
+    /** Plain pushes can't publish rewritten commits, and a PR on an outdated base would include the lower layer's changes. */
+    fun layerProblem(target: LayerPullRequest, token: Cancellation): String? {
+        fun sha(ref: String) = runner.run(repo.root, listOf("git", "rev-parse", "--verify", "--quiet", "$ref^{commit}"), cancellation = token)
+            .takeIf { it.code == 0 }?.stdout?.trim()
+        val remoteBase = sha("refs/remotes/${repo.remote}/${target.base}") ?: return "${target.base} isn't on GitHub yet. Publish it first."
+        val localBase = sha("refs/heads/${target.base}")
+        if (target.base != target.stack.base && localBase != null && localBase != remoteBase)
+            return "${target.base} differs from GitHub. Use Push stack to update it first."
+        val remoteHead = sha("refs/remotes/${repo.remote}/${target.head}") ?: return null
+        val contained = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", remoteHead, "refs/heads/${target.head}"), cancellation = token).code == 0
+        return if (contained) null else "${target.head} was rewritten after it was pushed. Use Push stack to publish it."
+    }
+
     fun commitPreview(preview: PullCreationPreview, sha: String, token: Cancellation): CreationDiffPreview {
         val commit = preview.commits.firstOrNull { it.sha == sha } ?: error("Choose a commit from this branch comparison.")
         // A merge commit is shown against its first parent; an initial commit is shown against an empty tree.

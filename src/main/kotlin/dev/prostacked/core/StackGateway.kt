@@ -160,6 +160,12 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
             StackLayer(it.child("head").str("ref"), it.int("number"), it.str("state"), it.str("title"))
         })
     }
+    /** Adds a newly created layer PR to its stack on GitHub. The PR already exists, so a failure is a warning. */
+    fun linkLayer(target: LayerPullRequest, created: Int, cancel: Cancellation): String? {
+        val command = stackLinkCommand(target, created) ?: return null
+        return runCatching { runner.run(repo.root, command, cancellation = cancel).checkedStackOutput("Add PR #$created to the stack") }
+            .exceptionOrNull()?.let { "PR created, but it was not added to the stack on GitHub. Push stack will add it. ${it.message.orEmpty()}".trim() }
+    }
     fun mergeThrough(stack: PrStack, through: Int, cancel: Cancellation, method: String = "squash", progress: (String) -> Unit = {}): String = git.exclusive {
         require(!stack.locallyModified) { "Push the modified stack before merging it." }
         require(stack.layers.any { it.pr == through })

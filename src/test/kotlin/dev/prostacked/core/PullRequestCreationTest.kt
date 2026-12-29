@@ -177,6 +177,25 @@ class PullRequestCreationTest {
         val text = engine.description(engine.preview(base, head, Cancellation()), "Feature", AiProvider.CODEX, CopilotOptions(), ReviewPreferences(), Cancellation())
         assertTrue(text.contains("## Summary")); assertTrue(api.calls.isEmpty())
     }
+    @Test fun `a stack layer must sit on a published base and must not need a force push`() {
+        val (repo, git) = setup(); val engine = PullRequestCreation(repo, runner, Api(repo, runner))
+        git.git("switch", "-c", "upper", head.name)
+        Files.writeString(repo.root.resolve("upper.txt"), "1"); git.git("add", "."); commit(git, "Upper")
+        val stack = PrStack(4, "main", listOf(StackLayer(head.name, 1), StackLayer("upper", null)))
+        val layer = LayerPullRequest(stack, "upper", head.name, listOf(1))
+        fun problem() = engine.layerProblem(layer, Cancellation())
+        assertContains(problem().orEmpty(), "isn't on GitHub")
+        git.git("push", "origin", head.name); assertNull(problem())
+        git.git("push", "origin", "upper")
+        Files.writeString(repo.root.resolve("upper.txt"), "2"); git.git("add", "."); commit(git, "More")
+        assertNull(problem(), "New commits on top are a normal push")
+        git.git("-c", "commit.gpgsign=false", "commit", "--amend", "-m", "x"); git.git("reset", "--hard", "HEAD~1")
+        git.git("-c", "commit.gpgsign=false", "commit", "--amend", "-m", "Rewritten")
+        assertContains(problem().orEmpty(), "rewritten")
+        git.git("push", "--force", "origin", "upper"); assertNull(problem())
+        git.git("switch", head.name); git.git("-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "unpushed")
+        assertContains(problem().orEmpty(), "differs from GitHub")
+    }
     @Test fun `commit filtering shows only that commit and loads files from its own revisions`() {
         val (repo, git) = setup(); val api = Api(repo, runner); val engine = PullRequestCreation(repo, runner, api)
         git.git("switch", head.name)

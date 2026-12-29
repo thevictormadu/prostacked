@@ -32,6 +32,7 @@ internal class PullRequestCreationPanel(
     private val service: WorkspaceService,
     private val initialHead: String,
     private val selectHead: (String) -> Boolean,
+    private val layer: LayerPullRequest? = null,
     private val created: (PullRequest) -> Unit,
 ) : JPanel(CardLayout()), Disposable {
     private val repository = requireNotNull(service.state.repository)
@@ -40,6 +41,9 @@ internal class PullRequestCreationPanel(
     private var preview: PullCreationPreview? = null
     private var existingPull: PullRequest? = null
     private var duplicateChecked = false
+    private var layerProblem: String? = null
+    /** The stack layer this form publishes, unless other branches were selected since. */
+    private fun currentLayer() = layer?.takeIf { it.head == head?.name && it.base == base?.name }
     private var displayed: CreationDiffPreview? = null
     private var lastPreviewedPath: String? = null
     private var base: CreationBranch? = null
@@ -219,7 +223,12 @@ internal class PullRequestCreationPanel(
         }) { result ->
             if (!current(repo)) return@task
             options = result
-            base = result.bases.firstOrNull { it.name == base?.name } ?: result.bases.firstOrNull { it.name == result.defaultBase } ?: result.bases.firstOrNull()
+            val requestedBase = base?.name ?: layer?.base
+            if (layer != null && base == null && result.bases.none { it.name == layer.base }) {
+                showLoading(error = "${layer.base} isn't on GitHub yet. Publish it first, then retry.")
+                return@task
+            }
+            base = result.bases.firstOrNull { it.name == requestedBase } ?: result.bases.firstOrNull { it.name == result.defaultBase } ?: result.bases.firstOrNull()
             val requested = head?.name ?: initialHead
             val candidate = result.heads.firstOrNull { it.name == requested }
                 ?: result.heads.firstOrNull { it.name != base?.name }
@@ -235,7 +244,7 @@ internal class PullRequestCreationPanel(
         val repo = repository
         val b = base; val h = head
         preview = null; displayed = null; lastPreviewedPath = null
-        existingPull = null; duplicateChecked = false
+        existingPull = null; duplicateChecked = false; layerProblem = null
         files.model = DefaultTreeModel(changedFilesRoot(emptyList())); refreshControls()
         if (b == null || h == null || b.name == h.name) {
             showForm()
@@ -243,20 +252,22 @@ internal class PullRequestCreationPanel(
         }
         showLoading(b.name, h.name)
         val demoPulls = service.state.pulls
+        val stackLayer = currentLayer()
         service.task("Checking branches and existing pull requests", { token ->
             val existing = if (service.demo) existingOpenPullRequest(demoPulls, repo.slug, h.name, b.name)
                 else service.pullCreation(repo).existing(h.name, b.name, token)
             val comparison = if (existing != null) null else if (service.demo) demoCreationPreview(b, h)
                 else service.pullCreation(repo).preview(b, h, token)
-            existing to comparison
+            val problem = stackLayer?.takeUnless { service.demo }?.let { service.pullCreation(repo).layerProblem(it, token) }
+            Triple(existing, comparison, problem)
         }, failed = { error ->
             if (current(repo) && base == b && head == h) {
                 showForm()
                 status.text = error.message ?: "Could not compare branches. Refresh to retry."
             }
-        }) { (existing, comparison) ->
+        }) { (existing, comparison, problem) ->
             if (!current(repo) || base != b || head != h) return@task
-            existingPull = existing; duplicateChecked = true; preview = comparison
+            existingPull = existing; duplicateChecked = true; preview = comparison; layerProblem = problem
             if (comparison != null) showComparison(comparison.allChanges()) else refreshControls()
             showForm()
         }
@@ -285,7 +296,7 @@ internal class PullRequestCreationPanel(
         existingPullLink.text = existingPull?.let { "#${it.number}" }.orEmpty()
         existingPullLink.toolTipText = existingPull?.let { "Open PR #${it.number}: ${it.head} → ${it.base}" }
         existingPullWarning.isVisible = existingPull != null; existingPullLink.isVisible = existingPull != null; existingPullLink.isEnabled = !busy
-        create.isEnabled = !busy && !state.offline && duplicateChecked && existingPull == null && request != null && problem == null
+        create.isEnabled = !busy && !state.offline && duplicateChecked && existingPull == null && layerProblem == null && request != null && problem == null
         createAction.isEnabled = create.isEnabled
         createDraftAction.isEnabled = create.isEnabled
         create.text = if (busy && state.message == "Creating pull request") "Creating…" else "Create Pull Request"
@@ -296,10 +307,12 @@ internal class PullRequestCreationPanel(
             base != null && base?.name == head?.name -> "Choose different base and head branches."
             existingPull != null -> "Open the existing pull request above, or select different branches."
             !duplicateChecked -> "Could not verify whether a pull request already exists. Refresh to retry."
+            layerProblem != null -> layerProblem
             problem != null -> problem
             options == null || preview == null -> state.message
             selected != null -> "Previewing ${selected.shortSha}. The PR will include all changes between the selected branches."
-            else -> "Committed changes only. Create pushes the selected head branch." + if (options!!.warnings.isNotEmpty()) " Some picker options could not be loaded; refresh to retry." else ""
+            else -> "Committed changes only. Create pushes the selected head branch" +
+                (currentLayer()?.let { " and adds the pull request to ${it.stack.number?.let { n -> "Stack #$n" } ?: "its stack"}." } ?: ".") + if (options!!.warnings.isNotEmpty()) " Some picker options could not be loaded; refresh to retry." else ""
         }
         status.toolTipText = options?.warnings?.joinToString("\n")?.takeIf(String::isNotBlank)
         fun selection(link: ActionLink, candidates: List<CreationOption>, chosen: Set<String>, empty: String) {
@@ -347,7 +360,7 @@ internal class PullRequestCreationPanel(
     private fun create(asDraft: Boolean) {
         val repo = repository; val request = request(asDraft) ?: return
         if (!create.isEnabled) return
-        service.createPullRequest(repo, request, created) { existing ->
+        service.createPullRequest(repo, request, created, currentLayer()) { existing ->
             if (current(repo) && head?.name == request.preview.head.name && base?.name == request.preview.base.name) {
                 existingPull = existing; duplicateChecked = true; refreshControls()
             }

@@ -15,6 +15,8 @@ class WorkspaceTabsTest {
         assertFalse(target.restorable)
         assertEquals(target, WorkspaceTarget(creationHead = pr.head))
         assertNotEquals(target, WorkspaceTarget(creationHead = "other"))
+        val layer = WorkspaceTarget(creationHead = pr.head, creationBase = "below")
+        assertEquals("New PR", layer.title); assertFalse(layer.restorable); assertNotEquals(target, layer)
         val published = WorkspaceTarget(pr = pr.number)
         assertNotEquals(target, published)
         assertTrue(published.restorable)

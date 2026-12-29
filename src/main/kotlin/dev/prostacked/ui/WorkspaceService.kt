@@ -884,7 +884,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (confirm(project, "Checkout branch", prompt, "Checkout here")) checkout()
     }
     fun pullCreation(repo: Repository) = PullRequestCreation(repo, runner, github(repo))
-    fun createPullRequest(repo: Repository, request: PullCreationRequest, complete: (PullRequest) -> Unit, onExisting: (PullRequest) -> Unit = {}) {
+    fun createPullRequest(repo: Repository, request: PullCreationRequest, complete: (PullRequest) -> Unit, layer: LayerPullRequest? = null, onExisting: (PullRequest) -> Unit = {}) {
         if (state.repository != repo || state.busy || state.offline) return
         task("Creating pull request", { token ->
             try {
@@ -896,7 +896,10 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     PullCreationResult(template.copy(number = (state.pulls.maxOfOrNull { it.number } ?: 0) + 1,
                         title = request.title, body = request.body, head = request.preview.head.name, base = request.preview.base.name,
                         draft = request.draft, author = state.account), emptyList())
-                } else pullCreation(repo).create(request, token)
+                } else pullCreation(repo).create(request, token).let { result ->
+                    val warning = layer?.let { stackGateway(repo).linkLayer(it, result.pr.number, token) }
+                    result.copy(warnings = result.warnings + listOfNotNull(warning))
+                }
             } catch (existing: ExistingPullRequestException) {
                 PullCreationResult(existing.pullRequest, emptyList(), created = false)
             }
