@@ -166,7 +166,7 @@ class StackWorkflowTest {
         val git = repo(); Files.writeString(temp.resolve("file.txt"), "uncommitted")
         val commands = mutableListOf<List<String>>(); val runner = fake(commands = commands)
         val gateway = StackGateway(Repository(temp, "acme", "app"), runner, GitHubGateway(temp, runner))
-        assertFails { gateway.addLayer(stack, "three", Cancellation()) }
+        assertFails { gateway.addLayers(stack, listOf("three", "four"), Cancellation()) }
         assertFails { gateway.create("main", listOf("new"), Cancellation()) }
         assertEquals("main", git.branch()); assertTrue(commands.isEmpty())
     }
@@ -251,10 +251,62 @@ class StackWorkflowTest {
     @Test fun `add layer selects the top and create uses the selected base before CLI writes`() {
         val git = repo(); val calls = mutableListOf<List<String>>(); val runner = fake(commands = calls)
         val gateway = StackGateway(Repository(temp, "acme", "app"), runner, GitHubGateway(temp, runner))
-        gateway.addLayer(stack, "new-layer", Cancellation())
+        gateway.addLayers(stack, listOf("new-layer"), Cancellation())
         assertEquals("two", git.branch()); assertTrue(listOf("gh", "stack", "add", "new-layer") in calls)
         gateway.create("main", listOf("brand-new"), Cancellation())
         assertEquals("main", git.branch()); assertTrue(listOf("gh", "stack", "init", "--base", "main", "brand-new") in calls)
+    }
+    /** Tracks the stack like the CLI does; [reply] can replace the outcome of adding a branch. */
+    private fun growing(commands: MutableList<List<String>>, layers: MutableList<String> = mutableListOf("one", "two"),
+                        reply: (String) -> CommandResult? = { null }) = object : ProcessRunner() {
+        override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation, timeout: Duration, onLine: (String) -> Unit): CommandResult {
+            if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+            if (arguments.take(3) == listOf("gh", "stack", "view")) return CommandResult(0,
+                json.toJson(objectOf("trunk" to "main", "branches" to layers.map { mapOf("name" to it) })), "")
+            commands.add(arguments)
+            val branch = arguments.last()
+            return reply(branch) ?: CommandResult(0, "Added $branch", "").also { layers.add(branch) }
+        }
+    }
+    private fun gateway(runner: ProcessRunner) = StackGateway(Repository(temp, "acme", "app"), runner, GitHubGateway(temp, runner))
+
+    @Test fun `several layers are added one at a time from the bottom up`() {
+        repo(); val commands = mutableListOf<List<String>>()
+        val result = gateway(growing(commands)).addLayers(stack, listOf("three", "four", "five"), Cancellation())
+        assertEquals(listOf("three", "four", "five").map { listOf("gh", "stack", "add", it) }, commands)
+        assertEquals(listOf("one", "two", "three", "four", "five"), result.stack.layers.map { it.branch })
+        assertNull(result.error); assertTrue(result.remaining.isEmpty())
+    }
+    @Test fun `a failure part way keeps the added layers and never attempts the rest`() {
+        repo(); val commands = mutableListOf<List<String>>()
+        val runner = growing(commands) { if (it == "four") CommandResult(1, "", "add refused") else null }
+        val result = gateway(runner).addLayers(stack, listOf("three", "four", "five"), Cancellation())
+        assertEquals(listOf("three"), result.added); assertEquals(listOf("four", "five"), result.remaining)
+        assertEquals(listOf("one", "two", "three"), result.stack.layers.map { it.branch })
+        assertTrue(result.error?.message.orEmpty().contains("add refused"))
+        assertEquals(listOf("three", "four"), commands.map { it.last() })
+    }
+    @Test fun `a layer the CLI recorded before failing counts as added`() {
+        repo(); val layers = mutableListOf("one", "two")
+        val runner = growing(mutableListOf(), layers) { branch -> layers.add(branch); CommandResult(1, "", "late failure") }
+        val result = gateway(runner).addLayers(stack, listOf("three", "four"), Cancellation())
+        assertEquals(listOf("three"), result.added); assertEquals(listOf("four"), result.remaining)
+    }
+    @Test fun `cancelling between layers reports what was added`() {
+        repo(); val token = Cancellation(); val layers = mutableListOf("one", "two")
+        val runner = growing(mutableListOf(), layers) { branch -> layers.add(branch); token.cancel(); CommandResult(0, "Added $branch", "") }
+        val result = gateway(runner).addLayers(stack, listOf("three", "four"), token)
+        assertEquals(listOf("three"), result.added); assertEquals(listOf("four"), result.remaining)
+        assertTrue(result.error is java.util.concurrent.CancellationException)
+    }
+    @Test fun `nothing is added when the first layer fails or the plan is invalid`() {
+        val git = repo(); val commands = mutableListOf<List<String>>()
+        val gateway = gateway(growing(commands) { CommandResult(1, "", "add refused") })
+        assertFails { gateway.addLayers(stack, listOf("three", "one"), Cancellation()) }
+        assertFails { gateway.addLayers(stack, listOf("three", "three"), Cancellation()) }
+        assertEquals("main", git.branch()); assertTrue(commands.isEmpty())
+        assertFails { gateway.addLayers(stack, listOf("three", "four"), Cancellation()) }
+        assertEquals(1, commands.size)
     }
     @Test fun `stack init adopts a layer without checking out the base in a second worktree`() {
         val git = repo()

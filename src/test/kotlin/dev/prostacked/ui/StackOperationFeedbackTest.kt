@@ -45,6 +45,17 @@ class StackOperationFeedbackTest {
         assertTrue(cancelled.detail.contains("does not undo"))
     }
 
+    @Test fun `adding layers names what was added and what was not`() {
+        val stack = PrStack(1, "main", listOf(StackLayer("one", 1)))
+        assertEquals("3 stack layers added", stackAddFeedback(StackAddResult(stack, listOf("a", "b", "c"))).title)
+        val stopped = stackAddFeedback(StackAddResult(stack, listOf("a"), listOf("b", "c"), error = IllegalStateException("Hook failed")))
+        assertEquals("Adding layers stopped: 1 of 3 added", stopped.title)
+        assertEquals(StackFeedbackKind.ERROR, stopped.kind)
+        listOf("Added: a", "Not added: b, c", "Hook failed").forEach { assertTrue(it in stopped.detail, it) }
+        val cancelled = stackAddFeedback(StackAddResult(stack, listOf("a"), listOf("b"), error = CancellationException()))
+        assertEquals(StackFeedbackKind.WARNING, cancelled.kind)
+    }
+
     @Test fun `partial push reports warnings rather than a second success`() {
         val partial = stackSubmissionFeedback(StackSubmissionResult("Pushed", listOf("PR #4: readiness update failed")), false)
         assertEquals(StackFeedbackKind.WARNING, partial.kind)

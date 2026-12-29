@@ -5,6 +5,7 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.*
 import com.intellij.util.ui.JBUI
+import dev.prostacked.core.displayStackCommand
 import dev.prostacked.core.pinned
 import java.awt.BorderLayout
 import java.awt.Dimension
@@ -22,11 +23,11 @@ internal data class ComposerBranches(val updated: Map<String, Long> = emptyMap()
  * The current branch is offered first when it can become a layer, and remote-only branches are tracked locally on submit.
  */
 internal class StackComposerPanel(private val branches: List<String>, defaultBase: String,
-                                  private val excluded: Set<String> = emptySet(), private val singleLayer: Boolean = false,
+                                  private val excluded: Set<String> = emptySet(), private val addingLayers: Boolean = false,
                                   private val existingStack: dev.prostacked.core.PrStack? = null, service: WorkspaceService? = null,
                                   private val details: ComposerBranches = ComposerBranches()) : JPanel(BorderLayout(0, JBUI.scale(10))) {
     val base = SearchableBranchComboBox(branches.pinned(details.defaultBranch) { it }) { branchDetail(it, forBase = true) }
-        .apply { selectedItem = defaultBase; isEnabled = !singleLayer }
+        .apply { selectedItem = defaultBase; isEnabled = !addingLayers }
     private val initialBase = base.selectedItem as? String ?: ""
     val search = SearchTextField(false).apply { textEditor.emptyText.text = "Search branches or type a new branch name" }
     private var counts = emptyMap<String, dev.prostacked.core.StackLayerCounts>()
@@ -38,7 +39,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
     val layers = JBList(previewModel)
     private val command = DialogCommandText()
     private val commandFooter = commandPreview(command).apply {
-        preferredSize = JBUI.size(510, 36); minimumSize = JBUI.size(0, 36)
+        preferredSize = JBUI.size(510, if (addingLayers) 70 else 36); minimumSize = preferredSize.let { Dimension(0, it.height) }
     }
     val error = JBLabel().apply { foreground = com.intellij.ui.JBColor.RED }
     val add = JButton("Add layer").apply { addActionListener { addChoice(available.selectedValue ?: search.text.trim()) } }
@@ -53,6 +54,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         moveDown.isEnabled = index > 0
         removeLayer.isEnabled = index >= 0
     }
+    var onPlanChanged: () -> Unit = {}
     val plan get() = layerModel.elements().toList()
     /** Planned layers that exist only on the remote; submitting creates local branches tracking them. */
     val remotePlan get() = plan.filter { it in details.remoteOnly }
@@ -83,7 +85,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         // Stack the lists vertically when the tool window is too narrow for two columns.
         add(object : JPanel(java.awt.GridLayout(1, 2, JBUI.scale(12), JBUI.scale(10))) {
             override fun doLayout() {
-                (layout as java.awt.GridLayout).rows = if (!singleLayer && width < JBUI.scale(540)) 2 else 1
+                (layout as java.awt.GridLayout).rows = if (!addingLayers && width < JBUI.scale(540)) 2 else 1
                 super.doLayout()
             }
         }.apply {
@@ -94,15 +96,23 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             })
             add(chosen)
         })
-        val hint = if (singleLayer) JBLabel("Adds a layer above the stack's top branch and checks it out.")
+        val hint = if (addingLayers) JBLabel("Adds layers above the stack's top branch and checks out the new top.")
             else JBLabel("Creation checks out the top layer.").apply { border = JBUI.Borders.emptyBottom(6) }
         add(column(error, hint, commandFooter), BorderLayout.SOUTH)
+        available.fixedCellWidth = 0 // Fit the viewport so names shorten instead of scrolling sideways.
         available.selectionMode = ListSelectionModel.SINGLE_SELECTION
         available.cellRenderer = object : com.intellij.ui.ColoredListCellRenderer<String>() {
             override fun customizeCellRenderer(list: JList<out String>, value: String?, index: Int, selected: Boolean, focus: Boolean) {
-                icon = AllIcons.Vcs.Branch; append(value.orEmpty())
-                value?.let { branchDetail(it, forBase = false) }?.let { append("  $it", com.intellij.ui.SimpleTextAttributes.GRAYED_ATTRIBUTES) }
-                toolTipText = value?.let { details.updated[it] }?.takeIf { it > 0 }?.let { "Last activity " + exactDate(it * 1000) }
+                val name = value.orEmpty()
+                val detail = branchDetail(name, forBase = false)?.let { "  $it" }.orEmpty()
+                icon = AllIcons.Vcs.Branch
+                val metrics = list.getFontMetrics(list.font)
+                val taken = AllIcons.Vcs.Branch.iconWidth + metrics.stringWidth(detail) + JBUI.scale(28)
+                append(middleEllipsis(name, metrics, if (list.width > 0) (list.width - taken).coerceAtLeast(JBUI.scale(80)) else Int.MAX_VALUE))
+                if (detail.isNotEmpty()) append(detail, com.intellij.ui.SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                getAccessibleContext().accessibleName = name + detail
+                toolTipText = com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(name) +
+                    (details.updated[name]?.takeIf { it > 0 }?.let { " · Last activity " + exactDate(it * 1000) }.orEmpty())
             }
         }
         available.addMouseListener(object : MouseAdapter() {
@@ -124,7 +134,6 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
             name == baseBranch -> "The base cannot also be a layer."
             name in excluded -> "This branch already belongs to a stack."
             layerModel.contains(name) -> "That branch is already selected."
-            singleLayer && !layerModel.isEmpty -> "Add one layer at a time."
             else -> null
         }
         error.text = problem.orEmpty()
@@ -143,10 +152,9 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         }
     }
     private fun refreshPreview() {
-        command.text = dev.prostacked.core.displayStackCommand(
-            if (singleLayer) listOf("gh", "stack", "add") + plan
-            else listOf("gh", "stack", "init", "--base", baseBranch) + plan) +
-            if (plan.isEmpty()) " <branch>" else ""
+        val commands = if (addingLayers) plan.ifEmpty { listOf(null) }.map { listOf("gh", "stack", "add") + listOfNotNull(it) }
+            else listOf(listOf("gh", "stack", "init", "--base", baseBranch) + plan)
+        command.text = commands.joinToString("\n", transform = ::displayStackCommand) + if (plan.isEmpty()) " <branch>" else ""
         command.caretPosition = 0
         val selected = layers.selectedValue
         previewModel.clear()
@@ -154,6 +162,7 @@ internal class StackComposerPanel(private val branches: List<String>, defaultBas
         previewModel.addElement(existingStack?.base ?: baseBranch)
         if (selected != null) layers.setSelectedValue(selected, false)
         updatePreviewActions()
+        onPlanChanged()
         counts = emptyMap()
         metrics?.request(existingStack?.base ?: baseBranch, existingStack?.layers.orEmpty().map { it.branch } + plan)
     }

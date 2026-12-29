@@ -5,6 +5,10 @@ import java.time.Duration
 
 enum class StackTracking { TRACKED, MISSING, DIFFERENT, UNKNOWN }
 
+/** [stack] holds the layers that are really in place. [error] is set when adding stopped early. */
+data class StackAddResult(val stack: PrStack, val added: List<String>, val remaining: List<String> = emptyList(),
+                          val output: String = "", val error: Throwable? = null)
+
 class StackGateway(private val repo: Repository, private val runner: ProcessRunner, private val github: GitHubGateway) {
     private val git = GitWorkspace(repo.root, runner)
     fun available(): Boolean = runCatching { runner.run(repo.root, listOf("gh", "stack", "--help")).code == 0 }.getOrDefault(false)
@@ -75,16 +79,37 @@ class StackGateway(private val repo: Repository, private val runner: ProcessRunn
         git.ensureClean()
         runner.run(repo.root, listOf("gh", "stack", "checkout", layer.branch), cancellation = cancel).checked("Checkout stack layer")
     }
-    fun addLayer(stack: PrStack, branch: String, cancel: Cancellation, progress: (String) -> Unit = {}): String = git.exclusive {
+    /**
+     * Adds [branches] bottom to top; `gh stack add` accepts one at a time and checks out each new top.
+     * The whole plan is validated first. Layers added before a later step fails stay in the stack and are reported in the result.
+     */
+    fun addLayers(stack: PrStack, branches: List<String>, cancel: Cancellation, progress: (String) -> Unit = {}): StackAddResult = git.exclusive {
         git.ensureClean()
-        require(branch !in stack.layers.map { it.branch } && branch != stack.base) { "That branch is already in the stack." }
+        val existing = stack.layers.map { it.branch } + stack.base
+        branches.firstOrNull { it in existing }?.let { throw IllegalArgumentException("$it is already in the stack.") }
         val top = requireNotNull(stack.layers.lastOrNull()).branch
-        validateTracked(top, listOf(branch), allowStaleTrunk = false); cancel.check()
+        validateTracked(top, branches, allowStaleTrunk = false); cancel.check()
         git.git("switch", "--", top)
-        requireCurrent(stack)
-        val command = listOf("gh", "stack", "add", branch)
-        progress(displayStackCommand(command))
-        runner.run(repo.root, command, cancellation = cancel, onLine = progress).checkedStackOutput("Add stack layer")
+        var grown = stack
+        val output = mutableListOf<String>()
+        branches.forEachIndexed { index, branch ->
+            val next = grown.copy(layers = grown.layers + StackLayer(branch, null))
+            try {
+                cancel.check()
+                requireCurrent(grown)
+                val command = listOf("gh", "stack", "add", branch)
+                progress(displayStackCommand(command))
+                output += runner.run(repo.root, command, cancellation = cancel, onLine = progress).checkedStackOutput("Add stack layer")
+                grown = next
+            } catch (e: Exception) {
+                // The CLI can record the layer before it reports a failure or is cancelled.
+                val recorded = runCatching { matches(next, current()) }.getOrDefault(false)
+                if (index == 0 && !recorded) throw e
+                val added = branches.take(if (recorded) index + 1 else index)
+                return@exclusive StackAddResult(if (recorded) next else grown, added, branches.drop(added.size), output.joinToString("\n"), e)
+            }
+        }
+        StackAddResult(grown, branches, output = output.joinToString("\n"))
     }
     fun validateModify(stack: PrStack) { git.ensureClean(); requireCurrent(stack) }
     private fun requireCurrent(stack: PrStack) {

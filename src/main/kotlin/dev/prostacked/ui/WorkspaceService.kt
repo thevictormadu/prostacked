@@ -309,6 +309,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }) { value ->
             val feedback = if (value is StackSubmissionResult) stackSubmissionFeedback(value, paused)
                 else if (value is StackRemovalResult) stackRemovalFeedback(value)
+                else if (value is StackAddResult) stackAddFeedback(value)
                 else stackSuccessFeedback(label, (value as? String).orEmpty(), paused)
             terminal?.finish(feedback)
             stackTerminal = null

@@ -2,6 +2,7 @@ package dev.prostacked.ui
 
 import com.intellij.openapi.progress.ProcessCanceledException
 import dev.prostacked.core.PrStack
+import dev.prostacked.core.StackAddResult
 import dev.prostacked.core.StackCommandDeclined
 import dev.prostacked.core.StackSubmissionResult
 import dev.prostacked.core.StackRemovalResult
@@ -77,6 +78,23 @@ internal fun stackRemovalFeedback(result: StackRemovalResult): StackOperationFee
     result.error != null -> StackOperationFeedback("Unstack stopped", result.error, StackFeedbackKind.ERROR, result.completed.joinToString("\n"))
     else -> StackOperationFeedback("Stack unstacked", "The selected unstack actions completed. Review the details for the actions performed.",
         StackFeedbackKind.INFORMATION, result.completed.joinToString("\n"))
+}
+
+internal fun stackAddFeedback(result: StackAddResult): StackOperationFeedback {
+    val error = result.error ?: return StackOperationFeedback(
+        if (result.added.size == 1) "Stack layer added" else "${result.added.size} stack layers added",
+        "${if (result.added.size == 1) "The layer was" else "The layers were"} added locally. Publish stack PRs when you are ready.",
+        StackFeedbackKind.INFORMATION, result.output)
+    val cancelled = error is CancellationException || error is ProcessCanceledException
+    val total = result.added.size + result.remaining.size
+    return StackOperationFeedback("${if (cancelled) "Adding layers cancelled" else "Adding layers stopped"}: ${result.added.size} of $total added",
+        buildString {
+            append("Added: ${result.added.joinToString(", ")}")
+            if (result.remaining.isNotEmpty()) append("\nNot added: ${result.remaining.joinToString(", ")}")
+            error.message?.takeIf(String::isNotBlank)?.let { append("\n$it") }
+            append("\nThe added layers stay in the stack.")
+            if (result.remaining.isNotEmpty()) append(" Use Add layer again for the rest.")
+        }, if (cancelled || error is StackCommandDeclined) StackFeedbackKind.WARNING else StackFeedbackKind.ERROR, result.output)
 }
 
 internal fun stackSubmissionFeedback(result: StackSubmissionResult, paused: Boolean): StackOperationFeedback {
