@@ -395,4 +395,44 @@ class StackWorkflowTest {
         assertFalse(behind.needsRepair)
         assertTrue(behind.layers.last().needsRebase == true)
     }
+
+    private fun GitWorkspace.save(name: String, vararg options: String) {
+        Files.writeString(temp.resolve("$name.txt"), "$name ${options.size} ${System.nanoTime()}"); git("add", ".")
+        git("-c", "commit.gpgsign=false", "commit", "-m", name, *options)
+    }
+    /** main <- one <- two <- three, all local, with bases recorded by gh-stack. */
+    private fun chain(git: GitWorkspace): PrStack {
+        var parent = "main"
+        val names = listOf("one", "two", "three")
+        val bases = names.map { name ->
+            git.git("switch", "-C", name, parent)
+            git.git("rev-parse", parent).also { git.save(name); parent = name }
+        }
+        Files.writeString(git.commonDir().resolve("gh-stack"), json.toJson(objectOf("schemaVersion" to 1, "stacks" to listOf(objectOf(
+            "trunk" to objectOf("branch" to "main"),
+            "branches" to names.zip(bases).map { (name, base) -> objectOf("branch" to name, "base" to base) })))))
+        return PrStack(null, "main", names.map { StackLayer(it, null) })
+    }
+
+    @Test fun `changing a lower layer asks for a rebase and never for a repair`() {
+        val git = repo(); val stack = chain(git)
+        val loader = StackDetailsLoader(Repository(temp, "acme", "app"), fake(stack), Cancellation())
+        val oldOne = git.git("rev-parse", "one")
+        fun check(vararg behind: String) {
+            val details = loader.load(stack)
+            assertFalse(details.needsRepair, details.layers.mapNotNull { it.repairReason }.toString())
+            assertEquals(behind.toList(), details.layers.filter { it.needsRebase == true }.map { it.layer.branch })
+        }
+        check()
+        git.git("switch", "one"); git.save("one", "--amend"); check("two")
+        // Rebasing with plain Git fixes the history but leaves gh-stack's recorded bases stale.
+        val amended = git.git("rev-parse", "one"); val oldTwo = git.git("rev-parse", "two")
+        git.git("-c", "commit.gpgsign=false", "rebase", "--onto", "one", oldOne, "two")
+        git.git("-c", "commit.gpgsign=false", "rebase", "--onto", "two", oldTwo, "three")
+        assertEquals(setOf("two", "three"), brokenStackBases(git, stack, git.branches().toSet()))
+        check()
+        assertEquals(amended, StackModification(Repository(temp, "acme", "app"), ProcessRunner()).snapshot(stack).bases["two"])
+        git.git("switch", "one"); git.save("one", "--amend"); check("two")
+        git.git("switch", "two"); git.save("two", "--amend"); check("two", "three")
+    }
 }

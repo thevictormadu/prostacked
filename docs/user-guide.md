@@ -101,9 +101,9 @@ Review the destination PR, affected branches and commit counts, then choose **Fo
 
 ### Repair a stack
 
-Opening or refreshing a stack checks local ancestry. An amber **Stack history is inconsistent** banner identifies missing recorded bases and layers that forked independently from the trunk. Choose **Review and repair** to preview the proposed changes. You can still review PRs and check out branches. The panel disables stack changes until a refresh confirms the history is consistent. If a parent simply gained new commits, use **Rebase whole stack** instead.
+Opening or refreshing a stack checks local ancestry. An amber **Stack history is inconsistent** banner identifies layers that forked independently from the trunk or lost their base. Choose **Review and repair** to preview the proposed changes. You can still review PRs and check out branches. The panel disables stack changes until a refresh confirms the history is consistent. If you changed a lower layer by adding or amending commits, the layer above shows **Needs rebase**; use **Rebase whole stack** instead. Stacks rebased with plain `git rebase` are recognized as consistent.
 
-Changing a PR’s target branch leaves the underlying Git history intact. If the PRs are ordered correctly on GitHub but each branch started on `main`, open **Stacks → More actions → Repair stack…**. Start on any clean local branch with the stack tracked by gh-stack and the active branches available locally and on the configured remote.
+Changing a PR’s target branch leaves the underlying Git history intact. If the PRs are ordered correctly on GitHub but each branch started on `main`, open **Stacks → More actions → Repair stack…**. Start on any clean local branch with the stack tracked by gh-stack and the active branches available locally. Layers with a PR must also exist on the configured remote. Layers you haven't pushed yet are repaired from their local commits and stay local until you use **Push stack**.
 
 The preview fetches the trunk and active layers. Check the layer order and proposed action before continuing.
 

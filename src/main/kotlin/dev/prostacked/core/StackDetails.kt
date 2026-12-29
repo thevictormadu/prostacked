@@ -145,30 +145,37 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
     }
 
     private fun checkHistory(stack: PrStack, layers: List<StackLayerDetails>, local: Set<String>): List<StackLayerDetails> {
-        val broken = brokenStackBases(git, stack.copy(layers = layers.map { it.layer }), local)
+        val active = stack.copy(layers = layers.map { it.layer })
+        val recorded = recordedStackBases(git, active)
+        val broken = brokenStackBases(git, active, local)
         val trunk = if (stack.base in local) "refs/heads/${stack.base}" else "refs/remotes/${repo.remote}/${stack.base}"
         return layers.mapIndexed { index, row ->
             val name = row.layer.branch
             val parent = layers.subList(0, index).lastOrNull { it.layer.branch == row.effectiveBase }?.layer
             val reason = when {
                 row.layer.state.equals("merged", true) -> return@mapIndexed row.copy(needsRebase = null)
-                name in broken -> "$name no longer contains its recorded base."
-                row.needsRebase != true || parent == null || parent.state.equals("merged", true) -> null
-                independent(trunk, parent.branch, name) -> "$name does not build on ${parent.branch}."
+                // A plain git rebase leaves gh-stack's recorded base behind. The history itself is already right.
+                row.needsRebase == false -> null
+                parent == null || parent.state.equals("merged", true) || row.needsRebase == null ->
+                    if (name in broken) "$name no longer contains its recorded base." else null
+                independent(trunk, parent.branch, name, recorded[name].takeIf { name !in broken }) -> "$name does not build on ${parent.branch}."
                 else -> null
             }
             if (reason == null) row else row.copy(needsRebase = false, repairReason = reason)
         }
     }
 
-    // A parent that simply advanced still shares layer history with its child.
+    // A parent that advanced or was rewritten still shares layer history with its child, so a rebase is enough.
     // Independent siblings share only commits already on the trunk.
-    private fun independent(trunk: String, parent: String, child: String): Boolean {
+    private fun independent(trunk: String, parent: String, child: String, recordedBase: String?): Boolean {
         val lower = "refs/heads/$parent"
         val fork = runner.run(repo.root, listOf("git", "merge-base", "--all", lower, "refs/heads/$child"))
         if (fork.code != 0 || fork.stdout.trim().lines().size != 1) return false
         fun onTrunk(ref: String) = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", ref, trunk)).code
-        return onTrunk(fork.stdout.trim()) == 0 && onTrunk(lower) == 1
+        if (onTrunk(fork.stdout.trim()) != 0 || onTrunk(lower) != 1) return false
+        // After an amend, the child still contains the parent's earlier tip, known from gh-stack or the parent's reflog.
+        val earlier = runner.run(repo.root, listOf("git", "merge-base", "--fork-point", lower, "refs/heads/$child"))
+        return listOfNotNull(recordedBase, earlier.stdout.trim().takeIf { earlier.code == 0 && it.isNotBlank() }).none { onTrunk(it) == 1 }
     }
 }
 

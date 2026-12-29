@@ -51,6 +51,7 @@ internal class StackRestoreDialog(project: Project, private val plan: StackResto
                     if (layer.blocked) icon = AllIcons.General.Warning
                 })
                 add(JBLabel(if (plan.replay != null) "Expected parent · " + (plan.layers.getOrNull(plan.layers.indexOf(layer) - 1)?.name ?: plan.stack.base)
+                else if (!layer.published) "Local only · ${layer.local.take(10)}"
                 else "Local ${layer.local.take(10)}  →  ${plan.remoteName} ${layer.remote.take(10)}").apply {
                     foreground = UIUtil.getContextHelpForeground()
                 })

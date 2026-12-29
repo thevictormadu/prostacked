@@ -46,6 +46,8 @@
       <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
       <li>Add layer accepts several branches at once. If one can't be added, ProStacked keeps the layers already added and lists the rest.</li>
       <li>Long branch names in New Stack and Add layer are shortened in the middle, so similar names stay distinguishable. Hover to see the full name.</li>
+      <li>Changing a lower layer no longer marks the layers above as <b>Needs repair</b>. They show <b>Needs rebase</b> only when they are behind, including in stacks rebased with plain <code>git rebase</code>.</li>
+      <li>Fixed: Repair stack failed when a layer had not been pushed yet. Such layers are now repaired locally and are never published by the repair.</li>
       <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
       <li>Profile pictures in the Author filter, the Request review picker, the New PR reviewer and assignee pickers (with an avatar stack for your selection), and the Drafts list. Teams use a team icon; AI drafts keep the AI icon.</li>
       <li>Commits in a PR's Activity show the author's GitHub profile picture when GitHub links the commit to an account, instead of a letter.</li>
