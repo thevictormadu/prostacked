@@ -73,7 +73,13 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         textEditor.emptyText.text = "Search pull requests and stacks"
         com.intellij.ui.components.TextComponentEmptyText.setupPlaceholderVisibility(textEditor)
         textEditor.accessibleContext.accessibleName = "Search pull requests and stacks"
-        toolTipText = "Search by title, number, branch, or author"
+        toolTipText = "Search by title, number, branch, author, or GitHub PR URL"
+    }
+    private val openUrl = com.intellij.ui.components.ActionLink("Open PR from URL").apply {
+        isVisible = false
+        addActionListener {
+            PullRequestLink.parse(search.text)?.let { PullRequestNavigation.open(service.project, it) }
+        }
     }
     private val preferences = com.intellij.ide.util.PropertiesComponent.getInstance(service.project)
     private var inboxKey: String? = null
@@ -163,7 +169,11 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
 
         val top = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.empty(10, 12, 4, 12)
-            add(search, BorderLayout.NORTH)
+            add(JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(search, BorderLayout.NORTH)
+                add(openUrl, BorderLayout.SOUTH)
+            }, BorderLayout.NORTH)
             add(filterRow, BorderLayout.CENTER)
         }
         prList.apply {
@@ -189,8 +199,14 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         stackList.selectionMode = ListSelectionModel.SINGLE_SELECTION
 
         search.addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(e: DocumentEvent) { if (!restoring) { filters = filters.copy(query = search.text); persistInbox(); renderLists(service.state) } }
+            override fun textChanged(e: DocumentEvent) {
+                openUrl.isVisible = PullRequestLink.parse(search.text) != null
+                if (!restoring) { filters = filters.copy(query = search.text); persistInbox(); renderLists(service.state) }
+            }
         })
+        search.textEditor.addActionListener {
+            PullRequestLink.parse(search.text)?.let { PullRequestNavigation.open(service.project, it) }
+        }
         // Returning from details or switching tabs starts with a neutral list.
         listOf(prList, stackList).forEach { list ->
             list.addHierarchyListener { event ->

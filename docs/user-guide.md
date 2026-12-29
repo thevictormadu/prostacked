@@ -14,6 +14,7 @@
 ## Your first review
 
 1. Search for a PR in **ProStacked**, then click it. Enter opens its published Summary & Activity, or the last file you reviewed. You can keep working on another branch, including with uncommitted edits.
+2. To open a GitHub PR by URL, paste its link into the search field and select **Open PR from URL** or press Enter. ProStacked focuses an open project with a matching remote. Otherwise, locate an existing project or open the prefilled clone dialog and choose a destination. The PR opens after the project loads. The current branch stays unchanged. If GitHub access fails, use **Retry** after checking your GitHub access.
 2. Select a changed file in the sidebar to open its published diff.
 3. Hover a commentable line and click **+**. Select multiple lines first for a range comment. **Suggest a change** inserts the selected code in an editable suggestion block.
 4. Choose **Save draft** to keep a private comment. You can edit or delete it before publication.

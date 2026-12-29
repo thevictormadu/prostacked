@@ -372,7 +372,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     }
 
     fun cancel() { cancellation.cancel(); reads.forEach(Cancellation::cancel); message("Cancelling… any partial code changes remain available for inspection.") }
-    fun connect(root: Path) {
+    fun connect(root: Path, afterConnected: () -> Unit = {}) {
         if (demo) { change { DemoData.state(root) }; return }
         task("Loading GitHub pull requests", { _ ->
             val cached = cache.read(root)
@@ -396,6 +396,30 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             if (loaded.setup != null) { change { loaded }; return@task }
             change { loaded.copy(activeFixThreads = it.activeFixThreads, activeFixProviders = it.activeFixProviders, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher(); refreshWorktrees()
             if (!loaded.offline) loadStackMembership(loaded)
+            afterConnected()
+        }
+    }
+
+    fun openLinkedPull(root: Path, link: PullRequestLink, opened: () -> Unit) {
+        if (state.busy) return
+        if (state.repository?.root != root || !state.repository?.slug.equals(link.slug, true)) {
+            connect(root) {
+                if (state.repository?.slug.equals(link.slug, true)) openLinkedPull(root, link, opened)
+                else notify("Repository does not match", "Open the project for ${link.slug} and retry.", NotificationType.ERROR)
+            }
+            return
+        }
+        val repo = state.repository ?: return
+        task("Finding PR #${link.number}", {
+            check(repo.slug.equals(link.slug, true)) { "The open repository does not match ${link.slug}." }
+            github().pull(repo, link.number)
+        }, failed = { error ->
+            notify("Could not open PR #${link.number}", "${error.message ?: "Check GitHub access."} Use Open PR from URL to retry.", NotificationType.ERROR, "Retry") {
+                openLinkedPull(root, link, opened)
+            }
+        }) { pr ->
+            opened()
+            openReview(pr)
         }
     }
     private fun loadStackMembership(loaded: WorkspaceState) {
