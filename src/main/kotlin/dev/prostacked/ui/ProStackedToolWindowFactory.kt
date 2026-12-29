@@ -3,9 +3,7 @@ package dev.prostacked.ui
 import com.intellij.icons.AllIcons
 import com.intellij.ide.DataManager
 import com.intellij.ide.BrowserUtil
-import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.ui.awt.RelativePoint
-import java.awt.datatransfer.StringSelection
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.DefaultActionGroup
@@ -206,6 +204,11 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             val group = groups[pr.number]
             return group?.takeIf { stackHeaderLinkHit(it, pr, point, prList.getCellBounds(index, index), prList.font) }
         }
+        fun headerAt(index: Int, point: Point): InboxGroup? {
+            val pr = prs.getElementAt(index)
+            val group = groups[pr.number] ?: return null
+            return group.takeIf { stackHeaderHit(it, pr, point, prList.getCellBounds(index, index), prList.font, it.key in collapsed) }
+        }
         fun openGroup(group: InboxGroup) {
             service.openStack(group.stack)
         }
@@ -237,6 +240,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
                 if (!e.isPopupTrigger) return
                 val index = prList.locationToIndex(e.point)
                 if (index >= 0 && prList.getCellBounds(index, index).contains(e.point)) {
+                    headerAt(index, e.point)?.let { return showStackMenu(it, e.point) }
                     prList.selectedIndex = index
                     prList.selectedValue?.let { showPrMenu(it, e.point) }
                 } else prList.clearSelection()
@@ -256,7 +260,9 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             override fun actionPerformed(e: java.awt.event.ActionEvent) {
                 val pr = prList.selectedValue ?: return
                 val bounds = prList.getCellBounds(prList.selectedIndex, prList.selectedIndex)
-                showPrMenu(pr, Point(bounds.x + JBUI.scale(8), bounds.y + bounds.height))
+                val point = Point(bounds.x + JBUI.scale(8), bounds.y + bounds.height)
+                val group = groups[pr.number]
+                if (group != null && group.key in collapsed) showStackMenu(group, point) else showPrMenu(pr, point)
             }
         })
         stackList.addMouseListener(object : MouseAdapter() {
@@ -334,20 +340,33 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         }
     }
 
-    private fun showPrMenu(pr: PullRequest, point: Point) {
-        val group = DefaultActionGroup()
-        fun item(title: String, icon: Icon, enabled: () -> Boolean = { true }, action: () -> Unit) {
-            group.add(object : DumbAwareAction(title, null, icon) {
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled() }
-                override fun actionPerformed(e: AnActionEvent) = action()
-            })
-        }
+    private fun DefaultActionGroup.item(title: String, icon: Icon, enabled: () -> Boolean = { true }, action: () -> Unit) {
+        add(object : DumbAwareAction(title, null, icon) {
+            override fun getActionUpdateThread() = ActionUpdateThread.EDT
+            override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled() }
+            override fun actionPerformed(e: AnActionEvent) = action()
+        })
+    }
+
+    private fun showPrMenu(pr: PullRequest, point: Point) = showInboxMenu(point) {
         item("Review PR", AllIcons.Actions.CheckOut, { !service.state.busy }) { service.openReview(pr) }
         item("View Pull Request in Browser", AllIcons.Vcs.Vendors.Github, { pr.url.isNotBlank() }) { BrowserUtil.browse(pr.url) }
-        item("Copy Pull Request URL", AllIcons.Actions.Copy, { pr.url.isNotBlank() }) {
-            CopyPasteManager.getInstance().setContents(StringSelection(pr.url))
+        item("Copy Pull Request URL", AllIcons.Actions.Copy, { pr.url.isNotBlank() }) { copyToClipboard(pr.url) }
+    }
+
+    private fun showStackMenu(group: InboxGroup, point: Point) {
+        val stackUrl = if (service.demo) null else service.state.stackBrowserUrl(group.stack)
+        val pullUrls = if (service.demo) emptyList() else service.state.stackPullRequestUrls(group.stack)
+        showInboxMenu(point) {
+            item("Open Stack", AllIcons.Vcs.Branch) { service.openStack(group.stack) }
+            item("View Stack in Browser", AllIcons.Vcs.Vendors.Github, { stackUrl != null }) { stackUrl?.let { BrowserUtil.browse(it) } }
+            item("Copy Stack URL", AllIcons.Actions.Copy, { stackUrl != null }) { stackUrl?.let(::copyToClipboard) }
+            item("Copy All Pull Request URLs", AllIcons.Actions.Copy, { pullUrls.isNotEmpty() }) { copyToClipboard(pullUrls.joinToString("\n")) }
         }
+    }
+
+    private fun showInboxMenu(point: Point, items: DefaultActionGroup.() -> Unit) {
+        val group = DefaultActionGroup().apply(items)
         JBPopupFactory.getInstance().createActionGroupPopup(null, group,
             DataManager.getInstance().getDataContext(prList), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true)
             .show(RelativePoint(prList, point))

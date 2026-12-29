@@ -21,6 +21,11 @@ internal fun stackHeaderLinkHit(group: InboxGroup?, pr: PullRequest, point: Poin
         point.x - bounds.x in stackHeaderLinkX() until stackHeaderLinkX() + metrics.stringWidth(group.title)
 }
 
+/** The whole header row, including the chevron and count. A collapsed group shows nothing but its header. */
+internal fun stackHeaderHit(group: InboxGroup?, pr: PullRequest, point: Point, bounds: Rectangle, font: Font, collapsed: Boolean): Boolean =
+    group != null && group.visible.firstOrNull()?.number == pr.number && bounds.contains(point) &&
+        (collapsed || point.y - bounds.y < stackHeaderHeight(font))
+
 internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val collapsed: (InboxGroup) -> Boolean = { false }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
     private val prRenderer = PullRequestCellRenderer(worktree)
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {

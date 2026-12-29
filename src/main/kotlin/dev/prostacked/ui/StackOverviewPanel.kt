@@ -2,6 +2,7 @@ package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
@@ -20,6 +21,7 @@ import java.awt.Dimension
 import java.awt.Rectangle
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.datatransfer.StringSelection
 import javax.swing.*
 
 private fun WorkspaceState.repositoryBrowserUrl(): String? {
@@ -28,10 +30,20 @@ private fun WorkspaceState.repositoryBrowserUrl(): String? {
         ?.url?.substringBeforeLast("/pull/") ?: "https://github.com/${repo.slug}"
 }
 
-internal fun WorkspaceState.stackBrowserUrl(): String? {
-    val number = stack?.number ?: return null
+internal fun WorkspaceState.stackBrowserUrl(target: PrStack? = stack): String? {
+    val number = target?.number ?: return null
     return repositoryBrowserUrl()?.let { "$it/stack/$number" }
 }
+
+/** Every PR in the stack, including ones hidden by inbox filters, in review order from the first layer up. */
+internal fun WorkspaceState.stackPullRequestUrls(target: PrStack? = stack): List<String> {
+    if (target == null) return emptyList()
+    val repository = repositoryBrowserUrl() ?: return emptyList()
+    val layers = stackDetails?.takeIf { it.stack == target }?.layers?.map { it.layer } ?: target.layers
+    return layers.mapNotNull { it.pr }.distinct().map { "$repository/pull/$it" }
+}
+
+internal fun copyToClipboard(text: String) = CopyPasteManager.getInstance().setContents(StringSelection(text))
 
 internal fun WorkspaceState.currentStackTracking(): StackTracking =
     stackDetails?.takeIf { it.stack == stack && it.branch == branch && stackDetailsError == null }
@@ -78,6 +90,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         addActionListener { openStackInGitHub() }
     }
     private fun stackUrl() = if (service.demo) null else service.state.stackBrowserUrl()
+    private fun pullRequestUrls() = if (service.demo) emptyList() else service.state.stackPullRequestUrls()
     private fun openStackInGitHub() { stackUrl()?.let { BrowserUtil.browse(it) } }
 
     private val summary = JBLabel().apply { font = JBUI.Fonts.smallFont() }
@@ -347,7 +360,13 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             StackModification(it, service.runner).interrupted()
         } == true
         popup(event, "Stack actions",
-            listOf(MenuItem("Open stack in GitHub", stackUrl() != null, AllIcons.Vcs.Vendors.Github, ::openStackInGitHub)),
+            listOf(
+                MenuItem("Open stack in GitHub", stackUrl() != null, AllIcons.Vcs.Vendors.Github, ::openStackInGitHub),
+                MenuItem("Copy stack URL", stackUrl() != null, AllIcons.Actions.Copy) { stackUrl()?.let(::copyToClipboard) },
+                MenuItem("Copy all pull request URLs", pullRequestUrls().isNotEmpty(), AllIcons.Actions.Copy) {
+                    copyToClipboard(pullRequestUrls().joinToString("\n"))
+                }
+            ),
             listOf(MenuItem("Merge through selected layer…", canOperate() && service.state.stackDetailsError == null &&
                 canMergeThrough(stack, service.state.stackDetails, layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } }),
             foldItems(stack, layer?.branch) + MenuItem("Modify stack…", canOperate()) { legacy.modifyStack(stack) },

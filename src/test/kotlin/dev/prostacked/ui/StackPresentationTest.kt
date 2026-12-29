@@ -24,6 +24,16 @@ class StackPresentationTest {
         assertNull(state.copy(repository = null).stackBrowserUrl())
     }
 
+    @Test fun `stack PR links cover every published layer from the first layer up`() {
+        val repo = Repository(Path.of("/tmp/demo"), "owner", "project")
+        val state = WorkspaceState(repository = repo)
+        val withLocalLayer = stack.copy(layers = stack.layers + StackLayer("local-only", null))
+        assertEquals((1..3).map { "https://github.com/owner/project/pull/$it" }, state.stackPullRequestUrls(withLocalLayer))
+        assertEquals("https://github.com/owner/project/stack/4", state.stackBrowserUrl(stack), "The inbox has no open stack of its own")
+        assertEquals(emptyList(), state.stackPullRequestUrls(null))
+        assertEquals(emptyList(), state.copy(repository = null).stackPullRequestUrls(stack))
+    }
+
     @Test fun `conflict and readiness badges appear together and clear after refresh`() {
         SwingUtilities.invokeAndWait {
             val layer = stack.layers.first()

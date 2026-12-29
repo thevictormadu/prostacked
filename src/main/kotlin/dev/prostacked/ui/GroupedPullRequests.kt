@@ -15,12 +15,12 @@ internal data class InboxGroup(val stack: PrStack, val visible: List<PullRequest
     val label: String get() = "$title · $countLabel"
 }
 
-/** Filter first. A group takes the position of its first match and orders its members base to tip. */
+/** Filter first. A group takes the position of its first match and orders its members tip to base, like the stack view. */
 internal fun groupInbox(filtered: List<PullRequest>, stacks: List<PrStack>): List<InboxGroup> {
     val byNumber = filtered.associateBy { it.number }
     val used = mutableSetOf<Int>()
     return stacks.mapNotNull { stack ->
-        val visible = stack.layers.mapNotNull { byNumber[it.pr] }.filter { used.add(it.number) }
+        val visible = stack.layers.mapNotNull { byNumber[it.pr] }.filter { used.add(it.number) }.asReversed()
         if (visible.isEmpty()) null else InboxGroup(stack, visible)
     }
 }
