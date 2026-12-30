@@ -46,6 +46,19 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
         ensureBranch(pr)
         // Divergence is allowed for inspecting local commits, but the published diff is labelled separately.
     }
+    /** Switches to the PR's branch and returns its local name. A fork's branch can share a name with one of yours, so only gh picks that one. */
+    fun checkoutPull(pr: PullRequest, repo: Repository, cancel: Cancellation): String {
+        val local = pr.headRepository.equals(repo.slug, true) && pr.head in branches()
+        when {
+            local && runCatching { branch() }.getOrNull() == pr.head -> Unit
+            local -> checkoutBranch(pr.head)
+            else -> exclusive {
+                ensureClean()
+                runner.run(root, listOf("gh", "pr", "checkout", pr.number.toString(), "--repo", repo.slug), cancellation = cancel).checked("Check out PR #${pr.number}")
+            }
+        }
+        return branch()
+    }
     fun checkoutBranch(name: String) = exclusive {
         require(name in branches()) { "Select an existing local branch." }; ensureClean()
         git("switch", "--", name)

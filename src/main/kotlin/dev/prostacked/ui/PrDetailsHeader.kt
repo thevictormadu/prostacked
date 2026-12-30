@@ -51,8 +51,8 @@ internal class PrDetailsHeader(openBrowser: () -> Unit, openBaseMenu: () -> Unit
 
     init {
         val githubActions = DefaultActionGroup(
-            githubAction("Open on GitHub", AllIcons.Vcs.Vendors.Github) { openBrowser() },
-            githubAction("Copy PR URL", AllIcons.Actions.Copy) { url ->
+            githubAction(MenuText.GITHUB, MenuIcons.GitHub) { openBrowser() },
+            githubAction(MenuText.COPY_PR, MenuIcons.Copy) { url ->
                 CopyPasteManager.getInstance().setContents(StringSelection(url))
             }
         )

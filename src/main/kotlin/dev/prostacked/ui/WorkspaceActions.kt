@@ -278,7 +278,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                     val state = service.state
                     e.presentation.isVisible = state.snapshot != null && visible(state)
                     e.presentation.isEnabled = state.snapshot != null && available(state)
-                    if (text.startsWith("Merge pull request")) state.mergeActionBlockedReason().let { reason ->
+                    if (text.startsWith("Merge PR")) state.mergeActionBlockedReason().let { reason ->
                         e.presentation.description = reason ?: description
                         e.presentation.text = mergeMenuText(reason)
                     }
@@ -292,15 +292,15 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         item("Mark PR ready for review", "Mark this draft pull request ready for review on GitHub.",
             visible = { it.snapshot?.pr?.let { pr -> pr.draft && pr.state == "open" } == true },
             available = { !it.busy && !it.offline }) { postPullRequest() }
-        item("Checkout PR branch…", "Switch the local working tree to this published revision.",
-            available = { !it.busy && !it.offline }) { service.withReviewCheckout("Checkout PR branch") { service.message("PR branch checked out.") } }
+        item(MenuText.CHECKOUT, "Switch the local working tree to this published revision.", MenuIcons.Checkout,
+            available = { !it.busy && !it.offline }) { service.withReviewCheckout("Check out branch") { service.message("PR branch checked out.") } }
         item("Request review…", "Choose reviewers on GitHub.", available = {
             !it.busy && !it.offline && it.snapshot?.pr?.state == "open" && !it.snapshot.pr.draft
         }) { anchor()?.let(::requestReview) }
-        item("Merge pull request…", "Preview merging this PR or its stack.", available = { it.mergeActionBlockedReason() == null }) { merge() }
-        item("Open on GitHub", "View this pull request in your browser.", AllIcons.Vcs.Vendors.Github,
+        item("Merge PR…", "Preview merging this PR or its stack.", available = { it.mergeActionBlockedReason() == null }) { merge() }
+        item(MenuText.GITHUB, "View this pull request in your browser.", MenuIcons.GitHub,
             available = { it.snapshot?.pr?.url?.isNotBlank() == true }) { BrowserUtil.browse(it.pr.url) }
-        item("Copy PR URL", "Copy this pull request's URL to the clipboard.", AllIcons.Actions.Copy,
+        item(MenuText.COPY_PR, "Copy this pull request's URL to the clipboard.", MenuIcons.Copy,
             available = { it.snapshot?.pr?.url?.isNotBlank() == true }) {
             com.intellij.openapi.ide.CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(it.pr.url))
         }

@@ -2,8 +2,6 @@ package dev.prostacked.ui
 
 import com.intellij.icons.AllIcons
 import com.intellij.ide.DataManager
-import com.intellij.ide.BrowserUtil
-import com.intellij.ui.awt.RelativePoint
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.DefaultActionGroup
@@ -257,7 +255,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
                 if (!e.isPopupTrigger) return
                 val index = prList.locationToIndex(e.point)
                 if (index >= 0 && prList.getCellBounds(index, index).contains(e.point)) {
-                    headerAt(index, e.point)?.let { return showStackMenu(it, e.point) }
+                    headerAt(index, e.point)?.let { return showStackMenu(it.stack, prList, e.point) }
                     prList.selectedIndex = index
                     prList.selectedValue?.let { showPrMenu(it, e.point) }
                 } else prList.clearSelection()
@@ -279,7 +277,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
                 val bounds = prList.getCellBounds(prList.selectedIndex, prList.selectedIndex)
                 val point = Point(bounds.x + JBUI.scale(8), bounds.y + bounds.height)
                 val group = groups[pr.number]
-                if (group != null && group.key in collapsed) showStackMenu(group, point) else showPrMenu(pr, point)
+                if (group != null && group.key in collapsed) showStackMenu(group.stack, prList, point) else showPrMenu(pr, point)
             }
         })
         stackList.addMouseListener(object : MouseAdapter() {
@@ -287,6 +285,23 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
                 val index = stackList.locationToIndex(e.point)
                 if (e.clickCount == 1 && SwingUtilities.isLeftMouseButton(e) && index >= 0 && stackList.getCellBounds(index, index).contains(e.point))
                     stackList.selectedValue?.let(service::openStack)
+            }
+        })
+        stackList.addMouseListener(object : com.intellij.ui.PopupHandler() {
+            override fun invokePopup(component: Component, x: Int, y: Int) {
+                val index = stackList.locationToIndex(Point(x, y))
+                if (index < 0 || !stackList.getCellBounds(index, index).contains(x, y)) return stackList.clearSelection()
+                stackList.selectedIndex = index
+                showStackMenu(stacks.getElementAt(index), stackList, Point(x, y))
+            }
+        })
+        stackList.inputMap.put(KeyStroke.getKeyStroke("shift F10"), "stackMenu")
+        stackList.inputMap.put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_CONTEXT_MENU, 0), "stackMenu")
+        stackList.actionMap.put("stackMenu", object : AbstractAction() {
+            override fun actionPerformed(e: java.awt.event.ActionEvent) {
+                val stack = stackList.selectedValue ?: return
+                val bounds = stackList.getCellBounds(stackList.selectedIndex, stackList.selectedIndex)
+                showStackMenu(stack, stackList, Point(bounds.x + JBUI.scale(8), bounds.y + bounds.height))
             }
         })
         stackList.inputMap.put(KeyStroke.getKeyStroke("ENTER"), "overview")
@@ -357,36 +372,21 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
         }
     }
 
-    private fun DefaultActionGroup.item(title: String, icon: Icon, enabled: () -> Boolean = { true }, action: () -> Unit) {
-        add(object : DumbAwareAction(title, null, icon) {
-            override fun getActionUpdateThread() = ActionUpdateThread.EDT
-            override fun update(e: AnActionEvent) { e.presentation.isEnabled = enabled() }
-            override fun actionPerformed(e: AnActionEvent) = action()
-        })
-    }
-
-    private fun showPrMenu(pr: PullRequest, point: Point) = showInboxMenu(point) {
-        item("Review PR", AllIcons.Actions.CheckOut, { !service.state.busy }) { service.openReview(pr) }
-        item("View Pull Request in Browser", AllIcons.Vcs.Vendors.Github, { pr.url.isNotBlank() }) { BrowserUtil.browse(pr.url) }
-        item("Copy Pull Request URL", AllIcons.Actions.Copy, { pr.url.isNotBlank() }) { copyToClipboard(pr.url) }
-    }
-
-    private fun showStackMenu(group: InboxGroup, point: Point) {
-        val stackUrl = if (service.demo) null else service.state.stackBrowserUrl(group.stack)
-        val pullUrls = if (service.demo) emptyList() else service.state.stackPullRequestUrls(group.stack)
-        showInboxMenu(point) {
-            item("Open Stack", AllIcons.Vcs.Branch) { service.openStack(group.stack) }
-            item("View Stack in Browser", AllIcons.Vcs.Vendors.Github, { stackUrl != null }) { stackUrl?.let { BrowserUtil.browse(it) } }
-            item("Copy Stack URL", AllIcons.Actions.Copy, { stackUrl != null }) { stackUrl?.let(::copyToClipboard) }
-            item("Copy All Pull Request URLs", AllIcons.Actions.Copy, { pullUrls.isNotEmpty() }) { copyToClipboard(pullUrls.joinToString("\n")) }
+    private fun showPrMenu(pr: PullRequest, point: Point) {
+        val stack = service.state.stacks.firstOrNull { stack -> stack.layers.any { it.pr == pr.number } }
+        showContextMenu("ProStacked.Inbox", prList, point) {
+            PullRequestMenu(pr.head, pr.url, { !service.state.busy }, { service.openReview(pr) },
+                { service.canCheckoutPullRequest() }, { service.checkoutPullRequest(pr) }).addTo(this) {
+                stack?.let { item(MenuText.OPEN_STACK, MenuIcons.Stack) { service.openStack(it, pr.head) } }
+            }
         }
     }
 
-    private fun showInboxMenu(point: Point, items: DefaultActionGroup.() -> Unit) {
-        val group = DefaultActionGroup().apply(items)
-        JBPopupFactory.getInstance().createActionGroupPopup(null, group,
-            DataManager.getInstance().getDataContext(prList), JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true)
-            .show(RelativePoint(prList, point))
+    private fun showStackMenu(stack: PrStack, owner: JComponent, point: Point) = showContextMenu("ProStacked.InboxStack", owner, point) {
+        item(MenuText.OPEN_STACK, MenuIcons.Stack) { service.openStack(stack) }
+        separator()
+        stackLinkItems(if (service.demo) null else service.state.stackBrowserUrl(stack),
+            if (service.demo) emptyList() else service.state.stackPullRequestUrls(stack))
     }
 
     private fun statusBar(): JPanel = JPanel(BorderLayout()).apply strip@{

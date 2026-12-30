@@ -104,12 +104,12 @@ class StackOperationFeedbackTest {
     }
 
     @Test fun `toolbar activity maps stable operation labels to the correct action`() {
-        assertTrue(stackToolbarRunning("Push stack", "Pushing stack"))
-        assertTrue(stackToolbarRunning("Push stack", "Loading stack review states"))
+        assertTrue(stackToolbarRunning("Push stack…", "Pushing stack"))
+        assertTrue(stackToolbarRunning("Push stack…", "Loading stack review states"))
         assertTrue(stackToolbarRunning("Rebase…", "Rebase upstack"))
         assertTrue(stackToolbarRunning("Unstack…", "Unstacking"))
         assertTrue(stackToolbarRunning("More stack actions", "Merging stack"))
-        assertFalse(stackToolbarRunning("Push stack", "Loading stack details"))
-        assertFalse(stackToolbarRunning("Sync stack", null))
+        assertFalse(stackToolbarRunning("Push stack…", "Loading stack details"))
+        assertFalse(stackToolbarRunning("Sync stack…", null))
     }
 }
