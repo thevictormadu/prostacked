@@ -211,13 +211,15 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             val method = JComboBox(arrayOf("squash", "merge", "rebase"))
             val pruning = StackPruneControl(plan.preview, single = stack == null,
                 switchTo = plan.base.takeIf { plan.switchFrom != null }, skipped = plan.skipped)
-            val intent = if (stack == null) "Merge this pull request into its base branch."
-                else "Merge the selected range into $base."
+            val text = stack?.let { stackMergeText(it, number, layers.size, number == lastUnmergedLayer(it, before.stackDetails)?.pr) }
+            val intent = text?.intent ?: "Merge this pull request into its base branch."
             val facts = if (stack == null) {
                 requireNotNull(pr)
                 listOf("Pull request" to "#$number · ${pr.title}", "From" to pr.head, "Into" to base)
             } else listOf("Repository" to repo.slug, "Through" to "PR #$number")
-            val panel = OperationDialogPanel("$intent Repository protections apply. Queued PRs keep their local branches.",
+            val panel = OperationDialogPanel("$intent Repository protections apply. " +
+                (if (stack == null) "" else "Either every PR here merges or none do. If $base uses a merge queue, they join the queue instead. ") +
+                "Queued PRs keep their local branches.",
                 facts, stack, layers.map { it.branch }, "Merge method" to method, service = service, cleanup = pruning)
             fun updateCommand() = panel.updateCommand(if (stack == null)
                 listOf("gh", "pr", "merge", number.toString(), "--repo", repo.slug, "--${method.selectedItem}",
@@ -225,8 +227,8 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
                 else listOf("gh", "stack", "merge", number.toString(), "--merge-method", method.selectedItem.toString(), "--yes"))
             method.addActionListener { updateCommand() }
             updateCommand()
-            val title = if (stack == null) "Merge PR #$number" else "Merge stack through #$number"
-            val action = if (stack == null) "Merge pull request" else "Merge selected range"
+            val title = text?.title ?: "Merge PR #$number"
+            val action = text?.action ?: "Merge pull request"
             if (!FormDialog(project, title, panel, action).showAndGet()) return@task
             if (!current()) {
                 service.message("The checkout or review changed. Reopen the merge preview.")
@@ -466,7 +468,10 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
     fun mergeStack(stack: PrStack, through: Int) {
         val index = stack.layers.indexOfFirst { it.pr == through }
         if (index < 0) return
-        val selected = stack.layers.take(index + 1).filter { it.state != "merged" }
+        // The open stack view may know about merges the stack list has not picked up yet.
+        val merged = service.state.stackDetails?.takeIf { it.stack == stack }?.layers.orEmpty()
+            .filter { it.layer.state == "merged" }.map { it.layer.branch }.toSet()
+        val selected = stack.layers.take(index + 1).filter { it.state != "merged" && it.branch !in merged }
         previewMerge(through, stack, selected, stack.base)
     }
 }
