@@ -29,7 +29,11 @@ internal fun terminalAiError(text: String): String? = text.lineSequence().map { 
  * Uses the classic terminal widget, whose API is stable from 2025.1 onwards, inside the Terminal tool window.
  */
 internal object AiFixTerminal {
-    fun open(project: Project, command: AiTerminalCommand, onError: (String) -> Unit = {}, onFinished: (String) -> Unit = {}) {
+    /**
+     * [onWaiting] receives whether the AI seems to need the user and whether the user is already in its terminal.
+     */
+    fun open(project: Project, command: AiTerminalCommand, onError: (String) -> Unit = {}, onWaiting: (Boolean, Boolean) -> Unit = { _, _ -> },
+             onFinished: (String) -> Unit = {}): FixTerminalTab {
         val exitMarker = FixSession.exitMarker(requireNotNull(command.completionFile))
         val window = ToolWindowManager.getInstance(project).getToolWindow("Terminal")
             ?: error("The Terminal tool window is unavailable. Enable the Terminal plugin and retry.")
@@ -56,11 +60,15 @@ internal object AiFixTerminal {
             onFinished(outcome)
         }
         val reported = mutableSetOf<String>()
+        val attention = TerminalAttention()
         val timer = Timer(400) { event ->
             if (!finished && !project.isDisposed) {
-                terminalAiError(widget.text.takeLast(8000))?.takeIf { reported.add(it) }?.let(onError)
+                val text = widget.text.takeLast(8000)
+                terminalAiError(text)?.takeIf { reported.add(it) }?.let(onError)
                 val outcome = dev.prostacked.core.terminalFixOutcome(command.completionFile)
                 if (outcome == "failed" || Files.exists(exitMarker) || !process.isAlive) finish(outcome ?: "closed")
+                else if (attention.observe(System.nanoTime() / 1_000_000, text, widget.terminalPanel.windowTitle.orEmpty()))
+                    onWaiting(attention.waiting, com.intellij.util.ui.UIUtil.isFocusAncestor(widget.component))
             }
             if (finished) (event.source as Timer).stop()
         }.apply { isRepeats = true }
@@ -71,7 +79,16 @@ internal object AiFixTerminal {
         })
         timer.start()
         window.activate(null)
+        return object : FixTerminalTab {
+            override val open get() = !project.isDisposed && manager.getIndexOfContent(content) >= 0
+            override fun show() { if (open) window.activate { if (open) manager.setSelectedContent(content, true) } }
+        }
     }
+}
+
+internal interface FixTerminalTab {
+    val open: Boolean
+    fun show()
 }
 
 /** The connector's constructor takes a PtyProcess on 2025.x and a Process on 2026.x; both accept this instance. */

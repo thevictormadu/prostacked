@@ -25,6 +25,9 @@ internal object ProStackedColors {
     val failureForeground = named("Label.errorForeground", 0xA6474E, 0xDA979C)
     val warningBackground = named("Banner.warningBackground", 0xFFF3D6, 0x433821)
     val warningForeground = named("Label.warningForeground", 0x8A5A12, 0xE5BA73)
+    /** Solid, unlike the tinted status backgrounds: something is blocked until the user acts. */
+    val actionNeededBackground = named("ProStacked.ActionNeeded.background", 0xFFC247, 0xD9921A)
+    val actionNeededForeground = named("ProStacked.ActionNeeded.foreground", 0x1E1F22, 0x1E1F22)
     val neutralBackground = named("ProStacked.Status.neutralBackground", 0xECEDEF, 0x36383D)
     val neutralForeground = named("ProStacked.Status.neutralForeground", 0x6C7078, 0xA5A7AE)
     val notReadyBackground = named("ProStacked.Status.notReadyBackground", 0xF7EEDB, 0x423929)

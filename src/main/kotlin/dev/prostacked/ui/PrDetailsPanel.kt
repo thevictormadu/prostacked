@@ -386,7 +386,8 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
             operationStatus.text = "${state.message} · ${state.activeAiProvider.label}"
         }
         if (!state.busy && terminalProvider != null) {
-            operationStatus.text = "Fixing with ${terminalProvider.label} in terminal…"
+            val waiting = state.snapshot.threads.any { it.id in state.waitingFixThreads }
+            operationStatus.text = if (waiting) "An AI fix may need your input in the terminal" else "Fixing with ${terminalProvider.label} in terminal…"
             operationStatus.icon = AiProviderBranding.icon(terminalProvider)
             operationStatus.toolTipText = "Follow progress in the AI terminal. A summary will appear when it reports completion."
         }
