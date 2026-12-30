@@ -43,6 +43,9 @@ internal fun WorkspaceState.stackPullRequestUrls(target: PrStack? = stack): List
     return layers.mapNotNull { it.pr }.distinct().map { "$repository/pull/$it" }
 }
 
+internal fun WorkspaceState.pullRequestUrl(number: Int): String? =
+    pulls.firstOrNull { it.number == number }?.url?.takeIf { it.isNotBlank() } ?: repositoryBrowserUrl()?.let { "$it/pull/$number" }
+
 internal fun copyToClipboard(text: String) = CopyPasteManager.getInstance().setContents(StringSelection(text))
 
 internal fun WorkspaceState.currentStackTracking(): StackTracking =
@@ -86,7 +89,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     private val stackLink = ActionLink("").apply {
         foreground = UIUtil.getLabelForeground()
         font = heading.font
-        toolTipText = "Open stack in GitHub"
+        toolTipText = MenuText.GITHUB
         addActionListener { openStackInGitHub() }
     }
     private fun stackUrl() = if (service.demo) null else service.state.stackBrowserUrl()
@@ -171,34 +174,26 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         val target = listModel.getElementAt(index)
         if (target.mergedCount > 0) return
         list.selectedIndex = index
-        val group = DefaultActionGroup()
-        fun item(label: String, enabled: () -> Boolean, run: () -> Unit) {
-            group.add(object : DumbAwareAction(label) {
-                override fun getActionUpdateThread() = ActionUpdateThread.EDT
-                override fun update(e: AnActionEvent) {
-                    e.presentation.isEnabled = list.selectedValue == target && enabled()
-                }
-                override fun actionPerformed(e: AnActionEvent) {
-                    if (list.selectedValue == target && enabled()) run()
-                }
-            })
-        }
-        target.details?.layer?.pr?.let { item("Review PR #$it", { !service.state.busy }, ::review) }
-        item("Checkout branch…", ::canCheckout, ::checkout)
         val stack = service.state.stack ?: return
+        fun still(enabled: () -> Boolean) = { list.selectedValue == target && enabled() }
         fun publishable() = service.state.let { state ->
             layerPullRequest(stack, state.stackDetails, target.branch, state.pulls, state.repository?.slug.orEmpty())
         }
-        if (!target.base) publishable()?.let { layer ->
-            item("Push and create pull request…" + layer.blocker?.let { " ($it)" }.orEmpty(), {
-                service.state.let { !it.busy && !it.offline && !service.demo && it.stack == stack } && publishable()?.blocker == null
-            }) { publishable()?.takeIf { it.blocker == null }?.let { service.tabs?.openLayerCreation(it) } }
+        val number = target.details?.layer?.pr
+        showContextMenu("ProStacked.StackLayer", list, java.awt.Point(x, y)) {
+            PullRequestMenu(target.branch, number?.let(service.state::pullRequestUrl), still { !service.state.busy },
+                if (number == null) null else ::review, still(::canCheckout), ::checkout).addTo(this) {
+                if (!target.base) publishable()?.let { layer ->
+                    item("Push and create PR…" + layer.blocker?.let { " ($it)" }.orEmpty(), AllIcons.Actions.Upload, still {
+                        service.state.let { !it.busy && !it.offline && !service.demo && it.stack == stack } && publishable()?.blocker == null
+                    }) { publishable()?.takeIf { it.blocker == null }?.let { service.tabs?.openLayerCreation(it) } }
+                }
+            }
+            if (!target.base) {
+                separator()
+                foldItems(stack, target.branch).forEach { entry -> item(entry.text, null, still { entry.enabled }, entry.run) }
+            }
         }
-        if (!target.base) {
-            group.addSeparator()
-            foldItems(stack, target.branch).forEach { entry -> item(entry.text, { entry.enabled }, entry.run) }
-        }
-        ActionManager.getInstance().createActionPopupMenu("ProStacked.StackLayer", group).component.show(list, x, y)
     }
 
     private val toolbar: ActionToolbar
@@ -213,7 +208,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             group.add(object : DumbAwareAction(text, description, icon), TooltipDescriptionProvider {
                 init {
                     // Only the primary action keeps its label so the toolbar fits narrow tool windows.
-                    if (text == "Push stack")
+                    if (text == "Push stack…")
                         templatePresentation.putClientProperty(com.intellij.openapi.actionSystem.ex.ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
                 }
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -225,8 +220,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 override fun actionPerformed(e: AnActionEvent) = run(e)
             })
         }
-        action("Add layer", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, ::canOperate) { service.state.stack?.let(actions::add) }
-        action("Push stack", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
+        action("Add layer…", "Choose or create a branch above the top layer; checks out the new layer.", AllIcons.Vcs.Branch, ::canOperate) { service.state.stack?.let(actions::add) }
+        action("Push stack…", "Push the stack, create missing PRs, and choose which PRs are ready for review.", AllIcons.Actions.Upload, ::canOperate) { service.state.stack?.let { actions.operation(it, "push") } }
         action("Sync stack…", "Fetch, rebase, push and synchronize the stack with GitHub. Check out a layer first.", AllIcons.Actions.CheckOut, ::canOperate) { service.state.stack?.let { actions.operation(it, "sync") } }
         action("Rebase…", "Choose whole-stack, upstack, downstack or layer-only rebase. Partial rebases start at the selected layer.", ProStackedIcons.RebaseMenu, ::canOperate, ::showRebase)
         action("More stack actions", "Merge, fold, modify, or repair the stack and manage paused rebases.", ProStackedIcons.MoreMenu, run = ::showMore)
@@ -369,9 +364,9 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         } == true
         popup(event, "Stack actions",
             listOf(
-                MenuItem("Open stack in GitHub", stackUrl() != null, AllIcons.Vcs.Vendors.Github, ::openStackInGitHub),
-                MenuItem("Copy stack URL", stackUrl() != null, AllIcons.Actions.Copy) { stackUrl()?.let(::copyToClipboard) },
-                MenuItem("Copy all pull request URLs", pullRequestUrls().isNotEmpty(), AllIcons.Actions.Copy) {
+                MenuItem(MenuText.GITHUB, stackUrl() != null, MenuIcons.GitHub, ::openStackInGitHub),
+                MenuItem(MenuText.COPY_STACK, stackUrl() != null, MenuIcons.Copy) { stackUrl()?.let(::copyToClipboard) },
+                MenuItem(MenuText.COPY_ALL_PRS, pullRequestUrls().isNotEmpty(), MenuIcons.Copy) {
                     copyToClipboard(pullRequestUrls().joinToString("\n"))
                 }
             ),

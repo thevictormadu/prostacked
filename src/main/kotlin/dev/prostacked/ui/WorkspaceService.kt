@@ -854,13 +854,13 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     if (confirm(project, action, "${pr.head} is checked out in:\n${other.path}\n\nOpen that worktree, then run $action there?", "Open PR worktree")) openPrWorktree(other.path)
                 } else {
                     if (demo) {
-                        if (confirm(project, action, "Check out ${pr.head} to continue?", "Checkout ${pr.head}")) checkout()
+                        if (confirm(project, action, "Check out ${pr.head} to continue?", "Check out ${pr.head}")) checkout()
                         return@task
                     }
                     val target = repo.root.resolveSibling("${repo.root.fileName}-pr-${pr.number}")
                     when (com.intellij.openapi.ui.Messages.showDialog(project,
                         "Current checkout: $branch\nRequired: ${pr.head} at ${pr.headSha.take(10)}\n\nYou can check out here or create a separate worktree at:\n$target",
-                        action, arrayOf("Checkout here", "Create PR worktree", "Cancel"), 2, null)) {
+                        action, arrayOf("Check out here", "Create PR worktree", "Cancel"), 2, null)) {
                         0 -> checkout()
                         1 -> task("Creating PR worktree", { token -> git(repo).createPrWorktree(pr, repo, target, token) }) {
                             refreshWorktrees(); openPrWorktree(it)
@@ -869,6 +869,39 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 }
             }
         }
+    }
+
+    fun canCheckoutPullRequest() = !disposed && state.repository != null && !state.busy && !state.offline && !hasPausedStackRebase(state)
+
+    /** Checks out a PR's branch from the inbox, without opening its review first. */
+    fun checkoutPullRequest(pr: PullRequest) {
+        val repo = state.repository ?: return
+        val account = state.account
+        fun current() = canCheckoutPullRequest() && state.repository == repo && state.account == account && checkoutAvailable()
+        fun checkout() {
+            if (!current()) return
+            if (!demo) saveWorkspaceDocuments()
+            val stacks = state.stacks
+            runTask("Checking out ${pr.head}", OperationKind.CHECKOUT, { token ->
+                if (demo) pr.head else {
+                    check(!StackModification(repo, runner).interrupted()) {
+                        "Restore the interrupted modification from More stack actions before checking out a branch."
+                    }
+                    val workspace = git(repo)
+                    check(stacks.none { stackRebaseInProgress(workspace, it) }) { "Continue or abort the paused stack rebase before checking out a branch." }
+                    workspace.checkoutPull(pr, repo, token)
+                }
+            }, notifyOutcome = false, failed = { error ->
+                if (current()) showCheckoutBlocked(error, ::checkout)
+            }) { branch ->
+                if (state.repository == repo) change { it.copy(branch = branch, message = "Checked out $branch.") }
+            }
+        }
+        if (!current()) return
+        val other = if (demo) null else otherPrWorktree(state.worktrees, pr, repo.slug, repo.root)
+        if (other != null) {
+            if (confirm(project, "Check out branch", "${pr.head} is already checked out in:\n${other.path}", "Open PR worktree")) openPrWorktree(other.path)
+        } else if (confirm(project, "Check out branch", "Check out ${pr.head} in the current working tree?", "Check out here")) checkout()
     }
 
     fun checkoutLayer(layer: StackLayer, trackStack: Boolean = false) {
@@ -911,7 +944,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (!current()) return
         val prompt = if (trackStack) "Check out ${layer.branch} and set up local tracking for stack #${stack.number}?"
             else "Check out ${layer.branch} in the current working tree?"
-        if (confirm(project, "Checkout branch", prompt, "Checkout here")) checkout()
+        if (confirm(project, "Check out branch", prompt, "Check out here")) checkout()
     }
     fun pullCreation(repo: Repository) = PullRequestCreation(repo, runner, github(repo))
     fun createPullRequest(repo: Repository, request: PullCreationRequest, complete: (PullRequest) -> Unit, layer: LayerPullRequest? = null, onExisting: (PullRequest) -> Unit = {}) {

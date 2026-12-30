@@ -70,9 +70,9 @@ internal fun hasPausedStackRebase(state: WorkspaceState): Boolean {
 private fun sameStackForFeedback(first: PrStack, second: PrStack) = dev.prostacked.core.sameStack(first, second)
 
 internal fun stackToolbarRunning(action: String, label: String?): Boolean = when (action) {
-    "Add layer" -> label == "Adding stack layer"
-    "Push stack" -> label in setOf("Push stack", "Pushing stack", "Loading stack review states")
-    "Sync stack", "Sync stack…" -> label == "Sync stack"
+    "Add layer…" -> label == "Adding stack layer"
+    "Push stack…" -> label in setOf("Push stack", "Pushing stack", "Loading stack review states")
+    "Sync stack…" -> label == "Sync stack"
     "Rebase…" -> label?.startsWith("Rebase") == true
     "Unstack…" -> label in setOf("Unstack locally and on GitHub", "Remove local stack tracking", "Unstacking", "Loading unstack options")
     "More stack actions" -> label in setOf("Publishing stack PRs", "Merging stack", "Continue rebase", "Abort rebase")

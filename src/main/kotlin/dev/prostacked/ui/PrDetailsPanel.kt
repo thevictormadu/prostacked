@@ -265,7 +265,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
         val target = basePull
         fun active() = !disposed && service.state.repository == repo && service.state.snapshot?.pr?.number == pr.number
         val group = DefaultActionGroup().apply {
-            add(object : DumbAwareAction("Open pull request for this branch", baseLookupMessage, AllIcons.Actions.CheckOut) {
+            add(object : DumbAwareAction("Review PR for this branch", baseLookupMessage, MenuIcons.Review) {
                 override fun getActionUpdateThread() = ActionUpdateThread.EDT
                 override fun update(e: AnActionEvent) {
                     e.presentation.isEnabled = active() && target != null && !service.state.busy
@@ -282,7 +282,7 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
                 }
                 override fun actionPerformed(e: AnActionEvent) { if (active()) actions.changeBase() }
             })
-            add(object : DumbAwareAction("Copy branch name", "Copy ${pr.base}", AllIcons.Actions.Copy) {
+            add(object : DumbAwareAction(MenuText.COPY_BRANCH, "Copy ${pr.base}", MenuIcons.Copy) {
                 override fun actionPerformed(e: AnActionEvent) { CopyPasteManager.getInstance().setContents(StringSelection(pr.base)) }
             })
         }

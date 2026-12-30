@@ -108,7 +108,7 @@ internal class DraftQueuePanel(
         val editable = !busy && draft.kind == DraftKind.INLINE && draft.state !in setOf(DraftState.PUBLISHING, DraftState.NEEDS_RECHECK)
         item("Edit", com.intellij.icons.AllIcons.Actions.Edit, editable) { edit(draft) }
         group.addSeparator()
-        item(if (draft.id in included) "Exclude from Review" else "Include in Review", null, canInclude(draft)) { toggle(draft) }
+        item(if (draft.id in included) "Exclude from review" else "Include in review", null, canInclude(draft)) { toggle(draft) }
         delete?.let { remove ->
             group.addSeparator()
             item("Delete", com.intellij.icons.AllIcons.General.Remove, !busy && draft.state != DraftState.PUBLISHING) {

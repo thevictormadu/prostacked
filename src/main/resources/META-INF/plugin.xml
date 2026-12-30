@@ -43,6 +43,7 @@
     <ul>
       <li>After you resolve a stack's conflicts and finish the rebase, ProStacked asks you to push instead of offering to resolve the same conflicts again.</li>
       <li>A banner on the review comment follows an AI fix running in the terminal. It turns solid amber, and a notification appears, when the AI may need your input.</li>
+      <li>Right-click menus are consistent: PRs in the inbox and layers in a stack offer the same review, checkout, GitHub and copy actions with the same names and icons. Stacks in the <b>Stacks</b> view have a menu too.</li>
       <li>The inbox marks the pull request whose branch is checked out as <b>Current</b>, like the stack view.</li>
       <li>New Stack explains when the selected base is already in a stack, instead of failing when you create it.</li>
       <li>Stacks grouped in the inbox list the first layer at the bottom, matching the stack view.</li>
@@ -54,7 +55,7 @@
       <li>Long branch names in New Stack and Add layer are shortened in the middle, so similar names stay distinguishable. Hover to see the full name.</li>
       <li>Changing a lower layer no longer marks the layers above as <b>Needs repair</b>. They show <b>Needs rebase</b> only when they are behind, including in stacks rebased with plain <code>git rebase</code>.</li>
       <li>Fixed: Repair stack failed when a layer had not been pushed yet. Such layers are now repaired locally and are never published by the repair.</li>
-      <li>Right-click a stack layer without a PR and choose <b>Push and create pull request…</b> to publish just that layer with your own title and description. The PR is added to the stack on GitHub.</li>
+      <li>Right-click a stack layer without a PR and choose <b>Push and create PR…</b> to publish just that layer with your own title and description. The PR is added to the stack on GitHub.</li>
       <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
       <li>Profile pictures in the Author filter, the Request review picker, the New PR reviewer and assignee pickers (with an avatar stack for your selection), and the Drafts list. Teams use a team icon; AI drafts keep the AI icon.</li>
       <li>Commits in a PR's Activity show the author's GitHub profile picture when GitHub links the commit to an account, instead of a letter.</li>

@@ -303,8 +303,8 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                 if (!event.mouseEvent.isPopupTrigger || event.inlay != null) return
                 val selected = target(e, event.logicalPosition.line) ?: return
                 val group = DefaultActionGroup()
-                group.add(object : DumbAwareAction("Add comment") { override fun actionPerformed(event: AnActionEvent) { compose(selected) } })
-                if (selected.anchor.side == DiffSide.RIGHT) group.add(object : DumbAwareAction("Suggest a change") { override fun actionPerformed(event: AnActionEvent) { compose(selected, true) } })
+                group.add(object : DumbAwareAction("Add comment", null, ProStackedIcons.AddComment) { override fun actionPerformed(event: AnActionEvent) { compose(selected) } })
+                if (selected.anchor.side == DiffSide.RIGHT) group.add(object : DumbAwareAction("Suggest a change", null, com.intellij.icons.AllIcons.Actions.Edit) { override fun actionPerformed(event: AnActionEvent) { compose(selected, true) } })
                 ActionManager.getInstance().createActionPopupMenu("ProStacked.Diff", group).component.show(e.contentComponent, event.mouseEvent.x, event.mouseEvent.y)
                 event.consume()
             }

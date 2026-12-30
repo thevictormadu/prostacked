@@ -35,10 +35,10 @@ class MergeActionAvailabilityTest {
         val pr = PullRequest(7, "Title", "", "alex", "feature", "main", "head", "base", "open", false, "", "", "acme/app",
             mergeable = "blocked", reviewDecision = "REVIEW_REQUIRED", checksStatus = "SUCCESS")
         val state = WorkspaceState(branch = "feature", snapshot = ReviewSnapshot(pr, emptyList(), emptyList(), emptyList(), emptyList(), "head"))
-        assertEquals("Merge pull request… (approval required)", mergeMenuText(state.mergeActionBlockedReason()))
+        assertEquals("Merge PR… (approval required)", mergeMenuText(state.mergeActionBlockedReason()))
         assertEquals("Approval required before merging", pr.approvalNote())
         assertNull(pr.copy(draft = true).approvalNote())
         assertNull(pr.copy(reviewDecision = "APPROVED").approvalNote())
-        assertEquals("Merge pull request…", mergeMenuText(null))
+        assertEquals("Merge PR…", mergeMenuText(null))
     }
 }
