@@ -117,7 +117,7 @@ class StackReadinessTest {
         assertEquals("#350: checks are failing", mergeEntireStackBlocker(three, details(one, failing, draft)), "The lowest blocker comes first")
         assertEquals("#351: still a draft", mergeEntireStackBlocker(three, details(one, two, draft)))
         assertEquals("#349: required reviews are still outstanding", mergeEntireStackBlocker(three, details(one.copy(reviewDecision = "REVIEW_REQUIRED"), two, top)))
-        assertEquals("#351: merge readiness is unknown", mergeEntireStackBlocker(three, details(one, two, top.copy(mergeState = "UNKNOWN"))))
+        assertEquals("#351: GitHub is still checking, refresh to try again", mergeEntireStackBlocker(three, details(one, two, top.copy(mergeState = "UNKNOWN"))))
         assertEquals("three: no pull request yet", mergeEntireStackBlocker(three, details(one, two, top.copy(layer = StackLayer("three", null)))))
         assertEquals("loading stack details", mergeEntireStackBlocker(three, null))
         assertEquals("push the stack first", mergeEntireStackBlocker(three.copy(locallyModified = true), details(one, two, top)))
@@ -125,6 +125,15 @@ class StackReadinessTest {
         assertEquals("repair the stack first", mergeEntireStackBlocker(three, details(one, two, top.copy(repairReason = "Missing parent"))))
         assertEquals("Merge entire stack… (#350: checks are failing)", mergeEntireStackText("#350: checks are failing"))
         assertEquals("Merge entire stack…", mergeEntireStackText(null))
+    }
+
+    @Test fun `the sample stack shows its ready layer and names the blocked one`() {
+        val state = DemoData.state(java.nio.file.Path.of("."))
+        val stack = state.stacks.first()
+        val sample = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
+            DemoData.layerDetails(layer, index, state.pulls.firstOrNull { it.number == layer.pr }) }, "main")
+        assertEquals("ready", sample.layers.first().badgeState())
+        assertEquals("#142: reviewers have requested changes", mergeEntireStackBlocker(stack, sample))
     }
 
     @Test fun `the entire stack uses the same guards as other stack operations`() {

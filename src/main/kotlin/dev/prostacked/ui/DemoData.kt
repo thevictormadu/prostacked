@@ -50,6 +50,9 @@ public sealed class AuthService
         return WorkspaceState(repo, "you", prs, listOf(PrStack(12, "main", listOf(StackLayer("feature/database", 141, "open", "Create user database schema"), StackLayer("feature/auth-api", 142, "open", "Add authentication API"), StackLayer("feature/signup", 143, "draft", "Build sign-up screen"))), pausedStack),
             branch = "main", message = "DEMO · Sample data only. Click a PR to explore the review UI.")
     }
+    fun layerDetails(layer: StackLayer, index: Int, pr: PullRequest?) = StackLayerDetails(layer, pr?.draft, 12 + index * 9, index,
+        pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1),
+        mergeState = pr?.mergeable.orEmpty(), reviewDecision = pr?.reviewDecision.orEmpty())
     fun snapshot(pr: PullRequest) = ReviewSnapshot(pr,
         listOf(ChangedFile("src/AuthService.cs", null, "modified", 3, 1, patch),
             ChangedFile("tests/AuthServiceTests.cs", null, "added", 3, 0, "@@ -0,0 +1,3 @@\n+// Registration regression coverage\n+// Reject null requests before normalization.\n+// Add additional cases here."),

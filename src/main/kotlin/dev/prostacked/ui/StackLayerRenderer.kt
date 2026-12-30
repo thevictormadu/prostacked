@@ -63,7 +63,7 @@ internal fun StackLayerDetails.blockingReason(): String = when (badgeState()) {
     "draft" -> "Still a draft."
     "closed" -> "Closed without merging."
     "local" -> "No pull request yet."
-    else -> mergeBlocker() ?: "Merge readiness is unknown."
+    else -> mergeBlocker() ?: "GitHub is still checking, refresh to try again."
 }
 
 internal fun stackDisplayRows(stack: PrStack, details: StackDetails?, current: String): List<StackDisplayRow> {

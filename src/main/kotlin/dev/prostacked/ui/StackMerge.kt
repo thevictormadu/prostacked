@@ -19,7 +19,7 @@ internal fun mergeEntireStackBlocker(stack: PrStack, details: StackDetails?): St
     val last = lastUnmergedLayer(stack, details) ?: return "already merged"
     details.layers.firstOrNull { !it.layer.isMerged() && !it.isMergeable() }?.let { blocked ->
         val name = blocked.layer.pr?.let { "#$it" } ?: blocked.layer.branch
-        return "$name: ${blocked.blockingReason().removeSuffix(".").replaceFirstChar(Char::lowercase)}"
+        return "$name: ${blocked.blockingReason().removeSuffix(".").let { if (it.startsWith("GitHub")) it else it.replaceFirstChar(Char::lowercase) }}"
     }
     return if (canMergeThrough(stack, details, last.pr)) null else "refresh the stack to check again"
 }
