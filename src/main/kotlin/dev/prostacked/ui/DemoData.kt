@@ -4,6 +4,16 @@ import dev.prostacked.core.*
 import java.nio.file.Path
 
 internal object DemoData {
+    /** Shows a sample finding from another layer, preferring one above the reviewed PR. */
+    fun stackAssessment(thread: ReviewThread, pr: PullRequest, stack: PrStack): Assessment? {
+        val position = stack.layers.indexOfFirst { it.pr == pr.number }
+        val index = if (position < stack.layers.lastIndex) position + 1 else position - 1
+        val layer = stack.layers.getOrNull(index) ?: return null
+        val above = index > position; val line = thread.line ?: 1
+        return Assessment(thread.id, if (above) "Fixed in a layer above" else "Fixed in a layer below",
+            "Sample result: the request is checked for null in ${layer.pr?.let { "PR #$it" } ?: layer.branch}, before its fields are accessed.",
+            listOf("${thread.path}:$line"), layer = StackFinding(layer.branch, layer.pr, thread.path, line, above, fixed = true))
+    }
     val pausedStack = PrStack(null, "main", listOf(StackLayer("demo/rebase-base", null), StackLayer("demo/rebase-recovery", null), StackLayer("demo/rebase-tip", null)))
     val before = """namespace Demo;
 

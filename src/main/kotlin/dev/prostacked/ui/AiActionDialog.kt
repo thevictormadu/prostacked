@@ -35,12 +35,15 @@ internal enum class AiAction(val label: String, val start: String, val descripti
 internal data class AiActionOptions(
     val provider: AiProvider, val model: String, val instructions: String = "",
     val attachments: List<String> = emptyList(), val strictScope: Boolean = false,
+    /** Read the PR's other stack layers before deciding on a fix. */
+    val checkStack: Boolean = false,
 )
 
 internal class AiActionDialog(
     private val project: Project, private val root: Path, private val runner: ProcessRunner, private val demo: Boolean, pr: Int,
     private val action: AiAction, private val threads: List<ReviewThread>, initialProvider: AiProvider,
     initialInstructions: String = "", initialFiles: List<String> = emptyList(), initialStrictScope: Boolean = false,
+    otherLayers: Int = 0,
 ) : DialogWrapper(project) {
     private val tools = ProStackedToolSettings.get().state
     private var provider = initialProvider
@@ -49,7 +52,11 @@ internal class AiActionDialog(
         ReviewModelPicker(it, runner, discoverEnabled = !demo).apply { text = tools.options(it).model }
     }
     fun selection() = AiActionOptions(provider, models.getValue(provider).text, instructions,
-        files.toList(), action == AiAction.REVIEW && strictScope)
+        files.toList(), action == AiAction.REVIEW && strictScope, checkStack.isVisible && checkStack.isSelected)
+    private val checkStack = JBCheckBox("Also check other layers in this stack", true).apply {
+        isVisible = this@AiActionDialog.action != AiAction.REVIEW && otherLayers > 0
+        toolTipText = "Read ${if (otherLayers == 1) "the other layer" else "the $otherLayers other layers"} to see whether the change was already made there. Takes a little longer."
+    }
     private val files = initialFiles.toMutableList()
     private val context = JBTextArea(initialInstructions, 4, 42).apply {
         lineWrap = true
@@ -319,6 +326,7 @@ internal class AiActionDialog(
         add(branding)
         add(JBLabel(action.description))
         if (threads.isNotEmpty()) add(aiFeedbackPreview(threads))
+        add(checkStack)
         add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(toggle) })
         val composer = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.customLine(JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground())

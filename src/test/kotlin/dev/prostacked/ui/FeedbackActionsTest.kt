@@ -42,6 +42,25 @@ class FeedbackActionsTest {
             val path = Path.of("build/reports/ui/feedback-actions.png"); Files.createDirectories(path.parent); ImageIO.write(image, "png", path.toFile())
         }
     }
+    @Test fun `an assessment from another layer links to that layer`() {
+        SwingUtilities.invokeAndWait {
+            var opened = 0
+            val thread = ReviewThread("thread", "Pricing.kt", 6, null, DiffSide.RIGHT, false, false,
+                listOf(ReviewComment(1, "c", "reviewer", "Can customer be null here?", "2026-12-10T10:00:00Z", "")))
+            val view = PublishedReviewThreadCard(thread, LineAnchor("head", "Pricing.kt", DiffSide.RIGHT, 6, 6), { "code" }, emptySet(), { Color.WHITE }, {}, {}, openLayer = { opened++ })
+            val finding = StackFinding("feature/checkout-guard", 143, "Pricing.kt", 6, above = true, fixed = true)
+            view.update(Assessment(thread.id, "Fixed in a layer above", "The null check is added before the discount is read.", listOf("Pricing.kt:6"), layer = finding),
+                false, false, false, false, null)
+            children(view).filterIsInstance<AbstractButton>().single { it.text == "Open PR #143" }.doClick()
+            assertEquals(1, opened)
+            view.setSize(620, 400)
+            fun layout(root: Container) { root.doLayout(); root.components.filterIsInstance<Container>().forEach(::layout) }
+            repeat(3) { layout(view) }
+            val image = BufferedImage(1240, 800, BufferedImage.TYPE_INT_RGB)
+            val graphics = image.createGraphics().apply { scale(2.0, 2.0) }; view.paint(graphics); graphics.dispose()
+            val path = Path.of("build/reports/ui/stack-assessment.png"); Files.createDirectories(path.parent); ImageIO.write(image, "png", path.toFile())
+        }
+    }
     @Test fun `fix banner follows the session without rebuilding the card`() {
         SwingUtilities.invokeAndWait {
             val calls = mutableListOf<String>()

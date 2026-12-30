@@ -22,4 +22,15 @@ class AssessmentMarkdownTest {
         assertContains(html, "<code>path`name.py:2</code>")
         assertFalse(assessmentMarkdown(assessment.copy(evidence = emptyList())).contains("**Evidence**"))
     }
+    @Test fun `a finding in another layer leads with the next step and cites the layer`() {
+        val finding = dev.prostacked.core.StackFinding("feature/my_fix", 143, "a.kt", 7, above = true, fixed = true)
+        val html = inlineCommentHtml(assessmentMarkdown(Assessment("thread", "Fixed in a layer above", "Reason", emptyList(),
+            layer = finding, uncheckedLayers = listOf("top: its commits aren't available"))), null, null)
+        assertTrue(html.indexOf("merges before PR #143 (feature/my_fix)") in 0 until html.indexOf("Reason"))
+        assertContains(html, "<code>feature/my_fix · a.kt:7</code>"); assertContains(html, "Layers not checked")
+        assertEquals("Open PR #143", layerActionText(finding))
+        assertEquals("Open stack", layerActionText(finding.copy(above = false)), "A fix below needs a rebase")
+        assertEquals("Open PR #143", layerActionText(finding.copy(above = false, fixed = false)))
+        assertEquals("Open stack", layerActionText(finding.copy(pr = null)))
+    }
 }

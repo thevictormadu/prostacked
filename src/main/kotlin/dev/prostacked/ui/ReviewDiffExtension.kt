@@ -111,6 +111,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     generateReply = { if (active()) service.generateReply(thread) },
                     prOpen = snapshot.pr.state == "open", aiEnabled = service.state.aiEnabled,
                     openTerminal = { service.openFixTerminal(thread.id) }, viewFixSummary = { service.viewFixSummary(thread.id) },
+                    openLayer = { if (active()) service.openAssessedLayer(thread.id) },
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
                     commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
                         val pr = snapshot.pr
