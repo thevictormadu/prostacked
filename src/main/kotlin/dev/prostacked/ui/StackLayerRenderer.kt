@@ -203,10 +203,7 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                 toolTipText = if (value.expanded) "Collapse merged layers" else "Show merged layers"
                 return@apply
             }
-            fun current() = JBLabel("Current", AllIcons.Vcs.Branch, SwingConstants.LEADING).apply {
-                this.foreground = muted; font = smallFont; iconTextGap = JBUI.scale(2)
-                toolTipText = "Currently checked out"
-            }
+            fun current() = currentBranchLabel(smallFont, muted)
             val labels = JPanel(com.intellij.ui.components.panels.VerticalLayout(JBUI.scale(3))).apply {
                 isOpaque = false; border = JBUI.Borders.empty(top, 0, if (value.base) 5 else 10, 0)
             }

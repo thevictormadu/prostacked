@@ -26,8 +26,9 @@ internal fun stackHeaderHit(group: InboxGroup?, pr: PullRequest, point: Point, b
     group != null && group.visible.firstOrNull()?.number == pr.number && bounds.contains(point) &&
         (collapsed || point.y - bounds.y < stackHeaderHeight(font))
 
-internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val collapsed: (InboxGroup) -> Boolean = { false }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
-    private val prRenderer = PullRequestCellRenderer(worktree)
+internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = { null }, private val collapsed: (InboxGroup) -> Boolean = { false },
+                                          private val current: (PullRequest) -> Boolean = { false }, private val groups: () -> Map<Int, InboxGroup>) : ListCellRenderer<PullRequest> {
+    private val prRenderer = PullRequestCellRenderer(worktree, current)
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
         val cell = prRenderer.getListCellRendererComponent(list, pr, index, selected, focus)
         val group = groups()[pr.number] ?: return cell
@@ -50,6 +51,11 @@ internal class GroupedPullRequestRenderer(worktree: (PullRequest) -> String? = {
                 add(JBLabel(" · ${group.countLabel}").apply {
                     font = JBFont.create(list.font, false).lessOn(1f)
                     foreground = ProStackedColors.mutedText
+                })
+                // The marked row is hidden while the group is collapsed.
+                if (collapsed(group) && group.visible.any(current)) add(currentBranchLabel(JBFont.create(list.font, false).lessOn(1f), ProStackedColors.mutedText).apply {
+                    border = JBUI.Borders.emptyLeft(8)
+                    toolTipText = "This stack contains the checked-out branch"
                 })
             }, BorderLayout.NORTH)
             if (!collapsed(group)) add(object : JPanel(BorderLayout()) {
