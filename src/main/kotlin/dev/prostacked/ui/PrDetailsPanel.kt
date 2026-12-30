@@ -6,8 +6,6 @@ import com.intellij.ide.DataManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.JBPopup
-import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.ui.FileColorManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
@@ -118,14 +116,11 @@ internal class PrDetailsPanel(private val service: WorkspaceService) : JPanel(Bo
     private val operationProgress = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
         isOpaque = false; isVisible = false; add(operationStatus); add(cancelOperation, BorderLayout.EAST)
     }
-    private val tree = changedFilesTree(service.project, { service.state.repository?.root }) { path ->
-        val colors = FileColorManager.getInstance(service.project)
-        if (!colors.isEnabled || !colors.isEnabledForProjectView) null else {
-            val root = service.state.repository?.root
-            val file = root?.resolve(path)?.let { LocalFileSystem.getInstance().findFileByNioFile(it) }
-            file?.let(colors::getFileColor)
-        }
+    private val fileColors = projectFileColors(service.project, this) { repaintFiles() }
+    private val tree: com.intellij.ui.treeStructure.Tree = changedFilesTree(service.project, { service.state.repository?.root }) { path ->
+        service.state.repository?.root?.resolve(path)?.let(fileColors::colorFor)
     }
+    private fun repaintFiles() = tree.repaint()
     val preferredFocus: JComponent get() = if (pages.selectedIndex == 0) tree else pages
 
     private val createSuggestedStack = ActionLink("Create stack…").apply {
