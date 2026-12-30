@@ -33,6 +33,35 @@ class StackOperationFeedbackTest {
         assertTrue(result.detail.contains("Abort rebase"))
     }
 
+    @Test fun `a finished rebase stops being shown as paused before details reload`() {
+        val stack = PrStack(1, "main", listOf(StackLayer("one", 1)))
+        val details = dev.prostacked.core.StackDetails(stack, emptyList(), "one", rebaseInProgress = true, pausedBranch = "one")
+        val state = WorkspaceState(stack = stack, stackDetails = details)
+        assertTrue(hasPausedStackRebase(state))
+        val finished = state.withoutPausedRebase(stack)
+        kotlin.test.assertFalse(hasPausedStackRebase(finished)); kotlin.test.assertNull(finished.stackDetails?.pausedBranch)
+        assertEquals(state, state.withoutPausedRebase(PrStack(2, "main", listOf(StackLayer("other", 3)))))
+        assertEquals(state, state.withoutPausedRebase(null))
+    }
+
+    @Test fun `conflict banner offers a push once conflicts are resolved locally`() {
+        javax.swing.SwingUtilities.invokeAndWait {
+            val calls = mutableListOf<String>()
+            val banner = MergeConflictBanner(onPush = { calls.add("push") }) { calls.add("resolve") }
+            fun links(c: java.awt.Container): List<javax.swing.AbstractButton> = c.components.flatMap {
+                listOfNotNull(it as? javax.swing.AbstractButton) + if (it is java.awt.Container) links(it) else emptyList()
+            }
+            fun shown() = links(banner.panel).filter { it.isVisible }
+            banner.update("Conflict", null, true)
+            assertEquals(listOf("Resolve conflicts…"), shown().map { it.text }); shown().single().doClick()
+            banner.update("Resolved locally", null, true, needsPush = true)
+            assertEquals(listOf("Push stack…"), shown().map { it.text }); shown().single().doClick()
+            assertEquals(listOf("resolve", "push"), calls)
+            banner.update("Resolved locally", null, false, needsPush = true)
+            kotlin.test.assertFalse(shown().single().isEnabled)
+        }
+    }
+
     @Test fun `failed declined and cancelled operations retain actionable details`() {
         val failed = stackFailureFeedback("Sync stack", IllegalStateException("Network unavailable"), false)
         assertEquals(StackFeedbackKind.ERROR, failed.kind)

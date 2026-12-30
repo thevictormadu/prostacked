@@ -53,6 +53,12 @@ internal fun stackFailureFeedback(label: String, error: Throwable, paused: Boole
     }, rebasePaused = paused)
 }
 
+internal fun WorkspaceState.withoutPausedRebase(finished: PrStack?): WorkspaceState {
+    val details = stackDetails ?: return this
+    if (finished == null || !sameStackForFeedback(details.stack, finished) || !details.rebaseInProgress) return this
+    return copy(stackDetails = details.copy(rebaseInProgress = false, pausedBranch = null))
+}
+
 internal fun hasPausedStackRebase(state: WorkspaceState): Boolean {
     val stack = state.stack ?: return false
     val details = state.stackDetails?.takeIf { sameStackForFeedback(it.stack, stack) }

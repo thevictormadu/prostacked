@@ -9,13 +9,18 @@ data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, 
     val deletions: Int? = null, val checks: String = "", val needsRebase: Boolean? = null, val counts: StackLayerCounts? = null,
     val mergeState: String = "", val reviewDecision: String = "", val repairReason: String? = null,
     val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null,
-    val publishedBase: String? = null) {
+    val publishedBase: String? = null,
+    /** GitHub still reports conflicts, but the fixed branch only needs pushing. */
+    val resolvedLocally: Boolean = false) {
     val hasConflicts get() = layer.pr != null && layer.state == "open" && mergeState.isConflict()
 }
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
     val rebaseInProgress: Boolean = false, val warning: String? = null, val pausedBranch: String? = null,
     val tracking: StackTracking = StackTracking.UNKNOWN) {
     val needsRepair get() = layers.any { it.repairReason != null }
+    /** The lowest conflict that still needs work; ones already resolved locally only need a push. */
+    val unresolvedConflict get() = layers.firstOrNull { it.hasConflicts && !it.resolvedLocally }
+    val conflictsNeedPush get() = unresolvedConflict == null && layers.any { it.hasConflicts }
 }
 
 enum class StackRebaseMode(val label: String, val flag: String?, val description: String) {
@@ -133,7 +138,7 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         token.check()
         val recovery = stackRebaseBranch(git, stack)
         val checked = if (recovery != null || layers.none { it.layer.branch in local }) layers
-            else checkHistory(stack, layers, local)
+            else markResolvedConflicts(checkHistory(stack, layers, local), response.getOrNull())
         val tracking = runCatching {
             if (recovery == null && stack.layers.any { it.branch == current }) StackGateway(repo, runner, api).tracking(stack)
             else StackTracking.UNKNOWN
@@ -142,6 +147,21 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         val warning = tracking.exceptionOrNull()?.let { "Could not verify local stack tracking: ${it.message}" }
             ?: response.exceptionOrNull()?.let { "PR status could not be refreshed: ${it.message}" }
         return StackDetails(stack, checked, current, recovery != null, warning, recovery, tracking.getOrDefault(StackTracking.UNKNOWN))
+    }
+
+    /**
+     * GitHub compares the published branches, so it keeps reporting a conflict until the rebased ones are pushed.
+     * The local tip must hold commits GitHub lacks, on top of layers that are all in order.
+     */
+    private fun markResolvedConflicts(layers: List<StackLayerDetails>, response: com.google.gson.JsonObject?): List<StackLayerDetails> {
+        val ordered = layers.takeWhile { it.layer.state.equals("merged", true) || (it.needsRebase == false && it.repairReason == null) }.size
+        return layers.mapIndexed { index, row ->
+            val published = row.layer.pr?.let { response?.child("pr$it")?.str("headRefOid") }.orEmpty()
+            if (!row.hasConflicts || index >= ordered || published.isBlank()) return@mapIndexed row
+            // Exit code 1 only: 0 means GitHub already has this tip, and an unknown commit means someone else pushed.
+            val ahead = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", "refs/heads/${row.layer.branch}", published)).code == 1
+            row.copy(resolvedLocally = ahead)
+        }
     }
 
     private fun checkHistory(stack: PrStack, layers: List<StackLayerDetails>, local: Set<String>): List<StackLayerDetails> {

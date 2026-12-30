@@ -181,6 +181,41 @@ class StackWorkflowTest {
         assertEquals("main", git.branch()); assertEquals(before, git.head()); assertFalse(git.dirty())
         assertTrue(commands.all { it.take(2) == listOf("gh", "api") && "graphql" in it })
     }
+    @Test fun `a conflict already resolved locally needs a push instead of another rebase`() {
+        val git = repo()
+        fun commit(branch: String, text: String, amend: Boolean = false) {
+            git.git("switch", branch); Files.writeString(temp.resolve("$branch.txt"), text); git.git("add", ".")
+            git.git(*(listOf("-c", "commit.gpgsign=false", "commit", "-m", text) + if (amend) listOf("--amend") else emptyList()).toTypedArray())
+        }
+        commit("one", "1"); git.git("switch", "-C", "two", "one"); commit("two", "2")
+        var published = git.head()
+        val runner = object : ProcessRunner() {
+            override fun run(root: Path, arguments: List<String>, input: String?, cancellation: Cancellation,
+                             timeout: Duration, onLine: (String) -> Unit): CommandResult {
+                if (arguments.first() != "gh") return super.run(root, arguments, input, cancellation, timeout, onLine)
+                if (arguments[1] != "api") return CommandResult(1, "", "unavailable")
+                return CommandResult(0, """{"data":{"repository":{
+                    "pr1":{"state":"OPEN","baseRefName":"main","mergeable":"MERGEABLE","headRefOid":"$published"},
+                    "pr2":{"state":"OPEN","baseRefName":"one","mergeable":"CONFLICTING","headRefOid":"$published"}}}}""", "")
+            }
+        }
+        fun load() = StackDetailsLoader(Repository(temp, "acme", "app"), runner, Cancellation()).load(stack)
+        assertEquals("two", load().unresolvedConflict?.layer?.branch, "GitHub already has this commit, so the conflict is real")
+        assertFalse(load().conflictsNeedPush)
+        // The lower layer moves on: a rebase really is needed.
+        commit("one", "1b")
+        assertEquals(true, load().layers.last().needsRebase)
+        assertFalse(load().conflictsNeedPush)
+        git.git("switch", "two"); git.git("-c", "commit.gpgsign=false", "rebase", "one")
+        assertTrue(load().conflictsNeedPush); assertNull(load().unresolvedConflict)
+        // A lower layer that is behind the base still has to be rebased first.
+        commit("main", "trunk")
+        assertFalse(load().conflictsNeedPush)
+        git.git("reset", "--hard", "HEAD~1")
+        assertTrue(load().conflictsNeedPush)
+        published = "0123456789012345678901234567890123456789"
+        assertFalse(load().conflictsNeedPush, "Someone else pushed a commit this clone doesn't have")
+    }
     @Test fun `retargeted PR follows main after squash merge and detects later remote advances`() {
         val git = repo()
         git.git("switch", "one")

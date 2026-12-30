@@ -121,7 +121,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
     }
     private val notice = ActionBanner()
     private val note = JBLabel()
-    private val conflicts = MergeConflictBanner { requestResolution() }
+    private val conflicts = MergeConflictBanner(onPush = { service.state.stack?.let(actions::push) }) { requestResolution() }
     private val repairMessage = prose("").apply { border = JBUI.Borders.empty() }
     private val repairLink = ActionLink("Review and repair").apply {
         autoHideOnDisable = false
@@ -407,6 +407,8 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                 rebasePaused() -> service.openConflictTools(this)
                 historyBlocked() -> service.stackActionUnavailable("Repair the stack history before rebasing.")
                 service.state.stackDetailsError != null -> service.stackActionUnavailable("Refresh stack details before rebasing.")
+                // Another rebase would change nothing; GitHub is waiting for the resolved branches.
+                service.state.stackDetails?.conflictsNeedPush == true && canOperate() -> actions.push(stack)
                 canOperate() -> actions.operation(stack, "rebase")
                 service.state.canRegisterStack() -> service.stackActionUnavailable("Check out the stack to set up local tracking before rebasing.")
                 else -> service.stackActionUnavailable("Check out a layer of this stack and retry the rebase.")
@@ -450,14 +452,15 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         if (recovery.isVisible) recoveryMessage.text = "Stack rebase paused on ${details?.pausedBranch ?: state.branch}. Current checkout: ${state.branch}. Resolve and stage conflicts before continuing."
         continueRebase.isEnabled = !state.busy; abortRebase.isEnabled = !state.busy
         // Start at the lowest conflicting PR, even if a different layer is checked out.
-        val conflict = details?.layers?.firstOrNull { it.hasConflicts }
+        val needsPush = details?.conflictsNeedPush == true
+        val conflict = details?.unresolvedConflict ?: details?.layers?.firstOrNull { it.hasConflicts }
         conflicts.panel.isVisible = conflict != null && !recovery.isVisible
         if (conflict != null) {
             val number = conflict.layer.pr
             val base = conflict.publishedBase?.let { " with $it" }.orEmpty()
             val url = state.repositoryBrowserUrl()?.let { "$it/pull/$number" }
-            conflicts.update("PR #$number has merge conflicts$base", url.takeUnless { service.demo },
-                !service.demo && canOperate() && state.stackDetailsError == null)
+            conflicts.update(if (needsPush) "Conflicts are resolved locally. Push the stack to update GitHub." else "PR #$number has merge conflicts$base", url.takeUnless { service.demo },
+                !service.demo && canOperate() && state.stackDetailsError == null, needsPush)
         }
         val firstBehind = details?.layers?.firstOrNull { it.needsRebase == true }
         val issues = details?.layers.orEmpty().mapNotNull { it.repairReason }

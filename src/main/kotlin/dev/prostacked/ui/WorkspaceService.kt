@@ -304,6 +304,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             val feedback = stackFailureFeedback(label, error, paused).copy(repository = repo?.slug.orEmpty(), stack = stack)
             terminal?.finish(feedback)
             stackTerminal = null
+            if (!paused) clearPausedRebase(stack)
             reportStackFeedback(feedback)
             if (state.repository == repo) state.stack?.let(::refreshStackDetails)
         }) { value ->
@@ -313,10 +314,13 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 else stackSuccessFeedback(label, (value as? String).orEmpty(), paused)
             terminal?.finish(feedback)
             stackTerminal = null
+            if (!paused) clearPausedRebase(stack)
             reportStackFeedback(feedback.copy(repository = repo?.slug.orEmpty(), stack = stack))
             done(value)
         }
     }
+    /** The refreshed details take a while to load; don't offer to resolve a finished rebase until then. */
+    private fun clearPausedRebase(stack: PrStack?) = change { it.withoutPausedRebase(stack) }
     private fun <T> runTask(label: String, kind: OperationKind, work: (Cancellation) -> T, openingPr: PullRequest? = null, failed: (Throwable) -> Unit = {}, attachingContext: Boolean = false, notifyOutcome: Boolean = true,
                             aiProvider: AiProvider? = aiProvider(),
                             committingSuggestion: SuggestionKey? = null,

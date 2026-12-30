@@ -121,7 +121,7 @@ internal fun StackDisplayRow.status(): LayerStatus? {
         "draft" -> if (failing) LayerStatus(MergeIndicator.BLOCKED, "Draft · Checks failed") else null
         "not ready" -> {
             val problems = buildList {
-                if (detail.hasConflicts) add("Merge conflicts")
+                if (detail.resolvedLocally) add("Conflicts resolved locally; push to update GitHub") else if (detail.hasConflicts) add("Merge conflicts")
                 if (detail.reviewDecision == "CHANGES_REQUESTED") add("Reviewers requested changes")
                 if (failing && !detail.onlyOptionalCheckIssues) add("Checks are failing")
                 if (detail.mergeState.equals("behind", true)) add("Branch is behind its base")
@@ -236,7 +236,8 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                 })
                 add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
                     isOpaque = false
-                    if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply { setState("conflicts", list.font); toolTipText = "Merge conflicts with its base" })
+                    if (detail?.resolvedLocally == true) add(JBLabel("Needs push").apply { this.foreground = ProStackedColors.attentionForeground; font = smallFont; toolTipText = "Conflicts are resolved locally. Push the stack to update GitHub." })
+                    else if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply { setState("conflicts", list.font); toolTipText = "Merge conflicts with its base" })
                     if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
                         this.foreground = ProStackedColors.attentionForeground; font = smallFont
                         toolTipText = detail.repairReason ?: "Behind its local parent or last-fetched remote base"
