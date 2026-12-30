@@ -32,7 +32,7 @@ class ReviewDiffExtension : DiffExtension() {
         if (viewer is DiffViewerBase) viewer.addListener(object : DiffViewerListener() {
             override fun onAfterRediff() = controller.reinstall()
         })
-        SwingUtilities.invokeLater { controller.reinstall() }
+        SwingUtilities.invokeLater { withEditorAccess { controller.reinstall() } }
     }
 }
 
@@ -173,7 +173,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         val line = displayLine(target.side, target.line)
         if (e.isDisposed || line !in 0 until e.document.lineCount) return
         navigatedRequest = target.requestId
-        SwingUtilities.invokeLater {
+        SwingUtilities.invokeLater { withEditorAccess {
             if (active() && !e.isDisposed && review.service.state.reviewCommentTarget == target) {
                 val position = LogicalPosition(line, 0)
                 e.caretModel.moveToLogicalPosition(position)
@@ -185,7 +185,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     cards[id]?.panel?.let { if (target.edit) it.startEditing() else it.focusCard() }
                 }
             }
-        }
+        } }
     }
     private fun source(anchor: LineAnchor): String? {
         if (anchor.side != DiffSide.RIGHT) return null
@@ -293,7 +293,9 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             override fun selectionChanged(event: SelectionEvent) { showGutter(e, e.caretModel.logicalPosition.line) }
         }, this)
         val leaveTimer = Timer(80) {
-            if (!disposed && !e.isDisposed && !e.selectionModel.hasSelection() && e.contentComponent.mousePosition == null && (e.gutter as? JComponent)?.mousePosition == null) clearGutter(e)
+            withEditorAccess {
+                if (!disposed && !e.isDisposed && !e.selectionModel.hasSelection() && e.contentComponent.mousePosition == null && (e.gutter as? JComponent)?.mousePosition == null) clearGutter(e)
+            }
         }.apply { isRepeats = false }
         Disposer.register(this) { leaveTimer.stop() }
         e.addEditorMouseListener(object : EditorMouseListener {
