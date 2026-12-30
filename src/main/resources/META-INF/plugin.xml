@@ -39,6 +39,10 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
+    <p><b>0.3.3</b></p>
+    <ul>
+      <li><b>Merge entire stack…</b> under <b>More stack actions</b> merges every remaining PR in one step. When it isn't available, it names the first layer in the way and why. Merging part of a stack now shows where it stops, such as <b>Merge up to #142…</b>.</li>
+    </ul>
     <p><b>0.3.2</b></p>
     <ul>
       <li>Paste a GitHub PR link into the inbox search and choose <b>Open PR from URL</b> to open it in the matching project.</li>

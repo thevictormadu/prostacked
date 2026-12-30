@@ -751,8 +751,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (state.busy || state.stack?.let { sameStack(it, stack) } != true) return
         if (demo) {
             val details = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
-                val pr = state.pulls.firstOrNull { it.number == layer.pr }
-                StackLayerDetails(layer, pr?.draft, 12 + index * 9, index, pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1))
+                DemoData.layerDetails(layer, index, state.pulls.firstOrNull { it.number == layer.pr })
             }, state.branch, tracking = StackTracking.TRACKED, rebaseInProgress = stack == DemoData.pausedStack && demoRecoveryPaused,
                 pausedBranch = "demo/rebase-recovery".takeIf { stack == DemoData.pausedStack && demoRecoveryPaused })
             change { it.copy(stackDetails = details, stackDetailsError = null) }; return

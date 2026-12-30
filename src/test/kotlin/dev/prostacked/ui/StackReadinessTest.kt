@@ -101,4 +101,66 @@ class StackReadinessTest {
         assertContains(stackRestoreBlocker(state.copy(stackDetails = paused), false, stack)!!, "paused rebase")
         assertNotNull(stackRestoreBlocker(state, true, stack))
     }
+
+    private val stacked = listOf(349 to "one", 350 to "two", 351 to "three").map { (pr, branch) ->
+        open.copy(layer = StackLayer(branch, pr, "open"), mergeState = "CLEAN") }
+    private val three = PrStack(348, "main", stacked.map { it.layer })
+    private fun details(vararg layers: StackLayerDetails) = StackDetails(three, layers.toList(), "three")
+    private fun StackLayerDetails.merged() = copy(layer = layer.copy(state = "merged"))
+
+    @Test fun `the entire stack merges only when every remaining layer is ready`() {
+        val (one, two, top) = stacked
+        assertNull(mergeEntireStackBlocker(three, details(one, two, top)))
+        assertNull(mergeEntireStackBlocker(three, details(one.merged(), two, top)), "Merged layers don't count against it")
+        assertEquals("already merged", mergeEntireStackBlocker(three, details(one.merged(), two.merged(), top.merged())))
+        val failing = two.copy(checks = "FAILURE"); val draft = top.copy(draft = true)
+        assertEquals("#350: checks are failing", mergeEntireStackBlocker(three, details(one, failing, draft)), "The lowest blocker comes first")
+        assertEquals("#351: still a draft", mergeEntireStackBlocker(three, details(one, two, draft)))
+        assertEquals("#349: required reviews are still outstanding", mergeEntireStackBlocker(three, details(one.copy(reviewDecision = "REVIEW_REQUIRED"), two, top)))
+        assertEquals("#351: GitHub is still checking, refresh to try again", mergeEntireStackBlocker(three, details(one, two, top.copy(mergeState = "UNKNOWN"))))
+        assertEquals("three: no pull request yet", mergeEntireStackBlocker(three, details(one, two, top.copy(layer = StackLayer("three", null)))))
+        assertEquals("loading stack details", mergeEntireStackBlocker(three, null))
+        assertEquals("push the stack first", mergeEntireStackBlocker(three.copy(locallyModified = true), details(one, two, top)))
+        assertEquals("finish the rebase first", mergeEntireStackBlocker(three, details(one, two, top).copy(rebaseInProgress = true)))
+        assertEquals("repair the stack first", mergeEntireStackBlocker(three, details(one, two, top.copy(repairReason = "Missing parent"))))
+        assertEquals("Merge entire stack… (#350: checks are failing)", mergeEntireStackText("#350: checks are failing"))
+        assertEquals("Merge entire stack…", mergeEntireStackText(null))
+    }
+
+    @Test fun `the sample stack shows its ready layer and names the blocked one`() {
+        val state = DemoData.state(java.nio.file.Path.of("."))
+        val stack = state.stacks.first()
+        val sample = StackDetails(stack, stack.layers.mapIndexed { index, layer ->
+            DemoData.layerDetails(layer, index, state.pulls.firstOrNull { it.number == layer.pr }) }, "main")
+        assertEquals("ready", sample.layers.first().badgeState())
+        assertEquals("#142: reviewers have requested changes", mergeEntireStackBlocker(stack, sample))
+    }
+
+    @Test fun `the entire stack uses the same guards as other stack operations`() {
+        val state = WorkspaceState(repository = dev.prostacked.core.Repository(java.nio.file.Path.of("."), "owner", "repo"),
+            stack = three, stackDetails = details(*stacked.toTypedArray()), branch = "elsewhere")
+        assertEquals("check out the stack first", state.mergeEntireStackBlocker())
+        assertEquals("reconnect first", state.copy(offline = true).mergeEntireStackBlocker())
+        assertEquals("wait for the current operation", state.copy(busy = true).mergeEntireStackBlocker())
+        assertNotNull(state.copy(stackDetailsError = "Failed").mergeEntireStackBlocker())
+        assertNotNull(state.copy(stack = null).mergeEntireStackBlocker())
+    }
+
+    @Test fun `merge up to names the layer and hides when it would merge everything`() {
+        val all = details(*stacked.toTypedArray())
+        assertEquals("Merge up to #350…", mergeUpToText(three, all, three.layers[1]))
+        assertNull(mergeUpToText(three, all, three.layers[2]))
+        assertEquals("Merge up to selected layer…", mergeUpToText(three, all, null))
+        assertEquals("Merge up to selected layer…", mergeUpToText(three, all, StackLayer("local", null)))
+        assertEquals(350, lastUnmergedLayer(three, details(stacked[0], stacked[1], stacked[2].merged()))?.pr)
+    }
+
+    @Test fun `the confirmation says how much merges`() {
+        assertEquals(StackMergeText("Merge entire stack", "Merge all 3 PRs into main.", "Merge all 3 PRs"), stackMergeText(three, 351, 3, true))
+        assertEquals("Merge the remaining 2 PRs into main.", stackMergeText(three, 351, 2, true).intent)
+        assertEquals("Merge 1 PR", stackMergeText(three, 351, 1, true).action)
+        val partial = stackMergeText(three, 350, 2, false)
+        assertEquals("Merge up to #350", partial.title)
+        assertEquals("Merge 2 PRs into main, up to and including #350. The layers above stay open.", partial.intent)
+    }
 }

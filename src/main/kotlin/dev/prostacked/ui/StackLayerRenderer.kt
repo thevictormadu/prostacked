@@ -21,6 +21,7 @@ internal fun StackLayerDetails.badgeState(): String = when {
     else -> "open"
 }
 
+internal fun StackLayerDetails.isMergeable() = badgeState().isMergeableBadge()
 private fun String.isMergeableBadge() = this == "ready" || this == "unstable"
 
 internal fun canMergeThrough(stack: PrStack, details: StackDetails?, selected: Int?): Boolean {
@@ -55,13 +56,14 @@ internal data class StackDisplayRow(val branch: String, val details: StackLayerD
 
 private fun StackLayerDetails.blockingDescription(): String {
     val name = layer.pr?.let { "PR #$it" } ?: layer.branch
-    val reason = when (badgeState()) {
-        "draft" -> "Still a draft."
-        "closed" -> "Closed without merging."
-        "local" -> "No pull request yet."
-        else -> mergeBlocker() ?: "Merge readiness is unknown."
-    }
-    return "Blocked by $name — $reason"
+    return "Blocked by $name — ${blockingReason()}"
+}
+
+internal fun StackLayerDetails.blockingReason(): String = when (badgeState()) {
+    "draft" -> "Still a draft."
+    "closed" -> "Closed without merging."
+    "local" -> "No pull request yet."
+    else -> mergeBlocker() ?: "GitHub is still checking, refresh to try again."
 }
 
 internal fun stackDisplayRows(stack: PrStack, details: StackDetails?, current: String): List<StackDisplayRow> {

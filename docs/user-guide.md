@@ -95,6 +95,12 @@ Stack operations open or reuse the project's **ProStacked · Stacks** tab in the
 
 Each layer shows its PR title, then `#number · branch`, its counts and a **Current** marker on the checked-out layer. The status mark matches the inbox: a green tick means the layer meets GitHub’s merge requirements, a red exclamation mark means something blocks it (conflicts, failing required checks, requested changes) and an amber clock means checks or approvals are pending. A mergeable layer with failing optional checks keeps the tick and shows an **Unstable** badge; you can merge through it. If a lower layer blocks merging, a mergeable layer shows the amber clock until the blocker clears. Badges appear only for Draft, Merged, Closed, Unstable, Local and Conflicts. Hover over any mark for the reason. The header summarises how many open layers are ready, for example `1 of 2 ready · on main`. The **Ready for review** checkbox in Push stack only controls draft status.
 
+### Merge a stack
+
+Open **More stack actions** and choose **Merge entire stack…** to merge every remaining PR into the base branch. It's available when each one meets GitHub's merge requirements; layers that are already merged don't count. Otherwise it's greyed out and names the lowest layer in the way, for example "(#143: checks are failing)". To merge only part of a stack, select a layer and choose **Merge up to #…**.
+
+Review the PRs, merge method and command, then confirm. GitHub merges all of them or none. If the base branch uses a merge queue, they join the queue instead.
+
 ### Fold layers
 
 Select a layer and open **More stack actions**, or right-click the layer. **Fold into layer below…** combines the selected layer with its immediate parent. **Fold all layers above into selected…** keeps the selected branch and includes every higher layer in order. Neither action folds into the stack base. You can fold layers with pending reviews or failing checks.

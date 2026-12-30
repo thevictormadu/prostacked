@@ -370,8 +370,19 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                     copyToClipboard(pullRequestUrls().joinToString("\n"))
                 }
             ),
-            listOf(MenuItem("Merge through selected layer…", canOperate() && service.state.stackDetailsError == null &&
-                canMergeThrough(stack, service.state.stackDetails, layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } }),
+            listOfNotNull(
+                service.state.mergeEntireStackBlocker().let { blocker ->
+                    MenuItem(mergeEntireStackText(blocker), blocker == null) {
+                        // Another tab or a refresh may have changed the stack while the menu was open.
+                        if (service.state.stack == stack && service.state.mergeEntireStackBlocker() == null)
+                            lastUnmergedLayer(stack, service.state.stackDetails)?.pr?.let { legacy.mergeStack(stack, it) }
+                    }
+                },
+                mergeUpToText(stack, service.state.stackDetails, layer)?.let { text ->
+                    MenuItem(text, canOperate() && service.state.stackDetailsError == null &&
+                        canMergeThrough(stack, service.state.stackDetails, layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } }
+                }
+            ),
             foldItems(stack, layer?.branch) + MenuItem("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
             listOf(
                 MenuItem("Continue rebase", !service.state.busy && rebasePaused()) { actions.operation(stack, "continue") },
