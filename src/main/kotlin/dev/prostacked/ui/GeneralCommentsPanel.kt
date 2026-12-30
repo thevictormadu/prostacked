@@ -15,12 +15,7 @@ internal class GeneralCommentsPanel(private val service: WorkspaceService, priva
     private val addComment = commentCardButton("Add comment").apply {
         toolTipText = "Write a general comment on this pull request. It stays unpublished until you publish it."
         addActionListener {
-            if (active() && !service.state.busy && freshId == null) {
-                val draft = service.newDraft(DraftKind.GENERAL, "")
-                freshId = draft.id
-                mount(draft, true).focusEditor()
-                update(service.state)
-            }
+            if (active() && !service.state.busy && freshId == null) startComment().focusEditor()
         }
     }
     init {
@@ -48,6 +43,17 @@ internal class GeneralCommentsPanel(private val service: WorkspaceService, priva
         card.resized = { content.revalidate(); revalidate(); repaint() }
         revalidate(); repaint()
         return card
+    }
+    private fun startComment(): InlineCommentCard {
+        val draft = service.newDraft(DraftKind.GENERAL, "")
+        freshId = draft.id
+        return mount(draft, true).also { update(service.state) }
+    }
+    /** Continues the comment being written, so one reply can quote several people. */
+    fun quote(markdown: String) {
+        if (!active()) return
+        val card = freshId?.let(cards::get) ?: cards.values.lastOrNull { it.isEditing } ?: startComment()
+        card.quote(markdown)
     }
     fun focusDraft(id: String) { cards[id]?.focusCard() }
     fun update(state: WorkspaceState) {

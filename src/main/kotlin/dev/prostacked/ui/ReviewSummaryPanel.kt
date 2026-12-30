@@ -55,7 +55,7 @@ internal class ReviewSummaryPanel(private val service: WorkspaceService, private
     }
     private fun current() = service.state.snapshotFor(tab.key) != null
     private fun activity(s: ReviewSnapshot): JComponent =
-        reviewActivityPage(s, generalComments) { thread -> if (current()) service.openReviewThread(thread) }
+        reviewActivityPage(s, generalComments, generalComments::quote) { thread -> if (current()) service.openReviewThread(thread) }
     private fun checks(s: ReviewSnapshot): JComponent = checksPage(s.pr.number, s.checks,
         openBrowser = { BrowserUtil.browse(it.url) },
         viewLog = { check ->

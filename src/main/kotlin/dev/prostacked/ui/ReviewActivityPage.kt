@@ -12,7 +12,7 @@ import dev.prostacked.core.*
 import java.awt.*
 import javax.swing.*
 
-internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThread: (ReviewThread) -> Unit): JComponent {
+internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, quote: (String) -> Unit = {}, openThread: (ReviewThread) -> Unit): JComponent {
     val page = ReviewPage()
     page.add(JPanel(BorderLayout(0, JBUI.scale(10))).apply {
         isOpaque = false
@@ -48,7 +48,7 @@ internal fun reviewActivityPage(s: ReviewSnapshot, comments: JComponent, openThr
     if (s.activity == null) page.add(summaryText(if (s.activityError != null)
         "Full activity could not be loaded: ${s.activityError}\nShowing cached discussion comments. Refresh to retry."
         else "Showing cached discussion comments. Refresh when connected to load the full history.").apply { foreground = UIUtil.getContextHelpForeground() })
-    val timeline = events.map { it.createdAt to summaryActivityItem(it) } +
+    val timeline = events.map { it.createdAt to summaryActivityItem(it, quote) } +
         s.threads.map { thread -> thread.comments.firstOrNull()?.createdAt.orEmpty() to summaryThreadItem(thread, openThread) }
     if (timeline.isEmpty()) page.add(summaryMuted("No activity has been reported yet."))
     timeline.sortedBy { it.first }.forEach { page.add(it.second) }
@@ -93,13 +93,25 @@ internal fun activityHeader(author: String, avatarUrl: String?, action: String, 
         add(summaryMuted(friendlyDate(createdAt)).apply { toolTipText = createdMillis(createdAt)?.let(::exactDate) }, BorderLayout.EAST)
     }
 
-private fun summaryActivityItem(event: PullRequestActivity) = activityRow(summaryActivityIcon(event), null,
+private fun summaryActivityItem(event: PullRequestActivity, quote: (String) -> Unit) = activityRow(summaryActivityIcon(event), null,
     activityHeader(event.author, event.avatarUrl, event.title, event.createdAt),
     JPanel(VerticalLayout(JBUI.scale(6))).apply {
         isOpaque = false
-        if (event.body.isNotBlank()) add(summaryMarkdown(event.body).apply { border = JBUI.Borders.empty() })
-        if (event.url.startsWith("https://")) add(ActionLink("View on GitHub").apply {
-                icon = com.intellij.icons.AllIcons.Vcs.Vendors.Github; addActionListener { BrowserUtil.browse(event.url) } })
+        val text = event.body.takeIf(String::isNotBlank)?.let { summaryMarkdown(it).apply { border = JBUI.Borders.empty() } }
+        text?.let(::add)
+        val links = listOfNotNull(
+            if (event.url.startsWith("https://")) ActionLink("View on GitHub").apply {
+                icon = AllIcons.Vcs.Vendors.Github; addActionListener { BrowserUtil.browse(event.url) } } else null,
+            if (text != null && event.kind in setOf("commented", "reviewed")) ActionLink("Quote reply").apply {
+                toolTipText = "Quote this comment in a private draft. Select part of it first to quote only that."
+                // Keep focus in the comment while clicking: a selection counts only while it is visibly highlighted.
+                isRequestFocusEnabled = false
+                addActionListener { quote(quoteMarkdown(event.body, text.selectedText.takeIf { text.isFocusOwner })) }
+            } else null)
+        if (links.isNotEmpty()) add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+            isOpaque = false
+            links.forEachIndexed { index, link -> if (index > 0) add(Box.createHorizontalStrut(JBUI.scale(14))); add(link) }
+        })
     })
 
 private fun summaryText(value: String) = JBTextArea(value).apply {

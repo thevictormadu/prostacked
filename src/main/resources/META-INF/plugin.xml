@@ -42,6 +42,7 @@
     <p><b>0.3.3</b></p>
     <ul>
       <li><b>Merge entire stack…</b> under <b>More stack actions</b> merges every remaining PR in one step. When it isn't available, it names the first layer in the way and why. Merging part of a stack now shows where it stops, such as <b>Merge up to #142…</b>.</li>
+      <li><b>Quote reply</b> under discussion comments and review summaries starts a private draft with the comment quoted. Select part of it first to quote only that.</li>
     </ul>
     <p><b>0.3.2</b></p>
     <ul>

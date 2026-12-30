@@ -66,6 +66,15 @@ internal class InlineCommentCard(
         requestFocusInWindow()
     }
     fun focusEditor() { SwingUtilities.invokeLater { editor.requestFocusInWindow() } }
+    val isEditing get() = editing
+    /** Adds a quote without replacing anything already written, then leaves the caret below it. */
+    fun quote(markdown: String) {
+        if (!editing) return
+        val (text, caret) = insertQuote(editor.text, editor.caretPosition, markdown)
+        editor.text = text; editor.caretPosition = caret
+        // Scroll the page as well as the editor once the card has its new height.
+        SwingUtilities.invokeLater { scrollRectToVisible(java.awt.Rectangle(0, 0, width, height)); editor.requestFocusInWindow() }
+    }
     fun update(value: ReviewDraft, canEdit: Boolean, canPublish: Boolean) {
         val changed = draft != value || active != canEdit || publishEnabled != canPublish || renderedCode != code()
         draft = value; active = canEdit; publishEnabled = canPublish
