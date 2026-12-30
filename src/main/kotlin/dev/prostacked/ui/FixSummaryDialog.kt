@@ -45,11 +45,12 @@ internal fun fixSummaryPanel(repository: String, pullNumber: Int, summary: Termi
     )
 }
 
-internal fun aiSummaryPanel(introduction: String, content: List<Pair<String, String>>, footer: String, badge: JComponent? = null, provider: dev.prostacked.core.AiProvider? = null): JComponent {
+internal fun aiSummaryPanel(introduction: String, content: List<Pair<String, String>>, footer: String, badge: JComponent? = null, provider: dev.prostacked.core.AiProvider? = null, first: JComponent? = null): JComponent {
     val sections = ReviewPage().apply {
         layout = VerticalLayout(JBUI.scale(12))
         isOpaque = false
         border = JBUI.Borders.empty(8)
+        first?.let(::add)
         content.forEach { (title, text) ->
             add(JPanel(BorderLayout(0, JBUI.scale(6))).apply {
                 isOpaque = false

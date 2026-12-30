@@ -39,6 +39,10 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
+    <p><b>0.4.0</b></p>
+    <ul>
+      <li><b>Review with AI</b> can follow up on its last review once the PR has new commits. It checks whether each earlier finding is addressed, then reviews only what changed, without repeating points already made or findings you deleted. Nothing is published or resolved for you.</li>
+    </ul>
     <p><b>0.3.3</b></p>
     <ul>
       <li><b>Merge entire stack…</b> under <b>More stack actions</b> merges every remaining PR in one step. When it isn't available, it names the first layer in the way and why. Merging part of a stack now shows where it stops, such as <b>Merge up to #142…</b>.</li>

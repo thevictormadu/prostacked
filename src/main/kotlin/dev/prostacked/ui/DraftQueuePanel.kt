@@ -34,11 +34,11 @@ internal fun draftListDetails(draft: ReviewDraft, snapshot: ReviewSnapshot?): St
 ).joinToString(" · ")
 
 internal fun draftStatuses(draft: ReviewDraft): List<String> = listOfNotNull(when (draft.state) {
-    DraftState.NEEDS_RECHECK -> "Needs recheck"
+    DraftState.NEEDS_RECHECK -> "Needs recheck".takeUnless { draft.addressed }
     DraftState.FAILED -> "Publish failed"
     DraftState.PUBLISHING -> "Publishing"
     else -> null
-})
+}, "Looks addressed".takeIf { draft.addressed })
 
 internal class DraftQueuePanel(
     private val navigate: (ReviewDraft) -> Unit,
@@ -81,6 +81,7 @@ internal class DraftQueuePanel(
         setOf(DraftState.PUBLISHING, DraftState.NEEDS_RECHECK, DraftState.PUBLISHED) && draft.kind != DraftKind.REVIEW
     private fun inclusionTooltip(draft: ReviewDraft): String = when {
         busy -> "Wait for the current operation to finish"
+        draft.addressed && draft.state == DraftState.NEEDS_RECHECK -> "The last AI review found this addressed. Delete it, or recheck its location to include it"
         draft.state == DraftState.NEEDS_RECHECK -> "Recheck this draft’s location before including it in review"
         draft.state == DraftState.PUBLISHING -> "This draft is being published"
         draft.kind == DraftKind.REVIEW -> "Edit the review summary in Submit review"

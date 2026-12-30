@@ -19,6 +19,24 @@ A folder expands into individual files. Hidden entries and symbolic links within
 
 Collapsing the options keeps your selections. ProStacked saves instructions, strict mode and file paths locally per repository and PR. Subsequent reviews of the PR reuse these references. **Analyze with AI** and **Fix with AI** show the original feedback and start with their own empty context. Their instructions, files, provider and model choices apply only to that run. Removing a reference leaves the original file on disk.
 
+## Follow-up reviews
+
+When a PR has new commits since you last ran **Review with AI** on it, the dialog offers **Follow up on the last AI review**, on by default. Clear it to review the whole PR from scratch. ProStacked remembers reviews from version 0.4.0 onwards, on this computer.
+
+A follow-up first checks each earlier finding against the published code:
+
+| Result | Published comment | Private draft |
+|---|---|---|
+| **Addressed** | The conversation shows the assessment and the code that proves it, next to **Resolve** | Marked **Looks addressed** in Drafts |
+| **Partly addressed** or **Not addressed** | The assessment says what is missing, with a private reply draft | Moved to the current lines when the AI can locate them |
+| **Can't tell** | The assessment explains why | Left for you to recheck |
+
+An **Addressed** result must cite code that exists in the PR; otherwise it becomes **Can't tell**. ProStacked can't confirm that the code really solves the problem, so check it before resolving. Resolved conversations aren't checked again.
+
+It then reviews only the files whose changes in the PR are different, plus any the last review didn't inspect. It compares the PR's own changes, so work that a rebase brings in from the base branch doesn't count. If the last reviewed commit is no longer available, it reviews the whole PR. The AI also sees your earlier findings and other reviewers' comments so it doesn't repeat them. Findings you deleted stay out unless the code they were about has changed.
+
+Your draft text is never rewritten, and nothing is published or resolved for you.
+
 ## Provider setup
 
 Use the provider and model controls to override your defaults for this review. If a CLI is missing, follow its installation link, sign in and choose **Check again**. For a custom executable path, use **Open AI settings**. ProStacked asks you to choose before switching providers.

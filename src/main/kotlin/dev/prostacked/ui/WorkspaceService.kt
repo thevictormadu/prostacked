@@ -101,6 +101,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }?.let(::navigateDraft)
     }
     val store: ReviewStore = home?.store ?: ReviewStore(dataDir.resolve("drafts"))
+    private val aiReviews: AiReviewHistory = home?.aiReviews ?: AiReviewHistory(dataDir.resolve("ai-reviews"))
     private val editorFiles = mutableMapOf<ReviewTabKey, ReviewVirtualFile>()
     private val demoViewedFiles: MutableMap<Int, MutableSet<String>> = home?.demoViewedFiles ?: mutableMapOf()
     private var demoRecoveryPaused = true
@@ -1326,7 +1327,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
         val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider,
             saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
-            saved?.strictScope(repo.slug, pr.number) == true, reviewedStack(pr)?.let { it.layers.size - 1 } ?: 0)
+            saved?.strictScope(repo.slug, pr.number) == true, reviewedStack(pr)?.let { it.layers.size - 1 } ?: 0,
+            // The demo has no new commits, so it offers the follow-up after any review.
+            canFollowUp = action == AiAction.REVIEW && aiReviews.get(account, repo.slug, pr.number)?.let { demo || it.head != pr.headSha } == true)
         if (!dialog.showAndGet()) return
         val current = state.snapshot
         if (state.repository != repo || state.account != account || current == null || current.pr.number != pr.number ||
@@ -1347,22 +1350,35 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val reviewProvider = selection.provider
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
+        val record = if (selection.followUp) aiReviews.get(account, repo.slug, snapshot.pr.number) else null
         runTask("Reviewing PR with AI", OperationKind.AI_REVIEW, { token ->
             if (demo) {
                 // Simulate a short review so the preview demonstrates the running state and cancellation.
                 repeat(8) { token.check(); Thread.sleep(100) }
                 token.check()
+                if (record != null) return@runTask AiReviewOutcome(emptyList(), "Demo follow-up. No sample files changed since the last review.",
+                    "Demo overview: ${snapshot.pr.title}", checks = DemoData.findingChecks(snapshot, earlierFindings(record, store.list(account, repo.slug, snapshot.pr.number), snapshot.threads)))
                 snapshot.files.mapNotNull { file ->
                     val line = file.patch?.let { DiffAnchors.ranges(it).getValue(DiffSide.RIGHT).minOrNull() } ?: return@mapNotNull null
                     ReviewDraft(account = account, repo = repo.slug, pr = snapshot.pr.number, kind = DraftKind.INLINE,
                         body = "Demo AI review of ${file.path}: verify this change against the PR requirements and regression tests.", aiGenerated = true,
                         anchor = LineAnchor(snapshot.pr.headSha, file.path, DiffSide.RIGHT, line, line))
-                }.let { Triple(it, "Demo review covered ${snapshot.files.size} sample files.", "Demo overview: ${snapshot.pr.title}") }
-            } else aiRunner(repo, selection).let { ai -> Triple(ai.review(snapshot, account, repo, token, ::message), ai.reviewCoverage, ai.reviewSummary) }
-        }, aiProvider = reviewProvider) { (drafts, coverage, overview) ->
+                }.let { AiReviewOutcome(it, "Demo review covered ${snapshot.files.size} sample files.", "Demo overview: ${snapshot.pr.title}") }
+            } else aiRunner(repo, selection).let { ai ->
+                val followUp = record?.let {
+                    message("Finding what changed since the last AI review…")
+                    ReviewFollowUp(it, earlierFindings(it, store.list(account, repo.slug, snapshot.pr.number), snapshot.threads),
+                        changedSinceReview(git(repo), repo.remote, it, snapshot, token))
+                }
+                AiReviewOutcome(ai.review(snapshot, account, repo, token, followUp, ::message), ai.reviewCoverage, ai.reviewSummary, ai.uninspected, ai.findingChecks)
+            }
+        }, aiProvider = reviewProvider) { (drafts, coverage, overview, uninspected, checks) ->
             drafts.forEach(::save)
+            applyFindingChecks(repo, account, snapshot, checks)
+            aiReviews.record(account, snapshot.pr, repo.slug, uninspected, drafts)
             val incomplete = coverage.contains("Not inspected")
-            val completion = aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size, incomplete)
+            val completion = if (record == null || incomplete) aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size, incomplete)
+                else followUpCompletion(repo.slug, snapshot.pr.number, checks.count { it.status == FindingStatus.ADDRESSED }, checks.size, drafts.size)
             val detail = "$coverage\n${completion.detail}"
             message(detail)
             val title = if (incomplete) "AI review incomplete — ${drafts.size} findings" else completion.title
@@ -1374,7 +1390,10 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 } else message("Open ${repo.slug} as $account to view drafts for PR #${snapshot.pr.number}.")
             }
             val showSummary: () -> Unit = {
-                if (!project.isDisposed) AiReviewSummaryDialog(project, repo.slug, snapshot.pr.number, overview, coverage, drafts, openDrafts, reviewProvider).show()
+                if (!project.isDisposed) AiReviewSummaryDialog(project, repo.slug, snapshot.pr.number, overview, coverage, drafts, openDrafts, reviewProvider, checks) { id ->
+                    if (state.repository == repo && state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) openConversation(id)
+                    else message("Open ${repo.slug} as $account to see the conversations on PR #${snapshot.pr.number}.")
+                }.show()
             }
             notify(if (demo) "Demo: $title" else title, detail, if (incomplete) NotificationType.WARNING else NotificationType.INFORMATION,
                 actionTitle = "View review summary", action = showSummary)
@@ -1383,6 +1402,33 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) showSummary()
             }
         }
+    }
+
+    private data class AiReviewOutcome(val drafts: List<ReviewDraft>, val coverage: String, val overview: String,
+                                       val uninspected: List<String> = emptyList(), val checks: List<FindingCheck> = emptyList())
+
+    /** Results stay local: published conversations get an assessment and a private reply, unpublished findings are moved or marked. */
+    private fun applyFindingChecks(repo: Repository, account: String, snapshot: ReviewSnapshot, checks: List<FindingCheck>) {
+        if (checks.isEmpty()) return
+        val saved = store.list(account, repo.slug, snapshot.pr.number)
+        checks.forEach { check ->
+            val draft = saved.firstOrNull { it.id == check.finding.id }
+            val assessment = followUpAssessment(check)
+            if (assessment != null) feedbackReplyDraft(account, repo.slug, snapshot.pr.number, requireNotNull(check.finding.thread), assessment, saved)?.let(::save)
+            else if (draft != null) followUpDraft(draft, check).takeIf { it != draft }?.let(::save)
+        }
+        val assessments = checks.mapNotNull(::followUpAssessment).associateBy { it.threadId }
+        change { current ->
+            if (current.repository == repo && current.account == account && current.snapshot?.pr?.number == snapshot.pr.number && current.snapshot.pr.headSha == snapshot.pr.headSha)
+                current.copy(assessments = current.assessments + assessments) else current
+        }
+    }
+    private fun openConversation(threadId: String) {
+        val snapshot = state.snapshot ?: return
+        val thread = snapshot.threads.firstOrNull { it.id == threadId } ?: return message("This conversation is no longer on the PR.")
+        val target = reviewCommentTarget(snapshot, thread)
+        val file = target?.let { snapshot.files.firstOrNull { file -> file.path == it.path } }
+        if (file != null) openDiff(file, focus = true, target = target) else ThreadDialog(this, thread).show()
     }
 
     private class FixSessionView(val tab: FixTerminalTab, var outcome: String? = null, var showSummary: (() -> Unit)? = null)

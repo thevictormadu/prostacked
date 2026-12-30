@@ -53,6 +53,17 @@ public sealed class AuthService
     fun layerDetails(layer: StackLayer, index: Int, pr: PullRequest?) = StackLayerDetails(layer, pr?.draft, 12 + index * 9, index,
         pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1),
         mergeState = pr?.mergeable.orEmpty(), reviewDecision = pr?.reviewDecision.orEmpty())
+    /** A sample follow-up: the first private finding looks fixed, the rest are open, and one conversation is half done. */
+    fun findingChecks(snapshot: ReviewSnapshot, earlier: List<EarlierFinding>): List<FindingCheck> =
+        snapshot.threads.filterNot { it.resolved }.take(1).map { thread ->
+            val anchor = LineAnchor(snapshot.pr.headSha, thread.path, thread.side, thread.startLine ?: 1, thread.line ?: 1)
+            FindingCheck(EarlierFinding("demo-published", anchor, thread.comments.first().body, EarlierState.PUBLISHED, thread), FindingStatus.PARTLY,
+                "The request is checked for null, but a null `Email` still reaches the normalization.", "${thread.path}:${thread.line}",
+                reply = "Thanks, the null request is handled now. A null email still gets through, could we check that too?")
+        } + earlier.filter { it.state == EarlierState.PRIVATE }.mapIndexed { index, finding ->
+            if (index == 0) FindingCheck(finding, FindingStatus.ADDRESSED, "The change now meets the PR requirements.", "${finding.anchor.path}:${finding.anchor.endLine}")
+            else FindingCheck(finding, FindingStatus.NOT_ADDRESSED, "Nothing relevant changed since the last review.", "${finding.anchor.path}:${finding.anchor.endLine}", finding.anchor)
+        }
     fun snapshot(pr: PullRequest) = ReviewSnapshot(pr,
         listOf(ChangedFile("src/AuthService.cs", null, "modified", 3, 1, patch),
             ChangedFile("tests/AuthServiceTests.cs", null, "added", 3, 0, "@@ -0,0 +1,3 @@\n+// Registration regression coverage\n+// Reject null requests before normalization.\n+// Add additional cases here."),

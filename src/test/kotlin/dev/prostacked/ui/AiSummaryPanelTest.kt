@@ -1,6 +1,6 @@
 package dev.prostacked.ui
 
-import dev.prostacked.core.TerminalFixSummary
+import dev.prostacked.core.*
 import org.junit.jupiter.api.Test
 import java.awt.Container
 import java.awt.image.BufferedImage
@@ -36,6 +36,25 @@ class AiSummaryPanelTest {
             }
         }
     }
+    private fun followUpChecks(): List<FindingCheck> {
+        val anchor = LineAnchor("abc", "src/Pricing.kt", DiffSide.RIGHT, 8, 8)
+        val thread = ReviewThread("t", anchor.path, 8, 8, DiffSide.RIGHT, false, false, listOf(ReviewComment(1, "n", "me", "The discount is subtracted as cents.", "", "")))
+        return listOf(FindingCheck(EarlierFinding("1", anchor, "The discount is subtracted as cents.", EarlierState.PUBLISHED, thread), FindingStatus.ADDRESSED, "The percentage is now applied to the subtotal.", "src/Pricing.kt:9"),
+            FindingCheck(EarlierFinding("2", anchor, "Negative totals are possible.", EarlierState.PRIVATE), FindingStatus.NOT_ADDRESSED, "Nothing limits the total to zero.", "src/Pricing.kt:12"))
+    }
+    @Test fun `open earlier findings prevent an approval recommendation and link to their conversation`() {
+        SwingUtilities.invokeAndWait {
+            fun all(c: Container): List<java.awt.Component> = c.components.flatMap { listOf(it) + if (it is Container) all(it) else emptyList() }
+            var opened = ""
+            val panel = aiReviewSummaryPanel("acme/app", 12, "Overview", "Covered", emptyList(), checks = followUpChecks()) { opened = it }
+            val labels = all(panel).filterIsInstance<javax.swing.JLabel>().map { it.text }
+            assertTrue("Changes recommended" in labels); assertTrue("Earlier findings (1 of 2 addressed)" in labels)
+            all(panel).filterIsInstance<com.intellij.ui.components.ActionLink>().single().doClick()
+            assertEquals("t", opened)
+            val fixed = all(aiReviewSummaryPanel("acme/app", 12, "Overview", "Covered", emptyList(), checks = followUpChecks().take(1)))
+            assertTrue(fixed.filterIsInstance<javax.swing.JLabel>().any { it.text == "Approval recommended" })
+        }
+    }
     @Test fun `incomplete coverage never recommends approval`() {
         assertEquals("Review incomplete", reviewRecommendation(0, true))
         assertEquals("Review incomplete", reviewRecommendation(2, true))
@@ -46,6 +65,7 @@ class AiSummaryPanelTest {
         SwingUtilities.invokeAndWait {
             val panels = listOf(
                 "fix-summary" to fixSummaryPanel("acme/app", 12, TerminalFixSummary("completed", "Preserved **selection** in `View.cs`.\n\n- Kept existing IDs\n- Added regression coverage", listOf("src/View.cs", "tests/ViewTests.cs"), listOf("dotnet test: 12 passed"), listOf("Manual UI verification still needed."))),
+                "follow-up-summary" to aiReviewSummaryPanel("acme/app", 12, "Adds discounts.", "AI reports inspecting 1/1 files changed since the last AI review.", emptyList(), checks = followUpChecks()),
                 "review-summary" to aiReviewSummaryPanel("acme/app", 12, "This PR synchronizes selection state and adds regression coverage.", "AI reports inspecting 2/2 changed files.", emptyList()),
             )
             for ((name, panel) in panels) {
