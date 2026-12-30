@@ -39,8 +39,9 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
-    <p><b>0.3.1</b></p>
+    <p><b>0.3.2</b></p>
     <ul>
+      <li>Paste a GitHub PR link into the inbox search and choose <b>Open PR from URL</b> to open it in the matching project.</li>
       <li>After you resolve a stack's conflicts and finish the rebase, ProStacked asks you to push instead of offering to resolve the same conflicts again.</li>
       <li>A banner on the review comment follows an AI fix running in the terminal. It turns solid amber, and a notification appears, when the AI may need your input.</li>
       <li>Analyze and Fix with AI can check the other layers in a stack, so you hear when a comment is already fixed above or below, or belongs in another layer.</li>
@@ -50,14 +51,17 @@
       <li>New Stack explains when the selected base is already in a stack, instead of failing when you create it.</li>
       <li>Stacks grouped in the inbox list the first layer at the bottom, matching the stack view.</li>
       <li>Right-click a stack heading in the inbox to copy the stack URL or all of its PR URLs, one per line. Both are also under <b>More stack actions</b> in a stack.</li>
-      <li>Branch pickers list recently created or updated branches first, with relative dates. The current branch (head) or default branch (base) is pinned at the top.</li>
-      <li>Changing a PR's base lists GitHub branches by latest commit.</li>
-      <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
       <li>Add layer accepts several branches at once. If one can't be added, ProStacked keeps the layers already added and lists the rest.</li>
       <li>Long branch names in New Stack and Add layer are shortened in the middle, so similar names stay distinguishable. Hover to see the full name.</li>
       <li>Changing a lower layer no longer marks the layers above as <b>Needs repair</b>. They show <b>Needs rebase</b> only when they are behind, including in stacks rebased with plain <code>git rebase</code>.</li>
       <li>Fixed: Repair stack failed when a layer had not been pushed yet. Such layers are now repaired locally and are never published by the repair.</li>
       <li>Right-click a stack layer without a PR and choose <b>Push and create PR…</b> to publish just that layer with your own title and description. The PR is added to the stack on GitHub.</li>
+    </ul>
+    <p><b>0.3.1</b></p>
+    <ul>
+      <li>Branch pickers list recently created or updated branches first, with relative dates. The current branch (head) or default branch (base) is pinned at the top.</li>
+      <li>Changing a PR's base lists GitHub branches by latest commit.</li>
+      <li>New Stack and Add layer include remote branches. ProStacked creates local tracking branches for them after confirmation. Your current branch is offered first when it isn't already in a stack.</li>
       <li>Sync stack uses the IDE's Update Project icon so it no longer looks like Refresh.</li>
       <li>Profile pictures in the Author filter, the Request review picker, the New PR reviewer and assignee pickers (with an avatar stack for your selection), and the Drafts list. Teams use a team icon; AI drafts keep the AI icon.</li>
       <li>Commits in a PR's Activity show the author's GitHub profile picture when GitHub links the commit to an account, instead of a letter.</li>
