@@ -108,7 +108,7 @@ class StackComposerLayoutTest {
 
     @Test fun `long branch names shorten in the middle instead of scrolling sideways`() {
         SwingUtilities.invokeAndWait {
-            val names = (1..5).map { "feature/PS-4220-persist-fixture-groups-and-fixtures-in-couchbase-stack-$it-part" }
+            val names = (1..5).map { "feature/AB-1234-collect-customer-orders-and-invoices-in-warehouse-stack-$it-part" }
             val panel = StackComposerPanel(listOf("main") + names, "main", addingLayers = true)
             names.take(2).forEach(panel::addChoice)
             fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
