@@ -26,8 +26,9 @@ internal fun stackRestoreBlocker(state: WorkspaceState, demo: Boolean, stack: Pr
 
 internal class StackRestoreDialog(project: Project, private val plan: StackRestorePlan) : DialogWrapper(project) {
     init {
-        title = "Repair stack"
+        title = if (plan.update) "Update stack from GitHub" else "Repair stack"
         setOKButtonText(when {
+            plan.update -> "Update local layers"
             plan.replay != null -> "Repair locally"
             plan.layers.all { it.local == it.remote } -> "Repair metadata"
             else -> "Restore from remote"
@@ -38,7 +39,9 @@ internal class StackRestoreDialog(project: Project, private val plan: StackResto
     }
 
     override fun createCenterPanel(): JComponent = standardDialogPanel(JPanel(VerticalLayout(JBUI.scale(10))).apply {
-        add(dialogParagraph(if (plan.replay != null)
+        add(dialogParagraph(if (plan.update)
+            "GitHub has different versions of these layers. Your local branches move to them, and commits you haven't pushed are kept on top. Merged layers and ${plan.stack.base} stay unchanged. Nothing is pushed."
+        else if (plan.replay != null)
             "Branch history does not match the stack order. Replay each layer on its expected parent, starting from ${plan.remoteName}/${plan.stack.base}. Publishing rewritten commits requires a separate confirmation."
         else "Compare active layers with ${plan.remoteName}. Restoring updates local branches and their recorded bases. Merged layers, ${plan.stack.base} and GitHub stay unchanged."))
         val rows = ReviewPage().apply {
@@ -50,7 +53,7 @@ internal class StackRestoreDialog(project: Project, private val plan: StackResto
                     toolTipText = layer.name
                     if (layer.blocked) icon = AllIcons.General.Warning
                 })
-                add(JBLabel(if (plan.replay != null) "Expected parent · " + (plan.layers.getOrNull(plan.layers.indexOf(layer) - 1)?.name ?: plan.stack.base)
+                add(JBLabel(if (plan.replay != null && !plan.update) "Expected parent · " + (plan.layers.getOrNull(plan.layers.indexOf(layer) - 1)?.name ?: plan.stack.base)
                 else if (!layer.published) "Local only · ${layer.local.take(10)}"
                 else "Local ${layer.local.take(10)}  →  ${plan.remoteName} ${layer.remote.take(10)}").apply {
                     foreground = UIUtil.getContextHelpForeground()
@@ -60,11 +63,11 @@ internal class StackRestoreDialog(project: Project, private val plan: StackResto
         }
         add(JBScrollPane(rows).apply { preferredSize = JBUI.size(540, (plan.layers.size * 92 + 20).coerceAtMost(320)) })
         add(dialogParagraph(when {
-            plan.layers.any { it.blocked } -> "Repair blocked. Resolve the warnings above and reopen the preview."
+            plan.layers.any { it.blocked } -> "${if (plan.update) "Update" else "Repair"} blocked. Resolve the warnings above and reopen the preview."
             !plan.changed -> "The local stack already matches the remote."
             else -> {
                 val checkout = if (plan.layers.any { it.name == plan.checkout })
-                    "You’ll return to ${plan.checkout} after repair."
+                    "You’ll return to ${plan.checkout} afterwards."
                 else "Your current branch ${plan.checkout} will stay checked out and unchanged."
                 "$checkout Original branch tips will be saved under\n${plan.backup}/"
             }

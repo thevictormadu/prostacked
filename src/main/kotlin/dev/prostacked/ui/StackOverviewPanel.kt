@@ -48,6 +48,11 @@ internal fun WorkspaceState.pullRequestUrl(number: Int): String? =
 
 internal fun copyToClipboard(text: String) = CopyPasteManager.getInstance().setContents(StringSelection(text))
 
+internal fun updateFromGitHubText(branches: List<String>, merged: Boolean): String {
+    val subject = if (branches.size == 1) "a newer version of ${branches.single()}" else "newer versions of ${branches.size} layers"
+    return "GitHub has $subject." + if (merged) " It rebases the remaining layers after part of a stack merges." else ""
+}
+
 internal fun WorkspaceState.currentStackTracking(): StackTracking =
     stackDetails?.takeIf { it.stack == stack && it.branch == branch && stackDetailsError == null }
         ?.tracking ?: StackTracking.UNKNOWN
@@ -136,6 +141,16 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         }, BorderLayout.NORTH)
         add(repairMessage)
         add(repairLink, BorderLayout.SOUTH)
+    }
+    private val updateMessage = prose("").apply { border = JBUI.Borders.empty() }
+    private val updateLink = ActionLink("Update from GitHub…").apply {
+        autoHideOnDisable = false
+        toolTipText = "Preview moving your local layers to GitHub's versions. Unpushed commits are kept on top."
+        addActionListener { service.state.stack?.let { WorkspaceActions(service).restoreRemoteStack(it) } }
+    }
+    private val updateBanner = ActionBanner(warning = true).apply {
+        add(updateMessage)
+        add(updateLink, BorderLayout.SOUTH)
     }
     private val continueRebase = ActionLink("Continue rebase").apply {
         autoHideOnDisable = false; addActionListener { service.state.stack?.let { actions.operation(it, "continue") } }
@@ -240,7 +255,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                     }, BorderLayout.WEST)
                     add(summary.apply { horizontalAlignment = SwingConstants.RIGHT })
                 })
-                add(progressRow); add(recovery); add(conflicts.panel); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
+                add(progressRow); add(recovery); add(updateBanner); add(conflicts.panel); add(repairBanner); add(checkoutBanner); add(notice); add(publishBanner)
             })
         }, BorderLayout.NORTH)
         add(JBScrollPane(object : JPanel(BorderLayout()), Scrollable {
@@ -379,8 +394,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
                     }
                 },
                 mergeUpToText(stack, service.state.stackDetails, layer)?.let { text ->
-                    MenuItem(text, canOperate() && service.state.stackDetailsError == null &&
-                        canMergeThrough(stack, service.state.stackDetails, layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } }
+                    MenuItem(text, service.state.canMergeUpTo(layer?.pr)) { layer?.pr?.let { legacy.mergeStack(stack, it) } }
                 }
             ),
             foldItems(stack, layer?.branch) + MenuItem("Modify stack…", canOperate()) { legacy.modifyStack(stack) },
@@ -411,6 +425,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             if (!isShowing || service.state.stack != stack || service.state.busy) return@invokeLater
             when {
                 rebasePaused() -> service.openConflictTools(this)
+                service.state.stackDetails?.newerOnGitHub?.isNotEmpty() == true -> WorkspaceActions(service).restoreRemoteStack(stack)
                 historyBlocked() -> service.stackActionUnavailable("Repair the stack history before rebasing.")
                 service.state.stackDetailsError != null -> service.stackActionUnavailable("Refresh stack details before rebasing.")
                 // Another rebase would change nothing; GitHub is waiting for the resolved branches.
@@ -460,7 +475,11 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
         // Start at the lowest conflicting PR, even if a different layer is checked out.
         val needsPush = details?.conflictsNeedPush == true
         val conflict = details?.unresolvedConflict ?: details?.layers?.firstOrNull { it.hasConflicts }
-        conflicts.panel.isVisible = conflict != null && !recovery.isVisible
+        val newer = details?.newerOnGitHub.orEmpty()
+        updateBanner.isVisible = newer.isNotEmpty() && !recovery.isVisible
+        if (updateBanner.isVisible) updateMessage.text = updateFromGitHubText(newer.map { it.layer.branch }, details?.layers.orEmpty().any { it.layer.state == "merged" })
+        updateLink.isEnabled = !state.busy && !state.offline
+        conflicts.panel.isVisible = conflict != null && !recovery.isVisible && !updateBanner.isVisible
         if (conflict != null) {
             val number = conflict.layer.pr
             val base = conflict.publishedBase?.let { " with $it" }.orEmpty()
@@ -487,7 +506,7 @@ internal class StackOverviewPanel(private val service: WorkspaceService) : JPane
             StackTracking.MISSING -> if (!register) "Local tracking is missing. Refresh the stack." else details?.warning
             else -> details?.warning
         }
-        notice.isVisible = !repairBanner.isVisible && !recovery.isVisible && (warning != null || (conflict == null && !register && firstBehind != null))
+        notice.isVisible = !repairBanner.isVisible && !updateBanner.isVisible && !recovery.isVisible && (warning != null || (conflict == null && !register && firstBehind != null))
         note.text = warning ?: firstBehind?.let { "${it.layer.branch} is behind ${it.effectiveBase ?: stack.base}." }
         note.toolTipText = warning ?: "Compared with local branches and the last-fetched remote base. Refresh your Git refs for newer remote commits."
         rebaseLink.isVisible = conflict == null && !checkoutBanner.isVisible && !repairBanner.isVisible && firstBehind != null; rebaseLink.isEnabled = canOperate()

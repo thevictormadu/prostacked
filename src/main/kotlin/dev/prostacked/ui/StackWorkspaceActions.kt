@@ -178,6 +178,12 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         if (service.state.busy || service.state.offline) return
         fun show(details: StackDetails) {
             if (service.state.repository != repo || service.state.stack?.let { sameStack(it, stack) } != true) return
+            // Pushing now would put the commits GitHub just rebased away back on the branches.
+            if (details.newerOnGitHub.isNotEmpty()) {
+                service.change { it.copy(stackDetails = details.takeIf { d -> d.stack == it.stack } ?: it.stackDetails) }
+                service.stackActionUnavailable("GitHub has newer versions of ${details.newerOnGitHub.joinToString { it.layer.branch }}. Choose Update from GitHub before pushing.")
+                return
+            }
             val panel = StackPushPanel(repo, details)
             val dialog = object : DialogWrapper(service.project) {
                 init { title = "Push Stack"; setOKButtonText("Push Stack"); init(); setOKActionEnabled(panel.validationError() == null) }

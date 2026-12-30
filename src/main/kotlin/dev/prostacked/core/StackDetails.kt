@@ -11,7 +11,9 @@ data class StackLayerDetails(val layer: StackLayer, val draft: Boolean? = null, 
     val onlyOptionalCheckIssues: Boolean = false, val effectiveBase: String? = null,
     val publishedBase: String? = null,
     /** GitHub still reports conflicts, but the fixed branch only needs pushing. */
-    val resolvedLocally: Boolean = false) {
+    val resolvedLocally: Boolean = false,
+    /** GitHub rewrote or extended this branch, usually after a layer below it merged. */
+    val newerOnGitHub: Boolean = false) {
     val hasConflicts get() = layer.pr != null && layer.state == "open" && mergeState.isConflict()
 }
 data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>, val branch: String,
@@ -20,6 +22,7 @@ data class StackDetails(val stack: PrStack, val layers: List<StackLayerDetails>,
     val needsRepair get() = layers.any { it.repairReason != null }
     /** The lowest conflict that still needs work; ones already resolved locally only need a push. */
     val unresolvedConflict get() = layers.firstOrNull { it.hasConflicts && !it.resolvedLocally }
+    val newerOnGitHub get() = layers.filter { it.newerOnGitHub }
     val conflictsNeedPush get() = unresolvedConflict == null && layers.any { it.hasConflicts }
 }
 
@@ -138,7 +141,7 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
         token.check()
         val recovery = stackRebaseBranch(git, stack)
         val checked = if (recovery != null || layers.none { it.layer.branch in local }) layers
-            else markResolvedConflicts(checkHistory(stack, layers, local), response.getOrNull())
+            else markNewerOnGitHub(stack, markResolvedConflicts(checkHistory(stack, layers, local), response.getOrNull()), local, response.getOrNull())
         val tracking = runCatching {
             if (recovery == null && stack.layers.any { it.branch == current }) StackGateway(repo, runner, api).tracking(stack)
             else StackTracking.UNKNOWN
@@ -161,6 +164,21 @@ class StackDetailsLoader(private val repo: Repository, delegate: ProcessRunner, 
             // Exit code 1 only: 0 means GitHub already has this tip, and an unknown commit means someone else pushed.
             val ahead = runner.run(repo.root, listOf("git", "merge-base", "--is-ancestor", "refs/heads/${row.layer.branch}", published)).code == 1
             row.copy(resolvedLocally = ahead)
+        }
+    }
+
+    /** Comparing outdated copies with each other would suggest a rebase or repair that GitHub has already done. */
+    private fun markNewerOnGitHub(stack: PrStack, layers: List<StackLayerDetails>, local: Set<String>, response: com.google.gson.JsonObject?): List<StackLayerDetails> {
+        if (stack.locallyModified) return layers
+        val history = PublishedHistory(git, repo.remote, stack.base)
+        val newer = layers.filter { row ->
+            token.check()
+            val published = row.layer.pr?.let { response?.child("pr$it")?.str("headRefOid") }.orEmpty()
+            row.layer.state == "open" && row.layer.branch in local && published.isNotBlank() &&
+                history.newerOnGitHub(row.layer.branch, git.git("rev-parse", "refs/heads/${row.layer.branch}"), published)
+        }.map { it.layer.branch }.toSet()
+        return if (newer.isEmpty()) layers else layers.map {
+            it.copy(newerOnGitHub = it.layer.branch in newer, needsRebase = null, repairReason = null, resolvedLocally = false)
         }
     }
 

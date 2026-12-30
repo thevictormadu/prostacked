@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.*
 
 class MergeActionAvailabilityTest {
-    @Test fun `published PR merge checks readiness and stack operations require a layer checkout`() {
+    @Test fun `published PR merge checks readiness and stack merges need no local checkout`() {
         val pr = PullRequest(7, "Title", "", "alex", "feature", "main", "head", "base", "open", false, "", "", "acme/app", mergeable = "clean")
         val snapshot = ReviewSnapshot(pr, emptyList(), emptyList(), emptyList(), emptyList(), "head")
         val state = WorkspaceState(branch = "feature", snapshot = snapshot)
@@ -24,7 +24,8 @@ class MergeActionAvailabilityTest {
         assertNotNull(state.copy(busy = true).mergeActionBlockedReason())
         assertNull(state.copy(branch = "main").mergeActionBlockedReason())
         val stack = PrStack(1, "main", listOf(StackLayer("feature", 7)))
-        assertNotNull(state.copy(branch = "main", stacks = listOf(stack)).mergeActionBlockedReason())
+        assertNull(state.copy(branch = "main", stacks = listOf(stack)).mergeActionBlockedReason())
+        assertNotNull(state.copy(stacks = listOf(stack.copy(locallyModified = true))).mergeActionBlockedReason())
         assertNotNull(state.copy(snapshot = null).mergeActionBlockedReason())
         assertNotNull(state.copy(snapshot = snapshot.copy(pr = pr.copy(mergeable = "blocked"))).mergeActionBlockedReason())
         assertNotNull(state.copy(snapshot = snapshot.copy(checks = listOf(CheckResult("Tests", "completed", "failure", "")))).mergeActionBlockedReason())

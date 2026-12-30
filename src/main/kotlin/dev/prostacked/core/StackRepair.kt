@@ -8,8 +8,12 @@ internal data class StackReplay(
     val descriptions: Map<String, String>,
     val backup: String,
     val rewritten: Set<String>,
+    /** Commit ranges that make up a layer when it is more than its own branch. */
+    val sources: Map<String, List<String>> = emptyMap(),
+    /** Where the first layer starts, when that isn't the trunk's tip. */
+    val start: String? = null,
 ) {
-    val edits get() = snapshot.stack.layers.map { StackEditLayer(it.branch, listOf(it.branch)) }
+    val edits get() = snapshot.stack.layers.map { StackEditLayer(it.branch, sources[it.branch] ?: listOf(it.branch)) }
     val changes get() = descriptions.filterKeys { it in rewritten }
 }
 

@@ -20,6 +20,7 @@ internal class OperationDialogPanel(
     command: List<String> = emptyList(),
     service: WorkspaceService? = null,
     cleanup: StackPruneControl? = null,
+    warning: String? = null,
 ) : JPanel(VerticalLayout(JBUI.scale(14))) {
     private val commandText = DialogCommandText()
     private val commandFooter = commandPreview(commandText)
@@ -32,6 +33,13 @@ internal class OperationDialogPanel(
     init {
         isOpaque = false
         add(dialogParagraph(description))
+        warning?.let {
+            add(JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(JBLabel(com.intellij.icons.AllIcons.General.Warning).apply { verticalAlignment = SwingConstants.TOP }, BorderLayout.WEST)
+                add(dialogParagraph(it))
+            })
+        }
         if (facts.isNotEmpty()) add(JPanel(GridBagLayout()).apply {
             isOpaque = false
             facts.forEachIndexed { index, (label, value) ->
