@@ -105,21 +105,23 @@ class StackModification(private val repo: Repository, private val runner: Proces
         validate(snapshot, layers); unchanged(snapshot)
         stage(snapshot, layers, token, {})
     }
-    private fun stage(snapshot: StackEditSnapshot, layers: List<StackEditLayer>, token: Cancellation, progress: (String) -> Unit): StackEditPreview {
+    private fun stage(snapshot: StackEditSnapshot, layers: List<StackEditLayer>, token: Cancellation, progress: (String) -> Unit,
+                      start: String = snapshot.heads.getValue(snapshot.stack.base)): StackEditPreview {
         val directory = Files.createTempDirectory("prostacked-modify-")
         val worktree = directory.resolve("checkout")
         var added = false
         fun run(vararg args: String): String = runner.run(worktree, listOf("git") + args, cancellation = token).checked("Prepare stack layer").trimEnd()
         try {
-            runner.run(repo.root, listOf("git", "worktree", "add", "--detach", worktree.toString(), snapshot.heads.getValue(snapshot.stack.base)), cancellation = token).checked("Prepare isolated stack checkout")
+            runner.run(repo.root, listOf("git", "worktree", "add", "--detach", worktree.toString(), start), cancellation = token).checked("Prepare isolated stack checkout")
             added = true
-            var parent = snapshot.heads.getValue(snapshot.stack.base)
+            var parent = start
             val heads = linkedMapOf<String, String>()
             val counts = linkedMapOf<String, StackLayerCounts>()
             layers.forEach { layer ->
                 token.check(); progress("Preparing ${layer.branch}")
                 run("checkout", "--detach", parent)
                 // A contiguous fold can advance the target directly, preserving commit IDs and signatures.
+                var at = parent
                 val contiguous = layer.sources.isNotEmpty() && snapshot.bases.getValue(layer.sources.first()) == parent &&
                     layer.sources.zipWithNext().all { (lower, upper) -> snapshot.heads.getValue(lower) == snapshot.bases.getValue(upper) }
                 if (contiguous) {
@@ -128,7 +130,10 @@ class StackModification(private val repo: Repository, private val runner: Proces
                         "Rebase the layers to a linear history before folding."
                     }
                     run("checkout", "--detach", tip)
-                } else layer.sources.forEach { source ->
+                } else layer.sources.dropWhile { source ->
+                    // Keep the identity of leading commits that already sit in the right place.
+                    (snapshot.bases.getValue(source) == at).also { if (it) at = snapshot.heads.getValue(source) }
+                }.also { if (at != parent) run("checkout", "--detach", at) }.forEach { source ->
                     val range = "${snapshot.bases.getValue(source)}..${snapshot.heads.getValue(source)}"
                     require(run("rev-list", "--merges", range).isBlank()) { "Layer $source contains merge commits. Rebase it to a linear history before restructuring." }
                     val commits = run("rev-list", "--reverse", "--topo-order", range).lines().filter(String::isNotBlank)
@@ -246,7 +251,7 @@ class StackModification(private val repo: Repository, private val runner: Proces
         checkRestoreReady()
         val current = git.remoteRestorePlan(repo, plan.stack, token, plan.backup)
         check(current == plan) { "The stack changed since preview. Reopen Restore stack from remote." }
-        val staged = plan.replay?.let { stage(it.snapshot, it.edits, token, {}) }
+        val staged = plan.replay?.let { stage(it.snapshot, it.edits, token, {}, it.start ?: it.snapshot.heads.getValue(it.snapshot.stack.base)) }
         if (staged != null) check(git.remoteRestorePlan(repo, plan.stack, token, plan.backup) == plan) {
             "The stack changed during replay. Reopen Repair stack."
         }

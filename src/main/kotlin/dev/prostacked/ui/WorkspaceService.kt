@@ -833,7 +833,11 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     git(repo).requirePublishedCheckout(pr)
                 }
             }, notifyOutcome = false, failed = { error ->
-                if (current()) showCheckoutBlocked(error) { withReviewCheckout(action, needsAi, provider, proceed) }
+                val retry = { withReviewCheckout(action, needsAi, provider, proceed) }
+                if (current()) {
+                    if (error is RewrittenBranchException) SwingUtilities.invokeLater { WorkspaceActions(this).updateRewrittenBranch(pr, error, retry) }
+                    else showCheckoutBlocked(error, retry)
+                }
             }) {
                 if (current()) { change { it.copy(branch = pr.head) }; proceed() }
             }

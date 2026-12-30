@@ -41,10 +41,36 @@ class GitWorkspace(val root: Path, val runner: ProcessRunner) {
     fun checkout(pr: PullRequest, repo: Repository, cancel: Cancellation) = exclusive {
         if (runCatching { branch() }.getOrNull() != pr.head || head() != pr.headSha) {
             ensureClean()
+            requireNotRewritten(pr, repo, cancel)
             runner.run(root, listOf("gh", "pr", "checkout", pr.number.toString(), "--repo", repo.slug), cancellation = cancel).checked("Checkout PR #${pr.number}")
         }
         ensureBranch(pr)
         // Divergence is allowed for inspecting local commits, but the published diff is labelled separately.
+    }
+    /** gh can only fast-forward, so say what happened instead of letting it fail. */
+    private fun requireNotRewritten(pr: PullRequest, repo: Repository, cancel: Cancellation) {
+        if (!pr.headRepository.equals(repo.slug, true) || pr.head !in branches()) return
+        val ref = "refs/remotes/${repo.remote}/${pr.head}"
+        val fetched = runner.run(root, listOf("git", "fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", repo.remote,
+            "+refs/heads/${pr.head}:$ref"), cancellation = cancel)
+        if (fetched.code != 0) return
+        val local = git("rev-parse", "refs/heads/${pr.head}"); val published = git("rev-parse", ref)
+        if (ancestor(local, published) || ancestor(published, local)) return
+        val history = PublishedHistory(this, repo.remote, pr.base)
+        throw RewrittenBranchException(pr.head, local, published, unpushed = !history.contains(history.tips(pr.head), local))
+    }
+    /** Moves a branch with nothing unpushed to GitHub's version, keeping the old tip under the returned ref. */
+    fun replaceWithPublished(change: RewrittenBranchException, remote: String): String = exclusive {
+        check(!change.unpushed) { change.message.orEmpty() }
+        ensureClean()
+        check(git("rev-parse", "refs/heads/${change.branch}") == change.local && git("rev-parse", "refs/remotes/$remote/${change.branch}") == change.published) {
+            "${change.branch} changed. Check it out again."
+        }
+        val backup = "refs/prostacked/restore/${java.util.UUID.randomUUID()}/${change.branch}"
+        git("update-ref", backup, change.local, "")
+        if (runCatching { branch() }.getOrNull() == change.branch) git("reset", "--keep", change.published)
+        else git("branch", "--no-track", "--force", change.branch, change.published)
+        backup
     }
     /** Switches to the PR's branch and returns its local name. A fork's branch can share a name with one of yours, so only gh picks that one. */
     fun checkoutPull(pr: PullRequest, repo: Repository, cancel: Cancellation): String {

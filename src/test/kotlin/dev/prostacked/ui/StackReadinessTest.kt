@@ -82,7 +82,7 @@ class StackReadinessTest {
         assertFalse(canMergeThrough(stack, merged, 349))
         assertTrue(canMergeThrough(stack, merged, 350))
         val inconsistent = details.copy(layers = listOf(bottom, top.copy(repairReason = "Missing parent")))
-        assertFalse(canMergeThrough(stack, inconsistent, 350))
+        assertTrue(canMergeThrough(stack, inconsistent, 350), "Local history does not affect a merge on GitHub")
         assertTrue(canMergeThrough(stack, details, 349))
         assertFalse(canMergeThrough(stack, null, 349))
         assertFalse(canMergeThrough(stack, details, null))
@@ -122,7 +122,7 @@ class StackReadinessTest {
         assertEquals("loading stack details", mergeEntireStackBlocker(three, null))
         assertEquals("push the stack first", mergeEntireStackBlocker(three.copy(locallyModified = true), details(one, two, top)))
         assertEquals("finish the rebase first", mergeEntireStackBlocker(three, details(one, two, top).copy(rebaseInProgress = true)))
-        assertEquals("repair the stack first", mergeEntireStackBlocker(three, details(one, two, top.copy(repairReason = "Missing parent"))))
+        assertNull(mergeEntireStackBlocker(three, details(one, two, top.copy(repairReason = "Missing parent"))))
         assertEquals("Merge entire stack… (#350: checks are failing)", mergeEntireStackText("#350: checks are failing"))
         assertEquals("Merge entire stack…", mergeEntireStackText(null))
     }
@@ -136,10 +136,12 @@ class StackReadinessTest {
         assertEquals("#142: reviewers have requested changes", mergeEntireStackBlocker(stack, sample))
     }
 
-    @Test fun `the entire stack uses the same guards as other stack operations`() {
+    @Test fun `merging needs GitHub but no local checkout`() {
         val state = WorkspaceState(repository = dev.prostacked.core.Repository(java.nio.file.Path.of("."), "owner", "repo"),
             stack = three, stackDetails = details(*stacked.toTypedArray()), branch = "elsewhere")
-        assertEquals("check out the stack first", state.mergeEntireStackBlocker())
+        assertNull(state.mergeEntireStackBlocker()); assertTrue(state.canMergeUpTo(350))
+        assertFalse(state.copy(offline = true).canMergeUpTo(350)); assertFalse(state.copy(busy = true).canMergeUpTo(350))
+        assertFalse(state.copy(stackDetails = state.stackDetails!!.copy(rebaseInProgress = true)).canMergeUpTo(350))
         assertEquals("reconnect first", state.copy(offline = true).mergeEntireStackBlocker())
         assertEquals("wait for the current operation", state.copy(busy = true).mergeEntireStackBlocker())
         assertNotNull(state.copy(stackDetailsError = "Failed").mergeEntireStackBlocker())
@@ -162,5 +164,13 @@ class StackReadinessTest {
         val partial = stackMergeText(three, 350, 2, false)
         assertEquals("Merge up to #350", partial.title)
         assertEquals("Merge 2 PRs into main, up to and including #350. The layers above stay open.", partial.intent)
+    }
+
+    @Test fun `update and unpushed messages name one branch and count several`() {
+        assertEquals("GitHub has a newer version of two.", updateFromGitHubText(listOf("two"), false))
+        assertEquals("GitHub has newer versions of 2 layers. It rebases the remaining layers after part of a stack merges.", updateFromGitHubText(listOf("two", "three"), true))
+        assertNull(unpushedMergeNote(emptyList()))
+        assertEquals("two has commits that aren't on GitHub. They won't be merged.", unpushedMergeNote(listOf("two")))
+        assertContains(unpushedMergeNote(listOf("two", "three"))!!, "two, three")
     }
 }

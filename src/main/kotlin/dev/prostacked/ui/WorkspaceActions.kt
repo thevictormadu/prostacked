@@ -204,8 +204,10 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         service.task("Checking local branches", { token ->
             val plan = runCatching { cleanup.preview(layers, base, token) }
             token.check()
-            plan.getOrElse { MergePrunePlan(StackPrunePreview(blocker = "Could not verify local branches for cleanup.")) }
-        }) { plan ->
+            val unpushed = runCatching { PublishedHistory(git, repo.remote, base).unpushed(layers.map { it.branch }) }.getOrDefault(emptyList())
+            token.check()
+            plan.getOrElse { MergePrunePlan(StackPrunePreview(blocker = "Could not verify local branches for cleanup.")) } to unpushed
+        }) { (plan, unpushed) ->
             if (!current()) return@task
             val pr = before.snapshot?.pr
             val method = JComboBox(arrayOf("squash", "merge", "rebase"))
@@ -220,7 +222,7 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
             val panel = OperationDialogPanel("$intent Repository protections apply. " +
                 (if (stack == null) "" else "Either every PR here merges or none do. If $base uses a merge queue, they join the queue instead. ") +
                 "Queued PRs keep their local branches.",
-                facts, stack, layers.map { it.branch }, "Merge method" to method, service = service, cleanup = pruning)
+                facts, stack, layers.map { it.branch }, "Merge method" to method, service = service, cleanup = pruning, warning = unpushedMergeNote(unpushed))
             fun updateCommand() = panel.updateCommand(if (stack == null)
                 listOf("gh", "pr", "merge", number.toString(), "--repo", repo.slug, "--${method.selectedItem}",
                     "--match-head-commit", requireNotNull(pr).headSha)
@@ -389,40 +391,70 @@ internal class WorkspaceActions(private val service: WorkspaceService) {
         }
         if (!available()) return
         val repo = service.state.repository ?: return
-        val backend = StackModification(repo, service.runner)
         saveWorkspaceDocuments()
         val details = service.state.stackDetails?.takeIf { it.stack == stack }
-        val current = stack.copy(layers = stack.layers.map { layer ->
+        val known = stack.copy(layers = stack.layers.map { layer ->
             details?.layers?.firstOrNull { it.layer.branch == layer.branch }?.layer ?: layer
         })
-        service.task("Comparing local and remote stack layers", { token -> backend.previewRestore(current, token) }) { plan ->
-            if (service.state.repository != repo || !available() || !StackRestoreDialog(project, plan).showAndGet()) return@task
-            if (service.state.repository != repo || !available()) return@task
-            saveWorkspaceDocuments()
-            service.stackTask("Repairing stack", { token -> backend.restoreRemote(plan, token) },
-                stack, needsStackCli = false) {
-                changed ->
-                if (service.state.repository != repo) return@stackTask
-                fun refresh(local: Boolean) {
-                    val restored = plan.stack.copy(locallyModified = local)
-                    service.rememberStack(restored, plan.checkout)
-                    service.openStack(restored, plan.checkout)
-                }
-                if (changed.isEmpty()) refresh(false)
-                else {
-                    val push = confirm(project, "Push repaired stack?",
-                        "Local repair succeeded. Backups are under ${plan.backup}/.\n\n" +
-                            "Force-push these rewritten branches to ${repo.remote} with explicit leases? " +
-                            "This replaces published history and can affect collaborators.\n\n" + changed.keys.joinToString("\n"),
-                        "Push repaired stack")
-                    if (!push || service.state.repository != repo) {
-                        if (service.state.repository == repo) refresh(true)
-                        return@stackTask
-                    }
-                    service.rememberStack(plan.stack.copy(locallyModified = true), plan.checkout)
-                    service.stackTask("Pushing repaired stack", { token -> backend.pushRepair(plan, changed, token) },
-                        stack, needsStackCli = false) { if (service.state.repository == repo) refresh(false) }
-                }
+        service.task("Comparing local and remote stack layers", { token -> restorePlan(repo, known, token) }) { plan ->
+            if (service.state.repository == repo && available()) confirmRestore(repo, stack, plan, ::available) { local, _ ->
+                val restored = plan.stack.copy(locallyModified = local)
+                service.rememberStack(restored, plan.checkout)
+                service.openStack(restored, plan.checkout)
+            }
+        }
+    }
+
+    /** Merged layers change what has to be compared, so read their state from GitHub first. */
+    private fun restorePlan(repo: Repository, stack: PrStack, token: Cancellation): StackRestorePlan {
+        val layers = StackDetailsLoader(repo, service.runner, token).load(stack).layers.map { it.layer }
+        return StackModification(repo, service.runner).previewRestore(stack.copy(layers = layers), token)
+    }
+
+    /** [done] receives whether the stack still has to be pushed, and whether any published branch was rewritten. */
+    private fun confirmRestore(repo: Repository, stack: PrStack, plan: StackRestorePlan, available: () -> Boolean, done: (Boolean, Boolean) -> Unit) {
+        val backend = StackModification(repo, service.runner)
+        if (!StackRestoreDialog(project, plan).showAndGet()) return
+        if (service.state.repository != repo || !available()) return
+        saveWorkspaceDocuments()
+        service.stackTask(if (plan.update) "Updating stack from GitHub" else "Repairing stack", { token -> backend.restoreRemote(plan, token) },
+            stack, needsStackCli = false) { changed ->
+            if (service.state.repository != repo) return@stackTask
+            if (changed.isEmpty()) { done(false, false); return@stackTask }
+            val push = confirm(project, if (plan.update) "Push updated stack?" else "Push repaired stack?",
+                "${if (plan.update) "Your local layers are up to date" else "Local repair succeeded"}. Backups are under ${plan.backup}/.\n\n" +
+                    "Force-push these rewritten branches to ${repo.remote} with explicit leases? " +
+                    "This replaces published history and can affect collaborators.\n\n" + changed.keys.joinToString("\n"),
+                if (plan.update) "Push updated stack" else "Push repaired stack")
+            if (service.state.repository != repo) return@stackTask
+            if (!push) { done(true, true); return@stackTask }
+            service.rememberStack(plan.stack.copy(locallyModified = true), plan.checkout)
+            service.stackTask(if (plan.update) "Pushing updated stack" else "Pushing repaired stack", { token -> backend.pushRepair(plan, changed, token) },
+                stack, needsStackCli = false) { if (service.state.repository == repo) done(false, true) }
+        }
+    }
+
+    /** A checkout found that GitHub rewrote the branch. Update its whole stack when it has one, otherwise just the branch. */
+    fun updateRewrittenBranch(pr: PullRequest, change: RewrittenBranchException, retry: () -> Unit) {
+        val repo = service.state.repository ?: return
+        fun available() = service.state.repository == repo && !service.state.busy && !service.state.offline
+        if (!available()) return
+        val stack = service.state.stacks.firstOrNull { stack -> !stack.locallyModified && stack.layers.any { it.pr == pr.number } }
+        service.task("Comparing ${change.branch} with GitHub", { token ->
+            // Without local stack tracking there is no stack to update, only this branch.
+            stack?.let { runCatching { restorePlan(repo, it, token) }.onFailure { token.check() }.getOrNull() }
+                ?.takeIf { plan -> plan.layers.any { it.name == change.branch && it.local != it.remote } }
+        }) { plan ->
+            if (!available()) return@task
+            if (stack != null && plan != null) confirmRestore(repo, stack, plan, ::available) { local, rewritten ->
+                service.rememberStack(plan.stack.copy(locallyModified = local), plan.checkout)
+                // Rewritten layers have new commits, so this review has to reload before it can be checked out.
+                if (rewritten) service.refresh() else retry()
+            } else if (change.unpushed) com.intellij.openapi.ui.Messages.showWarningDialog(project, change.message.orEmpty(), "Checkout blocked")
+            else if (confirm(project, "Update ${change.branch}?", "${change.message}\n\nEverything on it was already published. Replace it with GitHub's version? " +
+                    "The old tip is saved under refs/prostacked/restore/.", "Update and check out") && available()) {
+                saveWorkspaceDocuments()
+                service.task("Updating ${change.branch}", { _ -> service.git(repo).replaceWithPublished(change, repo.remote) }) { retry() }
             }
         }
     }

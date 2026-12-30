@@ -108,6 +108,18 @@ Select a layer and open **More stack actions**, or right-click the layer. **Fold
 
 Review the destination PR, affected branches and commit counts, then choose **Fold locally**. ProStacked keeps the source branches and their PRs, saves the original tips under `refs/prostacked/modify/`, and leaves GitHub unchanged. Choose **Push stack…** to review publication separately. Check any leftover PRs before closing them. Merge through is unavailable until the modified stack is published.
 
+You don't need to check out the stack or have it tracked locally, because the merge happens on GitHub. If a branch has commits you haven't pushed, the confirmation warns that they won't be merged.
+
+### Update a stack from GitHub
+
+After part of a stack merges, GitHub rebases the remaining layers and rewrites their branches, so your local copies are out of date. ProStacked marks those layers **Newer on GitHub** and shows **Update from GitHub…**. It previews what happens to each layer, then moves your local branches to GitHub's versions.
+
+- Commits you haven't pushed are kept on top. The layers above them are replayed to match, and ProStacked then offers to push the result.
+- The old tips are saved under the displayed backup prefix, as with a repair.
+- If a commit can't be matched safely, or replaying it conflicts, nothing changes and the preview or error names the layer.
+
+If you check out a PR whose branch was rewritten, ProStacked offers the same update instead of failing.
+
 ### Repair a stack
 
 Opening or refreshing a stack checks local ancestry. An amber **Stack history is inconsistent** banner identifies layers that forked independently from the trunk or lost their base. Choose **Review and repair** to preview the proposed changes. You can still review PRs and check out branches. The panel disables stack changes until a refresh confirms the history is consistent. If you changed a lower layer by adding or amending commits, the layer above shows **Needs rebase**; use **Rebase whole stack** instead. Stacks rebased with plain `git rebase` are recognized as consistent.

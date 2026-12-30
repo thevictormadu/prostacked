@@ -15,7 +15,6 @@ internal fun mergeEntireStackBlocker(stack: PrStack, details: StackDetails?): St
     if (stack.locallyModified) return "push the stack first"
     if (details == null || details.stack != stack) return "loading stack details"
     if (details.rebaseInProgress) return "finish the rebase first"
-    if (details.needsRepair) return "repair the stack first"
     val last = lastUnmergedLayer(stack, details) ?: return "already merged"
     details.layers.firstOrNull { !it.layer.isMerged() && !it.isMergeable() }?.let { blocked ->
         val name = blocked.layer.pr?.let { "#$it" } ?: blocked.layer.branch
@@ -24,16 +23,26 @@ internal fun mergeEntireStackBlocker(stack: PrStack, details: StackDetails?): St
     return if (canMergeThrough(stack, details, last.pr)) null else "refresh the stack to check again"
 }
 
-/** The same rules that guard every stack operation, in the order someone would fix them. */
+/** Merging happens on GitHub, so the state of the local branches and checkout doesn't matter. */
 internal fun WorkspaceState.mergeEntireStackBlocker(): String? {
     val current = stack ?: return "no stack open"
     return when {
         offline -> "reconnect first"
         busy -> "wait for the current operation"
         stackDetailsError != null -> "refresh the stack details first"
+        hasPausedStackRebase(this) -> "finish the rebase first"
         else -> mergeEntireStackBlocker(current, stackDetails)
-            ?: if (canOperateStack()) null else "check out the stack first"
     }
+}
+
+internal fun WorkspaceState.canMergeUpTo(selected: Int?): Boolean = stack?.let {
+    !busy && !offline && !hasPausedStackRebase(this) && stackDetailsError == null && canMergeThrough(it, stackDetails, selected)
+} == true
+
+internal fun unpushedMergeNote(branches: List<String>): String? = when (branches.size) {
+    0 -> null
+    1 -> "${branches.single()} has commits that aren't on GitHub. They won't be merged."
+    else -> "${branches.size} branches have commits that aren't on GitHub: ${branches.joinToString()}. They won't be merged."
 }
 
 internal fun mergeEntireStackText(blocker: String?) = "Merge entire stack…" + blocker?.let { " ($it)" }.orEmpty()

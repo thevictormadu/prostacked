@@ -43,6 +43,9 @@
     <ul>
       <li><b>Merge entire stack…</b> under <b>More stack actions</b> merges every remaining PR in one step. When it isn't available, it names the first layer in the way and why. Merging part of a stack now shows where it stops, such as <b>Merge up to #142…</b>.</li>
       <li><b>Quote reply</b> under discussion comments and review summaries starts a private draft with the comment quoted. Select part of it first to quote only that.</li>
+      <li>After part of a stack merges, GitHub rebases the layers above it. <b>Update from GitHub…</b> now moves your local branches to the new versions and keeps commits you haven't pushed.</li>
+      <li>Checking out a PR that was rewritten on GitHub offers that update instead of a fast-forward error, and <b>Repair</b> no longer mistakes merged commits for unsaved work.</li>
+      <li>Merging a stack no longer needs one of its branches checked out. The confirmation warns about commits you haven't pushed.</li>
     </ul>
     <p><b>0.3.2</b></p>
     <ul>

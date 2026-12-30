@@ -25,7 +25,7 @@ internal fun StackLayerDetails.isMergeable() = badgeState().isMergeableBadge()
 private fun String.isMergeableBadge() = this == "ready" || this == "unstable"
 
 internal fun canMergeThrough(stack: PrStack, details: StackDetails?, selected: Int?): Boolean {
-    if (stack.locallyModified || selected == null || details?.stack != stack || details.rebaseInProgress || details.needsRepair) return false
+    if (stack.locallyModified || selected == null || details?.stack != stack || details.rebaseInProgress) return false
     val index = stack.layers.indexOfFirst { it.pr == selected }
     if (index < 0) return false
     return stack.layers.take(index + 1).all { layer ->
@@ -237,6 +237,10 @@ internal class StackLayerRenderer : ListCellRenderer<StackDisplayRow> {
                     isOpaque = false
                     if (detail?.resolvedLocally == true) add(JBLabel("Needs push").apply { this.foreground = ProStackedColors.attentionForeground; font = smallFont; toolTipText = "Conflicts are resolved locally. Push the stack to update GitHub." })
                     else if (detail?.hasConflicts == true) add(PullRequestStateBadge().apply { setState("conflicts", list.font); toolTipText = "Merge conflicts with its base" })
+                    if (detail?.newerOnGitHub == true) add(JBLabel("Newer on GitHub").apply {
+                        this.foreground = ProStackedColors.attentionForeground; font = smallFont
+                        toolTipText = "GitHub changed this branch, usually by rebasing it after a layer below merged. Choose Update from GitHub."
+                    })
                     if (detail?.repairReason != null || detail?.needsRebase == true) add(JBLabel(if (detail.repairReason != null) "Needs repair" else "Needs rebase").apply {
                         this.foreground = ProStackedColors.attentionForeground; font = smallFont
                         toolTipText = detail.repairReason ?: "Behind its local parent or last-fetched remote base"

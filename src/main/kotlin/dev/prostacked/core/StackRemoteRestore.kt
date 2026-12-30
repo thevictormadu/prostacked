@@ -15,6 +15,8 @@ internal data class RestoreLayer(
 internal data class StackRestorePlan(
     val stack: PrStack, val checkout: String, val catalog: String, val remoteName: String,
     val layers: List<RestoreLayer>, val backup: String, val replay: StackReplay? = null,
+    /** Follows branches GitHub rewrote, rather than comparing two copies that should match. */
+    val update: Boolean = false,
 ) {
     val changed get() = replay != null || layers.any { it.local != it.remote || it.metadataChanged }
     val allowed get() = changed && layers.none { it.blocked }
@@ -49,7 +51,7 @@ private fun PrStack.activeLayers() = layers.dropWhile { it.state.equals("merged"
 
 // Git patch IDs include surrounding context. For an independent single commit, also
 // accept a clean replay that produces the exact remote tree, without touching the index.
-private fun GitWorkspace.matchesReplayedLayer(local: String, parent: String, target: String, token: Cancellation): Boolean {
+internal fun GitWorkspace.matchesReplayedLayer(local: String, parent: String, target: String, token: Cancellation): Boolean {
     if (git("rev-list", "--count", "$target..$local") != "1") return false
     val base = git("show", "-s", "--format=%P", local)
     if (base.isBlank() || ' ' in base || git("show", "-s", "--format=%P", target) != parent) return false
@@ -122,6 +124,8 @@ internal fun GitWorkspace.remoteRestorePlan(
         }
         RestoreLayer(name, local, target, parent, status, problem != null, metadata, name !in unpublished)
     }
+    fun updatePlan() = planUpdate(stack, names, layers, heads.first(), branches.associate { it.str("branch") to it.str("base") },
+        otherBranches, catalog, checkout.stdout.trimEnd().removePrefix("refs/heads/"), remote, backup, token)
     // Only rewrite published history when both copies agree on every active tip.
     if (layers.all { it.local == it.remote && "branch refs/heads/${it.name}" !in otherBranches } &&
         layers.any { it.blocked }) {
@@ -138,15 +142,18 @@ internal fun GitWorkspace.remoteRestorePlan(
                 "Cannot verify the merged base of ${names.first()}. Review it manually."
             }
         }
-        val replay = planReplay(stack.copy(layers = stack.activeLayers()), all.zip(heads).toMap(), catalog, token, backup, boundary)
+        val replay = try {
+            planReplay(stack.copy(layers = stack.activeLayers()), all.zip(heads).toMap(), catalog, token, backup, boundary)
+        } catch (error: RuntimeException) {
+            if (error is java.util.concurrent.CancellationException) throw error
+            // A lower layer was rewritten and pushed on its own. Its earlier versions show where the next one starts.
+            return updatePlan().takeIf { it.allowed } ?: throw error
+        }
         return StackRestorePlan(stack, replay.snapshot.checkout, catalog, remote, layers.map {
             it.copy(status = replay.descriptions.getValue(it.name), blocked = false)
         }, backup, replay)
     }
     val divergent = layers.any { it.local != it.remote } && layers.any { !ancestor(it.parent, it.remote) }
-    val rows = if (divergent) layers.map {
-        if (it.local == it.remote || it.blocked) it
-        else it.copy(status = "Local and remote tips differ. Compare them before rebuilding.", blocked = true)
-    } else layers
-    return StackRestorePlan(stack, checkout.stdout.trimEnd().removePrefix("refs/heads/"), catalog, remote, rows, backup)
+    if (divergent || (layers.any { it.blocked } && layers.any { it.local != it.remote })) return updatePlan()
+    return StackRestorePlan(stack, checkout.stdout.trimEnd().removePrefix("refs/heads/"), catalog, remote, layers, backup)
 }
