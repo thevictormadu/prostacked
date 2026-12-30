@@ -11,6 +11,36 @@ import javax.swing.*
 import kotlin.test.*
 
 class GroupedPullRequestRendererTest {
+    @Test fun `the checked-out pull request is marked current even inside a collapsed stack`() {
+        SwingUtilities.invokeAndWait {
+            val demo = DemoData.state(Path.of("/tmp/demo"))
+            val prs = demo.pulls.filter { it.state == "open" }.take(3).mapIndexed { i, pr -> pr.copy(head = "branch-$i", headRepository = "acme/app") }
+            val state = demo.copy(repository = Repository(Path.of("/tmp/demo"), "acme", "app"), branch = "branch-1", pulls = prs)
+            assertEquals(prs[1], currentBranchPull(state))
+            assertFalse(prs[1].copy(headRepository = "someone/app").isCheckedOut(state), "A fork's branch with the same name isn't checked out")
+            assertFalse(prs[1].copy(state = "merged").isCheckedOut(state))
+            fun shown(c: Container): List<Component> = c.components.filter { it.isVisible }.flatMap { listOf(it) + if (it is Container) shown(it) else emptyList() }
+            val group = InboxGroup(PrStack(4, "main", prs.take(2).map { StackLayer(it.head, it.number) }), prs.take(2))
+            val list = JList(prs.toTypedArray()).apply { font = Font(Font.DIALOG, Font.PLAIN, 13); background = Color.WHITE; foreground = Color(0x202124) }
+            fun marked(collapsed: Boolean, groups: Map<Int, InboxGroup>, width: Int = 420) = GroupedPullRequestRenderer(collapsed = { collapsed },
+                current = { it.isCheckedOut(state) }) { groups }.let { renderer -> prs.mapIndexed { index, pr ->
+                    val cell = renderer.getListCellRendererComponent(list, pr, index, false, false) as Container
+                    cell.setSize(width, cell.preferredSize.height)
+                    fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
+                    layout(cell)
+                    shown(cell).filterIsInstance<JLabel>().filter { it.text == "Current" }.onEach { assertTrue(it.width >= it.preferredSize.width) }.size
+                } }
+            assertEquals(listOf(0, 1, 0), marked(false, emptyMap()))
+            val groups = group.visible.associate { it.number to group }
+            assertEquals(listOf(0, 1, 0), marked(false, groups, 300))
+            assertEquals(1, marked(true, groups).first(), "The heading carries the marker while its rows are hidden")
+            val image = BufferedImage(840, 104, BufferedImage.TYPE_INT_RGB); val graphics = image.createGraphics().apply { scale(2.0, 2.0) }
+            val cell = PullRequestCellRenderer(current = { true }).getListCellRendererComponent(list, prs[1], 0, false, false) as Container
+            cell.setSize(420, 52); fun layout(c: Container) { c.doLayout(); c.components.filterIsInstance<Container>().forEach(::layout) }
+            layout(cell); cell.paint(graphics); graphics.dispose()
+            val path = Path.of("build/reports/ui/inbox-current.png"); Files.createDirectories(path.parent); ImageIO.write(image, "png", path.toFile())
+        }
+    }
     @Test fun `stack link targets only the header and members share an indented guide`() {
         SwingUtilities.invokeAndWait {
             val prs = DemoData.state(Path.of("/tmp/demo")).pulls.take(3)

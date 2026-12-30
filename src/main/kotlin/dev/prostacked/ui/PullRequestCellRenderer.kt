@@ -13,13 +13,15 @@ import java.time.ZoneOffset
 import javax.swing.*
 
 /** A fixed trailing column keeps status and discussion count visible even for long titles. */
-internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> String? = { null }) : JPanel(BorderLayout(0, JBUI.scale(3))), ListCellRenderer<PullRequest> {
+internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> String? = { null },
+                                       private val current: (PullRequest) -> Boolean = { false }) : JPanel(BorderLayout(0, JBUI.scale(3))), ListCellRenderer<PullRequest> {
     private val title = JBLabel().apply { putClientProperty("html.disable", true) }
     private val metadata = JBLabel().apply { putClientProperty("html.disable", true) }
     private val author = JBLabel().apply { putClientProperty("html.disable", true) }
     private val readiness = JBLabel().apply { horizontalAlignment = SwingConstants.CENTER }
     private val badge = PullRequestStateBadge()
     private val comments = JBLabel().apply { iconTextGap = JBUI.scale(4) }
+    private val currentLabel = currentBranchLabel(JBFont.label(), ProStackedColors.mutedText)
     private val top = JPanel(BorderLayout(JBUI.scale(10), 0)).apply { isOpaque = false }
     private val trailing = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(7), 0)).apply { isOpaque = false }
     init {
@@ -32,6 +34,7 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
             isOpaque = false
             add(metadata, BorderLayout.WEST)
             add(author)
+            add(currentLabel, BorderLayout.EAST)
         }, BorderLayout.SOUTH)
     }
     override fun getListCellRendererComponent(list: JList<out PullRequest>, pr: PullRequest, index: Int, selected: Boolean, focus: Boolean): Component {
@@ -51,6 +54,9 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
         author.font = metadata.font
         author.foreground = metadata.foreground
         author.toolTipText = metadata.toolTipText
+        currentLabel.isVisible = current(pr)
+        currentLabel.font = metadata.font
+        currentLabel.foreground = metadata.foreground
         comments.font = metadata.font
         comments.foreground = foreground
         val count = pr.commentCount
@@ -69,7 +75,7 @@ internal class PullRequestCellRenderer(private val worktree: (PullRequest) -> St
         val countText = pr.commentCount?.let { "$it total PR comments (discussion and inline review comments)" } ?: "comment count unavailable"
         // In a JPanel subclass, Kotlin's property resolves to the nullable protected field.
         // Call the getter explicitly so Swing creates the accessibility context on first paint.
-        getAccessibleContext().accessibleName = listOfNotNull(pr.title, metadata.text, author.text, badge.text, indicator?.explanation, countText).joinToString(", ")
+        getAccessibleContext().accessibleName = listOfNotNull(pr.title, metadata.text, author.text, "current branch".takeIf { currentLabel.isVisible }, badge.text, indicator?.explanation, countText).joinToString(", ")
         return this
     }
 }

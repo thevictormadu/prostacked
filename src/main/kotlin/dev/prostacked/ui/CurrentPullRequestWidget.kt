@@ -18,10 +18,18 @@ private const val WIDGET_ID = "ProStacked.CurrentPullRequest"
 
 /** The open pull request whose head is the checked-out branch of this repository, not a fork's same-named branch. */
 internal fun currentBranchPull(state: WorkspaceState): PullRequest? {
-    val repo = state.repository ?: return null
-    return state.pulls.firstOrNull {
-        it.state == "open" && it.head == state.branch && (it.headRepository.isBlank() || it.headRepository.equals(repo.slug, true))
-    }
+    return state.pulls.firstOrNull { it.isCheckedOut(state) }
+}
+
+internal fun PullRequest.isCheckedOut(workspace: WorkspaceState): Boolean {
+    val repo = workspace.repository ?: return false
+    return state == "open" && head == workspace.branch && (headRepository.isBlank() || headRepository.equals(repo.slug, true))
+}
+
+/** Marks the checked-out branch the same way in the inbox and the stack view. */
+internal fun currentBranchLabel(font: java.awt.Font, color: java.awt.Color) = JBLabel("Current", com.intellij.icons.AllIcons.Vcs.Branch, javax.swing.SwingConstants.LEADING).apply {
+    foreground = color; this.font = font; iconTextGap = com.intellij.util.ui.JBUI.scale(2)
+    toolTipText = "Currently checked out"
 }
 
 internal fun currentPullTooltip(pr: PullRequest): String {

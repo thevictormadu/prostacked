@@ -43,6 +43,7 @@
     <ul>
       <li>After you resolve a stack's conflicts and finish the rebase, ProStacked asks you to push instead of offering to resolve the same conflicts again.</li>
       <li>A banner on the review comment follows an AI fix running in the terminal. It turns solid amber, and a notification appears, when the AI may need your input.</li>
+      <li>The inbox marks the pull request whose branch is checked out as <b>Current</b>, like the stack view.</li>
       <li>New Stack explains when the selected base is already in a stack, instead of failing when you create it.</li>
       <li>Stacks grouped in the inbox list the first layer at the bottom, matching the stack view.</li>
       <li>Right-click a stack heading in the inbox to copy the stack URL or all of its PR URLs, one per line. Both are also under <b>More stack actions</b> in a stack.</li>

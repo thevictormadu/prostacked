@@ -178,7 +178,8 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
             // Keep clipped rows inside the tool window; the renderer supplies the full-title tooltip.
             setExpandableItemsEnabled(false)
             cellRenderer = GroupedPullRequestRenderer(collapsed = { it.key in collapsed }, worktree = { pr -> service.state.repository?.let { repo ->
-                dev.prostacked.core.worktreeLabel(service.state.worktrees, pr, repo.slug, repo.root) } }) { groups }
+                dev.prostacked.core.worktreeLabel(service.state.worktrees, pr, repo.slug, repo.root) } },
+                current = { it.isCheckedOut(service.state) }) { groups }
             selectionMode = ListSelectionModel.SINGLE_SELECTION
             fixedCellHeight = JBUI.scale(52)
             // Let the viewport determine width, so titles ellipsize instead of pushing badges offscreen.
@@ -570,7 +571,7 @@ internal class BrowserPanel(private val service: WorkspaceService, private val s
                     candidate.layers.map { it.branch } == selectedStack.layers.map { it.branch }
             }?.let { stackList.setSelectedValue(it, false) }
         }
-        stackList.repaint()
+        prList.repaint(); stackList.repaint() // The checked-out branch can change without changing the rows.
         pullRequestsPanel.revalidate()
     }
     override fun dispose() { automaticRefresh.dispose(); unsubscribe() }
