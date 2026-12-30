@@ -70,7 +70,9 @@ data class CheckResult(val name: String, val status: String, val conclusion: Str
     override fun toString() = "$name · ${conclusion.ifBlank { status }}"
 }
 data class Assessment(val threadId: String, val verdict: String, val explanation: String,
-                      val evidence: List<String>, val suggestedReply: String = "")
+                      val evidence: List<String>, val suggestedReply: String = "",
+                      /** Set when another layer of the stack has the fix, or should. */
+                      val layer: StackFinding? = null, val uncheckedLayers: List<String> = emptyList())
 data class ReviewSnapshot(val pr: PullRequest, val files: List<ChangedFile>,
                           val threads: List<ReviewThread>, val conversation: List<ReviewComment>,
                           val checks: List<CheckResult>, val localHead: String,

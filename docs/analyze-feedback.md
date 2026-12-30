@@ -11,6 +11,20 @@ Each published inline conversation has four link actions:
 
 Analysis includes every changed-file diff and full available changed text source, distinguishing the published revision from current files on disk. A repository file index lets the provider read related callers, definitions and tests beyond the PR. Review preferences and any instructions and files selected in the analysis dialog are included. Binary, unavailable, excluded and over-2-MB sources are identified as missing context; oversized combined context fails explicitly rather than silently truncating. This is relevant-code exploration, not a guarantee that every repository file was inspected.
 
+## Stacked pull requests
+
+When the PR is part of a stack, **Also check other layers in this stack** is on by default for Analyze and Fix. ProStacked gives the AI each layer's order, commit and changed files, starting with layers that touch the commented file. Layers are read at fixed commits without switching branches, using your local commits for unpushed layers. Missing commits are fetched without updating your remote-tracking branches. Gemini can't run Git commands here, so it receives only the other layers' changes to the commented file.
+
+| Result | What to do |
+|---|---|
+| **Fixed in a layer below** | Rebase this layer to pick up the fix. |
+| **Fixed in a layer above** | This PR still has the problem if it merges first. Leave it if the layers merge together, or fix it here too. |
+| **Better fixed in another layer** | Fix it where the problem was introduced, then rebase the layers above. |
+
+ProStacked confirms that the layer, file and line the AI cites exist; otherwise the result becomes **Needs context**. It can't confirm that the code really resolves the comment, so check it. Layers that couldn't be read are listed under **Layers not checked**.
+
+**Fix** checks the other layers before editing. If the change is already there, the AI is told to stop without editing and name the layer. To fix it in this layer anyway, clear the checkbox and run Fix again.
+
 Replies stay local until individually published or selected in Submit review. Re-analyzing preserves existing unpublished AI replies, including user edits, instead of creating duplicates. The PR shows progress while analysis runs. Partial failures and cancellation are surfaced. **Dismiss** on an assessment opens a compact confirmation popup; confirming removes the assessment while retaining the reviewer’s comment, drafted reply, and local code changes. Analyze can recreate an assessment later. Outdated threads without a current diff location remain accessible through the summary and the file’s published conversations.
 
 `AiFeedbackProvider` separates feedback actions from their implementation. Copilot is currently the provider; a future Codex adapter can implement the same analysis/fix contract. This change does not add a working Codex provider or provider selector.

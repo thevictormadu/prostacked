@@ -24,6 +24,7 @@ internal class PublishedReviewThreadCard(
     private val aiEnabled: Boolean = true,
     openTerminal: () -> Unit = {},
     viewFixSummary: () -> Unit = {},
+    private val openLayer: () -> Unit = {},
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
     private val fixBanner = FixSessionBanner(openTerminal, viewFixSummary)
@@ -134,6 +135,12 @@ internal class PublishedReviewThreadCard(
                             add(action(if (presentation.generatingReply) "Generating reply…" else "Generate reply",
                                 sparkle = ProStackedIcons.GenerateAi, running = presentation.generatingReply,
                                 description = "Generate a private reply draft from this assessment.", run = generateReply))
+                            result.layer?.let { finding ->
+                                add(ActionLink(layerActionText(finding)) { openLayer() }.apply {
+                                    autoHideOnDisable = false; isEnabled = !presentation.busy
+                                    border = JBUI.Borders.emptyLeft(12)
+                                })
+                            }
                         }, BorderLayout.SOUTH)
 
                     }
@@ -146,15 +153,24 @@ internal class PublishedReviewThreadCard(
     }
 }
 
+internal fun layerActionText(finding: StackFinding) =
+    if (finding.pr != null && !(finding.fixed && !finding.above)) "Open PR #${finding.pr}" else MenuText.OPEN_STACK
+
 /** Keep the provider's Markdown and show source references as a readable, separate list. */
 internal fun assessmentMarkdown(assessment: Assessment): String = buildString {
+    assessment.layer?.let { append("**").append(it.nextStep.replace("*", "\\*").replace("_", "\\_")).append("**\n\n") }
     append(assessment.explanation)
-    if (assessment.evidence.isNotEmpty()) {
+    val evidence = listOfNotNull(assessment.layer?.let { "${it.branch} · ${it.path}:${it.line}" }) + assessment.evidence
+    if (evidence.isNotEmpty()) {
         append("\n\n**Evidence**\n\n")
-        assessment.evidence.forEach { reference ->
+        evidence.forEach { reference ->
             val text = reference.replace('\n', ' ').replace('\r', ' ')
             val fence = "`".repeat((Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0) + 1)
             append("- ").append(fence).append(' ').append(text).append(' ').append(fence).append('\n')
         }
+    }
+    if (assessment.uncheckedLayers.isNotEmpty()) {
+        append("\n\n**Layers not checked**\n\n")
+        assessment.uncheckedLayers.forEach { append("- ").append(it.replace("_", "\\_")).append('\n') }
     }
 }

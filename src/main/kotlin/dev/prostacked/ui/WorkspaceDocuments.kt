@@ -9,3 +9,8 @@ internal fun saveWorkspaceDocuments() {
     ApplicationManager.getApplication().assertIsDispatchThread()
     WriteIntentReadAction.run { FileDocumentManager.getInstance().saveAllDocuments() }
 }
+
+/** Swing timers and SwingUtilities.invokeLater run on EDT without the lock that editor carets and selections require. */
+internal fun withEditorAccess(action: () -> Unit) {
+    WriteIntentReadAction.run { action() }
+}

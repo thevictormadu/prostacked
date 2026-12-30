@@ -27,6 +27,8 @@ internal data class TerminalFixSummary(
     val files: List<String> = emptyList(),
     val validation: List<String> = emptyList(),
     val unresolved: List<String> = emptyList(),
+    /** The branch the AI says already has the fix, when it made no edits here. */
+    val fixedInLayer: String? = null,
 )
 
 /** Incomplete writes are ignored until the agent has finished writing its receipt. */
@@ -40,7 +42,7 @@ internal fun terminalFixSummary(path: java.nio.file.Path?): TerminalFixSummary? 
         ?.filter { it.isNotEmpty() }?.take(100).orEmpty()
     val status = text("status")?.takeIf { it == "completed" || it == "failed" } ?: return@runCatching null
     TerminalFixSummary(status, text("summary") ?: "No summary was provided. Check the terminal for details.",
-        lines("files"), lines("validation"), lines("unresolved"))
+        lines("files"), lines("validation"), lines("unresolved"), text("fixedInLayer").takeIf { status == "completed" && lines("files").isEmpty() })
 }.getOrNull()
 
 internal fun terminalFixOutcome(path: java.nio.file.Path?): String? = terminalFixSummary(path)?.status

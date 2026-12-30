@@ -131,7 +131,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
     fun git(repo: Repository = requireNotNull(state.repository)) = GitWorkspace(repo.root, runner)
     fun stackGateway(repo: Repository = requireNotNull(state.repository)) = StackGateway(repo, runner, github(repo))
     private fun key(root: Path) = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray()).joinToString("") { "%02x".format(it) }
-    private fun aiRunner(repo: Repository, selection: AiActionOptions? = null): CopilotRunner {
+    private fun aiRunner(repo: Repository, selection: AiActionOptions? = null, stack: StackContext? = null): CopilotRunner {
         val tools = dev.prostacked.settings.ProStackedToolSettings.get().state
         val provider = selection?.provider ?: aiProvider() ?: error(AI_OFF)
         val options = tools.options(provider)
@@ -139,7 +139,15 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
             options.copy(model = selection?.model ?: options.model), provider = provider,
             additionalContext = selection?.instructions.orEmpty(), strictScope = selection?.strictScope == true,
-            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) })
+            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) }, stack = stack)
+    }
+    /** The stack the open PR belongs to, when it has other layers worth checking. */
+    private fun reviewedStack(pr: PullRequest): PrStack? = (state.stacks + listOfNotNull(state.stackOrigin))
+        .firstOrNull { stack -> stack.layers.size > 1 && stack.layers.any { it.pr == pr.number } }
+    private fun stackContext(repo: Repository, pr: PullRequest, selection: AiActionOptions, stack: PrStack?, pulls: List<PullRequest>, token: Cancellation): StackContext? {
+        if (!selection.checkStack || stack == null) return null
+        message("Reading the other layers in this stack…")
+        return loadStackContext(git(repo), repo, stack, pr, pulls, token)
     }
     fun roots(): List<Path> = GitRepositoryManager.getInstance(project).repositories.map { Path.of(it.root.path) }
         .ifEmpty { listOfNotNull(project.basePath?.let(Path::of)) }
@@ -1220,8 +1228,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val repo = state.repository ?: return
         val snapshot = state.snapshot ?: return
         val account = state.account
+        val stack = reviewedStack(snapshot.pr); val pulls = state.pulls
         runTask("Analyzing ${published.size} review conversations with AI", OperationKind.AI, { cancel ->
-            val provider = if (demo) null else aiRunner(repo, selection)
+            val provider = if (demo) null else aiRunner(repo, selection, stackContext(repo, snapshot.pr, selection, stack, pulls, cancel))
             val errors = mutableListOf<String>()
             published.forEachIndexed { index, thread ->
                 cancel.check()
@@ -1229,7 +1238,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 runCatching {
                     if (demo) {
                         repeat(4) { cancel.check(); Thread.sleep(100) }
-                        Assessment(thread.id, "Recommended fix", "The request can be null before its fields are accessed.",
+                        (if (index == 0 && selection.checkStack) stack?.let { DemoData.stackAssessment(thread, snapshot.pr, it) } else null) ?: Assessment(thread.id, "Recommended fix", "The request can be null before its fields are accessed.",
                             listOf("${thread.path}:${thread.line ?: 1}"))
                     } else provider!!.analyze(snapshot, thread, cancel) { message("Analyzing ${index + 1}/${published.size} · $it") }
                 }.onSuccess { assessment ->
@@ -1314,7 +1323,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
         val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider,
             saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
-            saved?.strictScope(repo.slug, pr.number) == true)
+            saved?.strictScope(repo.slug, pr.number) == true, reviewedStack(pr)?.let { it.layers.size - 1 } ?: 0)
         if (!dialog.showAndGet()) return
         val current = state.snapshot
         if (state.repository != repo || state.account != account || current == null || current.pr.number != pr.number ||
@@ -1397,10 +1406,11 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         if (demo) { message("Demo: Fix opens an interactive AI CLI terminal in your real checkout. Local changes are reviewed in the Commit tool window."); return }
         saveWorkspaceDocuments()
         val fixAccount = state.account
+        val stack = reviewedStack(snapshot.pr); val pulls = state.pulls
         val terminalProvider = selection.provider
         runTask("Opening AI fix terminal", OperationKind.AI, { token ->
             change { it.copy(fixingThread = current.id) }
-            aiRunner(repo, selection).prepareTerminalFix(snapshot, current, token)
+            aiRunner(repo, selection, stackContext(repo, snapshot.pr, selection, stack, pulls, token)).prepareTerminalFix(snapshot, current, token)
         }, aiProvider = terminalProvider) { command ->
             if (state.repository != repo || state.snapshot?.pr?.number != snapshot.pr.number || state.branch != snapshot.pr.head) {
                 message("The active PR changed before the terminal opened. Open the PR and retry Fix."); return@runTask
@@ -1413,14 +1423,17 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     if (waiting && !watching) notify("${terminalProvider.label} may need your input",
                         "${repo.slug} · PR #${snapshot.pr.number}. The AI fix is waiting in the terminal.", NotificationType.WARNING,
                         actionTitle = "Open terminal") { openFixTerminal(current.id) }
-                }, onFinished = { outcome ->
-                    val showSummary: (() -> Unit)? = if (outcome != "completed") null else {
-                        val summary = terminalFixSummary(command.completionFile) ?: TerminalFixSummary("completed");
+                }, onFinished = { reported ->
+                    val summary = terminalFixSummary(command.completionFile) ?: TerminalFixSummary("completed")
+                    val elsewhere = reported == "completed" && stack?.layers?.any { it.branch == summary.fixedInLayer && it.pr != snapshot.pr.number } == true
+                    val outcome = if (elsewhere) "elsewhere" else reported
+                    val showSummary: (() -> Unit)? = if (reported != "completed") null else {
                         { if (!project.isDisposed) FixSummaryDialog(project, repo.slug, snapshot.pr.number, summary, ::openLocalChanges, terminalProvider).show() }
                     }
                     fixSessions[current.id]?.let { it.outcome = outcome; it.showSummary = showSummary }
                     val status = when (outcome) {
                         "completed" -> "AI fix finished. Review and test it."
+                        "elsewhere" -> "AI found this fixed in another layer."
                         "failed" -> "AI fix did not finish. Check the terminal."
                         else -> "AI session ended without a result. Check your local changes."
                     }
@@ -1429,7 +1442,8 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     if (showSummary != null) {
                         LocalFileSystem.getInstance().refresh(true)
                         com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
-                        notify("AI fix finished", "${repo.slug} · PR #${snapshot.pr.number}. The fix summary is ready.", NotificationType.INFORMATION,
+                        notify(if (elsewhere) "Already fixed in another layer" else "AI fix finished", "${repo.slug} · PR #${snapshot.pr.number}. " +
+                            if (elsewhere) "See ${summary.fixedInLayer}. To fix it here anyway, run Fix again without checking other layers." else "The fix summary is ready.", NotificationType.INFORMATION,
                             actionTitle = "View fix summary", action = showSummary)
                         // Recheck after dispatch: the user may navigate while the completion event is handled.
                         SwingUtilities.invokeLater {
@@ -1446,6 +1460,15 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             val status = "AI fix is active in the terminal. A fix summary will appear when the AI reports completion."
             change { it.copy(feedbackFixStatus = it.feedbackFixStatus + (current.id to status), message = status) }
         }
+    }
+    /** Rebasing happens in the stack view; every other step starts at the layer that has the code. */
+    fun openAssessedLayer(threadId: String) {
+        val finding = state.assessments[threadId]?.layer ?: return
+        val pr = state.snapshot?.pr ?: return
+        val stack = reviewedStack(pr) ?: return
+        val rebase = finding.fixed && !finding.above
+        val layer = stack.layers.firstOrNull { it.branch == finding.branch }
+        if (!rebase && layer?.pr != null) reviewLayer(stack, layer) else openStack(stack, if (rebase) pr.head else finding.branch)
     }
     fun dismissAssessment(threadId: String) { change { it.copy(assessments = it.assessments - threadId) } }
     fun activateEditor() {
