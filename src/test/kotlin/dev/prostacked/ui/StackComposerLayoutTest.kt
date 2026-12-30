@@ -84,6 +84,28 @@ class StackComposerLayoutTest {
         }
     }
 
+    @Test fun `a base that is already in a stack is explained until another base is chosen`() {
+        SwingUtilities.invokeAndWait {
+            val branches = listOf("main", "a1", "a2", "b1")
+            val panel = StackComposerPanel(branches, "main", excluded = setOf("a1", "a2"))
+            assertEquals(null, panel.baseProblem()); assertEquals("", panel.error.text)
+            var updates = 0
+            panel.onPlanChanged = { updates++ }
+            panel.base.selectedItem = "a2"
+            assertTrue(updates > 0, "The Create button must be refreshed")
+            assertTrue("a2 is already in a stack" in panel.error.text && "Add layer" in panel.error.text)
+            panel.addChoice("b1")
+            assertTrue("a2 is already in a stack" in panel.error.text, "Adding a layer must not hide the problem")
+            assertEquals(panel.baseProblem(), panel.validationError())
+            panel.base.selectedItem = "main"
+            assertEquals("", panel.error.text); assertEquals(null, panel.validationError())
+            assertTrue(panel.baseProblem(setOf("main")) != null, "A stack found later is still caught on submit")
+            val adding = StackComposerPanel(branches, "a2", excluded = setOf("a1", "a2"), addingLayers = true)
+            adding.addChoice("b1")
+            assertEquals(null, adding.validationError()); assertEquals("", adding.error.text)
+        }
+    }
+
     @Test fun `long branch names shorten in the middle instead of scrolling sideways`() {
         SwingUtilities.invokeAndWait {
             val names = (1..5).map { "feature/PS-4220-persist-fixture-groups-and-fixtures-in-couchbase-stack-$it-part" }

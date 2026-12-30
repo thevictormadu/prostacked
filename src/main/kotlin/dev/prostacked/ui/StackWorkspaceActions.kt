@@ -63,7 +63,7 @@ internal class StackWorkspaceActions(private val service: WorkspaceService) {
         val repo = service.state.repository ?: return
         if (service.state.busy) return
         val occupied = service.state.stacks.flatMap { it.layers }.map { it.branch }.toSet()
-        val problem = panel.validationError() ?: panel.plan.firstOrNull { it in occupied }?.let { "$it already belongs to a stack." }
+        val problem = panel.validationError() ?: panel.baseProblem(occupied) ?: panel.plan.firstOrNull { it in occupied }?.let { "$it already belongs to a stack." }
         if (problem != null) {
             panel.error.text = problem
             return
