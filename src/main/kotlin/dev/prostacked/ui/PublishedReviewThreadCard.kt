@@ -22,8 +22,11 @@ internal class PublishedReviewThreadCard(
     private val generateReply: () -> Unit = {},
     private val prOpen: Boolean = true,
     private val aiEnabled: Boolean = true,
+    openTerminal: () -> Unit = {},
+    viewFixSummary: () -> Unit = {},
 ) : ReviewCommentCard(editorBackground) {
     private val draftReplies = JPanel(VerticalLayout(JBUI.scale(8))).apply { isOpaque = false; isVisible = false }
+    private val fixBanner = FixSessionBanner(openTerminal, viewFixSummary)
     private var mountedDrafts = emptyList<InlineCommentCard>()
     fun setDraftReplies(replies: List<InlineCommentCard>) {
         if (mountedDrafts == replies) return
@@ -40,17 +43,19 @@ internal class PublishedReviewThreadCard(
     private var expanded = !thread.resolved
     internal var confirmation: CommentConfirmation = ::showCommentConfirmation
     private data class Presentation(val assessment: Assessment? = null, val busy: Boolean = false, val offline: Boolean = false,
-        val analyzing: Boolean = false, val fixing: Boolean = false, val fixStatus: String? = null, val demo: Boolean = false, val generatingReply: Boolean = false,
+        val analyzing: Boolean = false, val fixing: Boolean = false, val demo: Boolean = false, val generatingReply: Boolean = false,
         val committing: SuggestionKey? = null)
     private var presentation = Presentation()
     fun update(assessment: Assessment?, busy: Boolean, offline: Boolean, analyzing: Boolean, fixing: Boolean, fixStatus: String?, demo: Boolean = false, generatingReply: Boolean = false,
-               committing: SuggestionKey? = null) {
-        val next = Presentation(assessment, busy, offline, analyzing, fixing, fixStatus, demo, generatingReply, committing)
+               committing: SuggestionKey? = null, fix: FixBannerState = FixBannerState(status = fixStatus)) {
+        val bannerHeight = fixBanner.bannerHeight
+        fixBanner.update(fix)
+        val next = Presentation(assessment, busy, offline, analyzing, fixing, demo, generatingReply, committing)
         if (presentation != next) {
             presentation = next
             if (analyzing || fixing) expanded = true
             render()
-        }
+        } else if (bannerHeight != fixBanner.bannerHeight) resized()
     }
     private fun action(
         text: String, sparkle: Icon? = null, running: Boolean = false,
@@ -105,6 +110,7 @@ internal class PublishedReviewThreadCard(
                 card.updateActions(actions, !presentation.busy && !presentation.offline, presentation.committing)
                 card.setThreadCommentStyle(index > 0)
                 add(if (index == 0) card else nestedReplyRow(card))
+                if (index == 0) add(fixBanner) // Right under the comment being fixed, above any replies.
             }
             presentation.assessment?.let { result ->
                 add(object : ReviewCommentCard(editorBackground) {
@@ -122,7 +128,7 @@ internal class PublishedReviewThreadCard(
                                 }
                             }
                         )), BorderLayout.NORTH)
-                        add(inlineCommentBody(assessmentMarkdown(result, presentation.fixStatus), null, null))
+                        add(inlineCommentBody(assessmentMarkdown(result), null, null))
                         add(JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0)).apply {
                             isOpaque = false
                             add(action(if (presentation.generatingReply) "Generating reply…" else "Generate reply",
@@ -134,7 +140,6 @@ internal class PublishedReviewThreadCard(
                 })
             }
             add(draftReplies)
-            if (presentation.assessment == null && presentation.fixStatus != null) add(prose(presentation.fixStatus!!))
             if (thread.resolved) add(ActionLink("Collapse resolved thread").apply { autoHideOnDisable = false; addActionListener { expanded = false; render() } })
         }
         revalidate(); repaint(); resized()
@@ -142,7 +147,7 @@ internal class PublishedReviewThreadCard(
 }
 
 /** Keep the provider's Markdown and show source references as a readable, separate list. */
-internal fun assessmentMarkdown(assessment: Assessment, fixStatus: String? = null): String = buildString {
+internal fun assessmentMarkdown(assessment: Assessment): String = buildString {
     append(assessment.explanation)
     if (assessment.evidence.isNotEmpty()) {
         append("\n\n**Evidence**\n\n")
@@ -152,5 +157,4 @@ internal fun assessmentMarkdown(assessment: Assessment, fixStatus: String? = nul
             append("- ").append(fence).append(' ').append(text).append(' ').append(fence).append('\n')
         }
     }
-    fixStatus?.let { append("\n\n").append(it) }
 }

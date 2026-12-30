@@ -110,6 +110,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                     fix = { if (active()) service.fix(thread) }, resolve = { if (active()) service.resolveFeedback(thread) },
                     generateReply = { if (active()) service.generateReply(thread) },
                     prOpen = snapshot.pr.state == "open", aiEnabled = service.state.aiEnabled,
+                    openTerminal = { service.openFixTerminal(thread.id) }, viewFixSummary = { service.viewFixSummary(thread.id) },
                     dismiss = { if (active()) service.dismissAssessment(thread.id) }, account = service.state.account,
                     commitSuggestion = if (snapshot.pr.state != "open" || service.demo) null else { comment, original, literal, index ->
                         val pr = snapshot.pr
@@ -139,7 +140,8 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
         threadPanels.forEach { (id, panel) ->
             val state = service.state
             panel.update(state.assessments[id], state.busy, state.offline, state.analyzingThread == id,
-                state.fixingThread == id || id in state.activeFixThreads, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id, state.committingSuggestion)
+                state.fixingThread == id || id in state.activeFixThreads, state.feedbackFixStatus[id], service.demo, state.generatingReplyThread == id, state.committingSuggestion,
+                service.fixBanner(id))
         }
         val stored = allDrafts.filter { draft ->
             needsLocalReviewCard(draft, snapshot) && when (draft.kind) {

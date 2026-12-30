@@ -32,13 +32,54 @@ class FeedbackActionsTest {
             assertNotNull(links().single { it.text == "Analyzing…" }.disabledIcon)
             view.update(Assessment(thread.id, "Recommended fix", "The percentage must be applied to the subtotal.", listOf("Pricing.kt:6"), "Thanks, I will correct it."),
                 false, false, false, false, "Changes are local and uncommitted.")
-            assertTrue(children(view).filterIsInstance<JEditorPane>().any { it.text.contains("Pricing.kt:6") && it.text.contains("local and uncommitted") })
+            assertTrue(children(view).filterIsInstance<JEditorPane>().any { it.text.contains("Pricing.kt:6") })
+            assertTrue(children(view).filterIsInstance<JLabel>().any { it.text == "Changes are local and uncommitted." })
             view.setSize(620, 380)
             fun layout(root: Container) { root.doLayout(); root.components.filterIsInstance<Container>().forEach(::layout) }
             repeat(3) { layout(view) }
             val image = BufferedImage(view.width, view.height, BufferedImage.TYPE_INT_RGB)
             val graphics = image.createGraphics(); view.paint(graphics); graphics.dispose()
             val path = Path.of("build/reports/ui/feedback-actions.png"); Files.createDirectories(path.parent); ImageIO.write(image, "png", path.toFile())
+        }
+    }
+    @Test fun `fix banner follows the session without rebuilding the card`() {
+        SwingUtilities.invokeAndWait {
+            val calls = mutableListOf<String>()
+            val thread = ReviewThread("thread", "a.kt", 1, null, DiffSide.RIGHT, false, false,
+                listOf(ReviewComment(1, "comment", "reviewer", "This subtracts cents instead of applying the percentage.", "", "")))
+            val view = PublishedReviewThreadCard(thread, LineAnchor("head", "a.kt", DiffSide.RIGHT, 1, 1), { "code" }, emptySet(), { Color.WHITE }, {}, {},
+                openTerminal = { calls.add("terminal") }, viewFixSummary = { calls.add("summary") })
+            fun banner() = children(view).filterIsInstance<FixSessionBanner>().single()
+            fun text() = children(banner()).filterIsInstance<JLabel>().first().text
+            fun fits() = children(banner()).filterIsInstance<JLabel>().first().let { assertTrue(it.width >= it.preferredSize.width, "\"${it.text}\" is cut off") }
+            fun link(name: String) = children(banner()).filterIsInstance<AbstractButton>().single { it.text == name && it.isVisible }
+            fun hidden(name: String) = children(banner()).filterIsInstance<AbstractButton>().none { it.text == name && it.isVisible }
+            fun show(fixing: Boolean, state: FixBannerState) = view.update(null, false, false, false, fixing, null, fix = state)
+            fun shot(name: String) {
+                view.setSize(620, 170)
+                fun layout(root: Container) { root.doLayout(); root.components.filterIsInstance<Container>().forEach(::layout) }
+                repeat(3) { layout(view) }; fits()
+                val image = BufferedImage(1240, 340, BufferedImage.TYPE_INT_RGB)
+                val graphics = image.createGraphics().apply { scale(2.0, 2.0) }; view.paint(graphics); graphics.dispose()
+                val path = Path.of("build/reports/ui/fix-banner-$name.png"); Files.createDirectories(path.parent); ImageIO.write(image, "png", path.toFile())
+            }
+            assertFalse(banner().isVisible)
+            show(true, FixBannerState(AiProvider.COPILOT, terminal = true))
+            assertEquals("Copilot is fixing this in the terminal", text()); shot("working")
+            val before = view.components.toList()
+            show(true, FixBannerState(AiProvider.COPILOT, waiting = true, terminal = true))
+            assertEquals("Action needed: Copilot may be waiting for you", text()); shot("waiting")
+            assertEquals(before, view.components.toList(), "A reply being written must keep its focus")
+            assertEquals(ProStackedColors.actionNeededBackground, banner().background)
+            assertEquals(1, view.components.indexOf(banner()), "The banner belongs right under the comment")
+            link("Open terminal").doClick()
+            assertTrue(hidden("View fix summary"))
+            show(false, FixBannerState(status = "AI fix finished. Review and test it.", outcome = "completed", terminal = true, summary = true))
+            assertEquals("AI fix finished. Review and test it.", text()); shot("done")
+            link("View fix summary").doClick()
+            assertEquals(listOf("terminal", "summary"), calls)
+            show(false, FixBannerState(status = "AI session ended.", outcome = "closed"))
+            assertTrue(hidden("Open terminal"))
         }
     }
     @Test fun `resolve is disabled when permission is absent and offline actions cannot run`() {

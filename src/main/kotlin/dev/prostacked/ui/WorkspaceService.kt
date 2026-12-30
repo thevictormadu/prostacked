@@ -45,6 +45,8 @@ internal data class WorkspaceState(
     val committingSuggestion: SuggestionKey? = null,
     val activeFixThreads: Set<String> = emptySet(),
     val activeFixProviders: Map<String, AiProvider> = emptyMap(),
+    /** Fix sessions whose AI seems to need the user. */
+    val waitingFixThreads: Set<String> = emptySet(),
     val attachingContext: Boolean = false,
     val feedbackFixStatus: Map<String, String> = emptyMap(),
     val pausedConflict: ResolutionPlan? = null,
@@ -399,7 +401,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             }
         }) { loaded ->
             if (loaded.setup != null) { change { loaded }; return@task }
-            change { loaded.copy(activeFixThreads = it.activeFixThreads, activeFixProviders = it.activeFixProviders, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher(); refreshWorktrees()
+            change { loaded.copy(activeFixThreads = it.activeFixThreads, activeFixProviders = it.activeFixProviders, waitingFixThreads = it.waitingFixThreads, feedbackFixStatus = it.feedbackFixStatus) }; startWatcher(); refreshWorktrees()
             if (!loaded.offline) loadStackMembership(loaded)
             afterConnected()
         }
@@ -1338,6 +1340,16 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         }
     }
 
+    private class FixSessionView(val tab: FixTerminalTab, var outcome: String? = null, var showSummary: (() -> Unit)? = null)
+    private val fixSessions = mutableMapOf<String, FixSessionView>()
+    fun fixBanner(threadId: String): FixBannerState {
+        val session = fixSessions[threadId]
+        return FixBannerState(state.activeFixProviders[threadId], threadId in state.waitingFixThreads, state.feedbackFixStatus[threadId],
+            session?.outcome, session?.tab?.open == true, session?.showSummary != null)
+    }
+    fun openFixTerminal(threadId: String) { fixSessions[threadId]?.tab?.show() }
+    fun viewFixSummary(threadId: String) { fixSessions[threadId]?.showSummary?.invoke() }
+
     fun fix(thread: ReviewThread) {
         val current = state.snapshot?.threads?.firstOrNull { it.id == thread.id && it.comments.isNotEmpty() } ?: return
         if (current.id in state.activeFixThreads) return
@@ -1362,21 +1374,28 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             }
             change { it.copy(activeFixThreads = it.activeFixThreads + current.id, activeFixProviders = it.activeFixProviders + (current.id to terminalProvider)) }
             try {
-                AiFixTerminal.open(project, command, onError = { detail -> notifyAiError(terminalProvider, detail) }, onFinished = { outcome ->
-                    val status = when (outcome) {
-                        "completed" -> "AI fix finished. Review and test the local changes before committing."
-                        "failed" -> "AI fix did not finish. Check the terminal for details."
-                        else -> "AI session ended without a completion signal. Inspect any local changes."
+                fixSessions.remove(current.id)
+                val tab = AiFixTerminal.open(project, command, onError = { detail -> notifyAiError(terminalProvider, detail) }, onWaiting = { waiting, watching ->
+                    change { it.copy(waitingFixThreads = if (waiting) it.waitingFixThreads + current.id else it.waitingFixThreads - current.id) }
+                    if (waiting && !watching) notify("${terminalProvider.label} may need your input",
+                        "${repo.slug} · PR #${snapshot.pr.number}. The AI fix is waiting in the terminal.", NotificationType.WARNING,
+                        actionTitle = "Open terminal") { openFixTerminal(current.id) }
+                }, onFinished = { outcome ->
+                    val showSummary: (() -> Unit)? = if (outcome != "completed") null else {
+                        val summary = terminalFixSummary(command.completionFile) ?: TerminalFixSummary("completed");
+                        { if (!project.isDisposed) FixSummaryDialog(project, repo.slug, snapshot.pr.number, summary, ::openLocalChanges, terminalProvider).show() }
                     }
-                    change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id,
+                    fixSessions[current.id]?.let { it.outcome = outcome; it.showSummary = showSummary }
+                    val status = when (outcome) {
+                        "completed" -> "AI fix finished. Review and test it."
+                        "failed" -> "AI fix did not finish. Check the terminal."
+                        else -> "AI session ended without a result. Check your local changes."
+                    }
+                    change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id, waitingFixThreads = it.waitingFixThreads - current.id,
                         feedbackFixStatus = it.feedbackFixStatus + (current.id to status)) }
-                    if (outcome == "completed") {
+                    if (showSummary != null) {
                         LocalFileSystem.getInstance().refresh(true)
                         com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
-                        val summary = terminalFixSummary(command.completionFile) ?: TerminalFixSummary("completed")
-                        val showSummary: () -> Unit = {
-                            if (!project.isDisposed) FixSummaryDialog(project, repo.slug, snapshot.pr.number, summary, ::openLocalChanges, terminalProvider).show()
-                        }
                         notify("AI fix finished", "${repo.slug} · PR #${snapshot.pr.number}. The fix summary is ready.", NotificationType.INFORMATION,
                             actionTitle = "View fix summary", action = showSummary)
                         // Recheck after dispatch: the user may navigate while the completion event is handled.
@@ -1386,8 +1405,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                         }
                     }
                 })
+                fixSessions[current.id] = FixSessionView(tab)
             } catch (error: Throwable) {
-                change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id) }
+                change { it.copy(activeFixThreads = it.activeFixThreads - current.id, activeFixProviders = it.activeFixProviders - current.id, waitingFixThreads = it.waitingFixThreads - current.id) }
                 throw error
             }
             val status = "AI fix is active in the terminal. A fix summary will appear when the AI reports completion."
