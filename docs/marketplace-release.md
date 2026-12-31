@@ -2,11 +2,7 @@
 
 ## 0.4.0 — Unreleased
 
-AI reviews now check the comments already on the PR. Release 0.3.3 first.
-
-## 0.3.3 — Unreleased
-
-The display name is now **ProStacked - GitHub PRs, Stacks & AI Review**. The plugin ID and tool window name stay unchanged. Add upcoming features and fixes to the change notes in `plugin.xml` as they land. Version 0.3.2 is tagged and submitted; 0.3.3 is the next release and its notes sit at the top of the change notes.
+The display name is now **ProStacked - GitHub PRs, Stacks & AI Review**. The plugin ID and tool window name stay unchanged. Add upcoming features and fixes to the change notes in `plugin.xml` as they land. Version 0.3.2 is the latest release. 0.3.3 was never released; its changes are part of 0.4.0.
 
 ## GitHub Actions
 
