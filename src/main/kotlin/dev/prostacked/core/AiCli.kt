@@ -35,14 +35,13 @@ internal fun geminiPromptArguments(directories: List<Path>): List<String> =
 internal fun claudeBashRules(commands: List<String>) = commands.flatMap { listOf("Bash($it)", "Bash($it *)") }
 
 internal class AiCli(private val provider: AiProvider, private val runner: ProcessRunner, private val root: Path,
-                     private val options: CopilotOptions, private val attachments: List<ReviewAttachment>?,
-                     private val referencePaths: List<Path> = emptyList()) {
+                     private val options: CopilotOptions, private val attachments: List<ReviewAttachment>?) {
     var usedContextRecovery = false; private set
     fun call(prompt: String, cancel: Cancellation, progress: (String) -> Unit): JsonObject =
         call(prompt, cancel, progress, assessmentOnly = false)
 
     private fun extraDirectories() =
-        (referencePaths + attachments.orEmpty().map { it.path }).mapNotNull { it.toAbsolutePath().parent }.distinct()
+        attachments.orEmpty().map { it.path }.mapNotNull { it.toAbsolutePath().parent }.distinct()
 
     private fun fileAttachmentNote() = if (provider != AiProvider.CLAUDE && provider != AiProvider.GEMINI) "" else
         attachments.orEmpty().filter { it.text == null }.joinToString("") { "\nAttached file: ${it.path.toAbsolutePath()} (read it with the Read tool)." }

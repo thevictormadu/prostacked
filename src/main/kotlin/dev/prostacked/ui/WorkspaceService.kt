@@ -138,8 +138,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         return CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
             dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
             options.copy(model = selection?.model ?: options.model), provider = provider,
-            additionalContext = selection?.instructions.orEmpty(), strictScope = selection?.strictScope == true,
-            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) }, stack = stack)
+            additionalContext = listOfNotNull(selection?.stackInstructions, selection?.instructions).filter(String::isNotBlank).joinToString("\n\n"), strictScope = selection?.strictScope == true,
+            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) }, stack = stack,
+            guidance = RepositoryGuidance(repo.remote, selection?.trunk, selection?.excludedInstructionFiles.orEmpty(), selection?.repositoryInstructions.orEmpty()))
     }
     /** The stack the open PR belongs to, when it has other layers worth checking. */
     private fun reviewedStack(pr: PullRequest): PrStack? = (state.stacks + listOfNotNull(state.stackOrigin))
@@ -1324,9 +1325,20 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val pr = state.snapshot?.pr ?: return
         val account = state.account
         val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
-        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider,
-            saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
-            saved?.strictScope(repo.slug, pr.number) == true, reviewedStack(pr)?.let { it.layers.size - 1 } ?: 0)
+        val repository = dev.prostacked.settings.RepositoryReviewSettings.get()
+        val preferences = dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy()
+        val stack = reviewedStack(pr)
+        val trunk = stack?.base ?: pr.base
+        val stackPulls = stack?.layers.orEmpty().mapNotNull { it.pr }
+        val changed = state.snapshot?.files.orEmpty().flatMap { listOfNotNull(it.path, it.previousPath) }
+        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider, AiActionContext(
+            saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(), saved?.strictScope(repo.slug, pr.number) == true,
+            saved?.stackInstructions(repo.slug, pr.number, stackPulls).orEmpty(), stackPulls.size,
+            repository.instructions(repo.slug), repository.excluded(repo.slug),
+            if (preferences.includeProjectInstructions) "No instruction files found in this repository" else "Repository instruction files are turned off in the AI Review settings") {
+            if (demo) listOf("AGENTS.md", ".github/instructions/tests.instructions.md").filter { preferences.includeProjectInstructions }
+            else git(repo).let { git -> instructionFiles(git, instructionBase(git, RepositoryGuidance(repo.remote, trunk), pr), preferences, changed).map { it.path }.distinct() }
+        }, stack?.let { it.layers.size - 1 } ?: 0)
         if (!dialog.showAndGet()) return
         val current = state.snapshot
         if (state.repository != repo || state.account != account || current == null || current.pr.number != pr.number ||
@@ -1334,7 +1346,10 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             message("The active PR or feedback changed. Open ${action.label} again.")
             return
         }
-        val selection = dialog.selection()
+        val selection = dialog.selection().copy(trunk = trunk)
+        repository.setInstructions(repo.slug, selection.repositoryInstructions)
+        repository.setExcluded(repo.slug, selection.excludedInstructionFiles)
+        if (stackPulls.size > 1) saved?.setStackInstructions(repo.slug, stackPulls, selection.stackInstructions)
         saved?.setInstructions(repo.slug, pr.number, selection.instructions)
         saved?.setPaths(repo.slug, pr.number, selection.attachments)
         saved?.setStrictScope(repo.slug, pr.number, selection.strictScope)

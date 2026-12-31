@@ -16,8 +16,13 @@ internal data class CommentCheck(val thread: ReviewThread, val status: CommentSt
 }
 
 private fun text(value: String, limit: Int = 1500) = editablePublishedBody(value).let { if (it.length > limit) it.take(limit) + "…" else it }
-private fun replies(thread: ReviewThread, count: Int) =
-    thread.comments.drop(1).takeLast(count).map { objectOf("author" to it.author, "body" to text(it.body)) }
+private fun replies(thread: ReviewThread, limit: Int) =
+    thread.comments.drop(1).map { objectOf("author" to it.author, "body" to text(it.body)) }.newestWithin(limit) { it.str("body").length }
+/** Long discussions must not push the prompt over its size limit, which would fail the review. */
+private fun <T> List<T>.newestWithin(limit: Int, size: (T) -> Int): List<T> {
+    var left = limit
+    return asReversed().takeWhile { left -= size(it) + 100; left >= 0 }.asReversed()
+}
 
 internal fun commentCheckPrompt(snapshot: ReviewSnapshot, threads: List<ReviewThread>): String =
     "\nCheck whether each unresolved review comment on this PR is addressed in the published code at head ${snapshot.pr.headSha} against base ${snapshot.pr.baseSha}. " +
@@ -32,7 +37,7 @@ internal fun commentCheckPrompt(snapshot: ReviewSnapshot, threads: List<ReviewTh
         "Return {\"checks\":[{\"id\":\"1\",\"status\":\"Addressed|Partly addressed|Not addressed|No change needed|Can't tell\",\"explanation\":\"...\",\"path\":\"...\",\"line\":1,\"reply\":\"\"}]}. " +
         "Return only valid JSON.\nUNRESOLVED_COMMENTS:\n" + json.toJson(threads.mapIndexed { index, it ->
             objectOf("id" to "${index + 1}", "path" to it.path, "side" to it.side, "line" to it.line, "outdated" to it.outdated,
-                "author" to it.comments.first().author, "comment" to text(it.comments.first().body, 4000), "replies" to replies(it, 20))
+                "author" to it.comments.first().author, "comment" to text(it.comments.first().body, 2500), "replies" to replies(it, 3500))
         })
 
 private fun field(item: JsonObject, name: String) = runCatching { item.str(name).trim() }.getOrDefault("")
@@ -79,16 +84,17 @@ internal fun commentChecks(git: GitWorkspace, snapshot: ReviewSnapshot, account:
 internal class ReviewedPoints(private val snapshot: ReviewSnapshot, private val drafts: List<ReviewDraft>, batch: List<ChangedFile>) {
     private val paths = batch.flatMap { listOfNotNull(it.path, it.previousPath) }.toSet()
     private val threads = snapshot.threads.filter { it.path in paths && it.comments.isNotEmpty() }
-    private val resolved = threads.filter { it.resolved }.takeLast(100)
+    private val resolved = threads.filter { it.resolved }
+        .newestWithin(12_000) { text(it.comments.first().body, 800).length + replies(it, 1500).sumOf { reply -> reply.str("body").length } }
 
     fun prompt(): String {
-        val raised = threads.filterNot { it.resolved }.takeLast(100).map {
-            objectOf("path" to it.path, "line" to it.line, "comment" to text(it.comments.first().body))
-        } + drafts.filter { it.anchor?.path in paths }.takeLast(100).map {
-            objectOf("path" to it.anchor?.path, "line" to it.anchor?.endLine, "comment" to text(it.body))
+        val raised = threads.filterNot { it.resolved }.map {
+            objectOf("path" to it.path, "line" to it.line, "comment" to text(it.comments.first().body, 800))
+        } + drafts.filter { it.anchor?.path in paths }.map {
+            objectOf("path" to it.anchor?.path, "line" to it.anchor?.endLine, "comment" to text(it.body, 800))
         }
         val settled = resolved.mapIndexed { index, it ->
-            objectOf("id" to "${index + 1}", "path" to it.path, "line" to it.line, "comment" to text(it.comments.first().body), "replies" to replies(it, 5))
+            objectOf("id" to "${index + 1}", "path" to it.path, "line" to it.line, "comment" to text(it.comments.first().body, 800), "replies" to replies(it, 1500))
         }
         val discussion = (snapshot.conversation.map { it.body } + snapshot.activity.orEmpty().filter { it.kind == "reviewed" }.map { it.body })
             .filter(String::isNotBlank).takeLast(10).map { text(it, 1000) }
@@ -99,7 +105,7 @@ internal class ReviewedPoints(private val snapshot: ReviewSnapshot, private val 
             (if (settled.isEmpty()) "" else "RESOLVED conversations are settled, including when the replies agreed not to change anything. " +
                 "Only if the code you inspect proves that a problem marked as fixed is still there, add it to \"stillPresent\" next to findings, as " +
                 "{\"id\":\"1\",\"explanation\":\"...\",\"path\":\"...\",\"line\":1} with the id from RESOLVED and the current line; otherwise return \"stillPresent\":[]. ") +
-            "\nALREADY_RAISED:\n${json.toJson(raised)}\nRESOLVED:\n${json.toJson(settled)}\nDISCUSSION:\n${json.toJson(discussion)}\n"
+            "\nALREADY_RAISED:\n${json.toJson(raised.newestWithin(16_000) { it.str("comment").length })}\nRESOLVED:\n${json.toJson(settled)}\nDISCUSSION:\n${json.toJson(discussion)}\n"
     }
 
     /** Claims without existing code behind them are dropped: a resolved conversation is settled unless proven otherwise. */

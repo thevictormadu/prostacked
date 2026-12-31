@@ -23,7 +23,7 @@ data class ReviewPreferences(
     var maxComplexity: Int = 10,
     var lineWidth: Int = 0,
     var customInstructions: String = "",
-    var includeProjectInstructions: Boolean = false,
+    var includeProjectInstructions: Boolean = true,
     var includeHomeInstructions: Boolean = false,
 ) {
     fun validate() {
