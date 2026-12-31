@@ -37,15 +37,13 @@ internal data class AiActionOptions(
     val attachments: List<String> = emptyList(), val strictScope: Boolean = false,
     /** Read the PR's other stack layers before deciding on a fix. */
     val checkStack: Boolean = false,
-    /** Check the last AI review's findings and review what changed since. */
-    val followUp: Boolean = false,
 )
 
 internal class AiActionDialog(
     private val project: Project, private val root: Path, private val runner: ProcessRunner, private val demo: Boolean, pr: Int,
     private val action: AiAction, private val threads: List<ReviewThread>, initialProvider: AiProvider,
     initialInstructions: String = "", initialFiles: List<String> = emptyList(), initialStrictScope: Boolean = false,
-    otherLayers: Int = 0, canFollowUp: Boolean = false,
+    otherLayers: Int = 0,
 ) : DialogWrapper(project) {
     private val tools = ProStackedToolSettings.get().state
     private var provider = initialProvider
@@ -54,12 +52,7 @@ internal class AiActionDialog(
         ReviewModelPicker(it, runner, discoverEnabled = !demo).apply { text = tools.options(it).model }
     }
     fun selection() = AiActionOptions(provider, models.getValue(provider).text, instructions,
-        files.toList(), action == AiAction.REVIEW && strictScope, checkStack.isVisible && checkStack.isSelected,
-        followUp.isVisible && followUp.isSelected)
-    private val followUp = JBCheckBox("Follow up on the last AI review", true).apply {
-        isVisible = this@AiActionDialog.action == AiAction.REVIEW && canFollowUp
-        toolTipText = "Clear this to review the whole PR from scratch"
-    }
+        files.toList(), action == AiAction.REVIEW && strictScope, checkStack.isVisible && checkStack.isSelected)
     private val checkStack = JBCheckBox("Also check other layers in this stack", true).apply {
         isVisible = this@AiActionDialog.action != AiAction.REVIEW && otherLayers > 0
         toolTipText = "Read ${if (otherLayers == 1) "the other layer" else "the $otherLayers other layers"} to see whether the change was already made there. Takes a little longer."
@@ -334,13 +327,6 @@ internal class AiActionDialog(
         add(JBLabel(action.description))
         if (threads.isNotEmpty()) add(aiFeedbackPreview(threads))
         add(checkStack)
-        if (followUp.isVisible) {
-            add(followUp)
-            add(dialogParagraph("Checks whether the earlier findings are addressed, then reviews what changed since.").apply {
-                font = JBUI.Fonts.smallFont()
-                foreground = UIUtil.getContextHelpForeground()
-            })
-        }
         add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(toggle) })
         val composer = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.customLine(JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground())

@@ -49,8 +49,6 @@ data class ReviewDraft(
     val body: String, val aiGenerated: Boolean = false, val state: DraftState = DraftState.DRAFT,
     val remoteId: String? = null, val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(), val reviewEvent: String = "COMMENT",
-    /** A follow-up AI review found this unpublished finding fixed. */
-    val addressed: Boolean = false,
 ) {
     fun edit(text: String) = copy(body = text, state = if (state == DraftState.NEEDS_RECHECK) state else DraftState.DRAFT, error = if (state == DraftState.NEEDS_RECHECK) error else null)
     fun ready(): ReviewDraft {

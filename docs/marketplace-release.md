@@ -2,7 +2,7 @@
 
 ## 0.4.0 — Unreleased
 
-Adds follow-up AI reviews. Release 0.3.3 first.
+AI reviews now check the comments already on the PR. Release 0.3.3 first.
 
 ## 0.3.3 — Unreleased
 

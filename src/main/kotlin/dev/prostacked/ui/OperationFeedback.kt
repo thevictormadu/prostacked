@@ -34,10 +34,6 @@ internal fun operationCompletionTitle(label: String): String? = when (label) {
 
 internal data class AiReviewCompletion(val title: String, val detail: String)
 
-internal fun followUpCompletion(repository: String, number: Int, addressed: Int, checked: Int, findings: Int): AiReviewCompletion = AiReviewCompletion(
-    "AI follow-up complete — " + (if (checked == 0) "" else "$addressed of $checked addressed, ") +
-        "$findings new ${if (findings == 1) "finding" else "findings"}",
-    "$repository #$number · Nothing has been published or resolved on GitHub.")
 internal fun aiReviewCompletion(repository: String, number: Int, findings: Int, incomplete: Boolean = false): AiReviewCompletion {
     require(findings >= 0)
     if (incomplete) return AiReviewCompletion("AI review incomplete",

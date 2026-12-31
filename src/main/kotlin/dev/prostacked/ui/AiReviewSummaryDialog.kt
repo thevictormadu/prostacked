@@ -7,9 +7,8 @@ import com.intellij.util.ui.JBUI
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
-import dev.prostacked.core.EarlierState
-import dev.prostacked.core.FindingCheck
-import dev.prostacked.core.FindingStatus
+import dev.prostacked.core.CommentCheck
+import dev.prostacked.core.CommentStatus
 import dev.prostacked.core.ReviewDraft
 import java.awt.FlowLayout
 import javax.swing.JComponent
@@ -24,9 +23,9 @@ internal fun reviewRecommendation(findings: Int, incomplete: Boolean): String = 
 internal class AiReviewSummaryDialog(
     project: Project, repository: String, pullNumber: Int, overview: String, coverage: String,
     drafts: List<ReviewDraft>, private val openDrafts: () -> Unit, provider: dev.prostacked.core.AiProvider,
-    checks: List<FindingCheck> = emptyList(), openThread: (String) -> Unit = {},
+    checks: List<CommentCheck> = emptyList(), pending: Int = 0, openThread: (String) -> Unit = {},
 ) : DialogWrapper(project) {
-    private val body = aiReviewSummaryPanel(repository, pullNumber, overview, coverage, drafts, provider, checks) { id ->
+    private val body = aiReviewSummaryPanel(repository, pullNumber, overview, coverage, drafts, provider, checks, pending) { id ->
         close(CANCEL_EXIT_CODE)
         openThread(id)
     }
@@ -41,9 +40,10 @@ internal class AiReviewSummaryDialog(
 }
 
 internal fun aiReviewSummaryPanel(repository: String, pullNumber: Int, overview: String, coverage: String, drafts: List<ReviewDraft>, provider: dev.prostacked.core.AiProvider? = null,
-                                  checks: List<FindingCheck> = emptyList(), openThread: (String) -> Unit = {}): JComponent {
+                                  checks: List<CommentCheck> = emptyList(), pending: Int = 0, openThread: (String) -> Unit = {}): JComponent {
     val incomplete = coverage.contains("Not inspected")
-    val open = checks.count { it.status != FindingStatus.ADDRESSED }
+    // Points that were raised before aren't repeated as findings, but they still count.
+    val open = checks.count { it.status.open } + pending
     val recommendation = reviewRecommendation(drafts.size + open, incomplete)
     val attention = incomplete || drafts.isNotEmpty() || open > 0
     val badge = JBLabel(recommendation).apply {
@@ -58,29 +58,27 @@ internal fun aiReviewSummaryPanel(repository: String, pullNumber: Int, overview:
     }.joinToString("\n\n").ifEmpty {
         if (incomplete) "No findings were generated, but the review is incomplete."
         else "No actionable findings were reported in the inspected changes."
-    }
+    } + if (pending == 0) "" else "\n\nYou also have $pending earlier unpublished ${if (pending == 1) "draft" else "drafts"} on this PR."
     return aiSummaryPanel("$repository · PR #$pullNumber", listOf(
         "What the PR does" to overview,
-        "${if (checks.isEmpty()) "Findings" else "New findings"} (${drafts.size})" to findings,
+        "${if (checks.isEmpty() && pending == 0) "Findings" else "New findings"} (${drafts.size})" to findings,
         "Review coverage" to "$coverage\n\nTests were not run during this review.",
     ), "Recommendations are advisory. Findings are private drafts; inspect them before submitting a review.", badge, provider,
-        checks.takeIf { it.isNotEmpty() }?.let { earlierFindingsPanel(it, openThread) })
+        checks.takeIf { it.isNotEmpty() }?.let { commentChecksPanel(it, openThread) })
 }
 
-/** One entry per earlier finding. Published ones link to their conversation, where the evidence sits beside Resolve. */
-private fun earlierFindingsPanel(checks: List<FindingCheck>, openThread: (String) -> Unit) = JPanel(VerticalLayout(JBUI.scale(8))).apply {
+/** One entry per conversation, open ones first. Each links to the conversation, where the result sits beside Resolve. */
+private fun commentChecksPanel(checks: List<CommentCheck>, openThread: (String) -> Unit) = JPanel(VerticalLayout(JBUI.scale(8))).apply {
     isOpaque = false
-    add(JBLabel("Earlier findings (${checks.count { it.status == FindingStatus.ADDRESSED }} of ${checks.size} addressed)").apply { font = JBFont.label().asBold() })
-    checks.sortedByDescending { it.status.ordinal in 1..2 }.forEach { check ->
-        val anchor = check.finding.anchor
-        val visibility = if (check.finding.state == EarlierState.PRIVATE) " · private draft" else ""
-        add(aiMarkdownView("**${check.status.label}** · `${anchor.path}:${anchor.endLine}`$visibility\n\n> ${reviewExcerpt(check.finding.body)}\n\n${check.explanation}" +
+    add(JBLabel("Comments already on the PR (${checks.count { it.status.open }} still open)").apply { font = JBFont.label().asBold() })
+    checks.sortedByDescending { if (it.status.open) it.status.ordinal else -1 }.forEach { check ->
+        val comment = check.thread.comments.first()
+        val location = check.thread.path + check.thread.line?.let { ":$it" }.orEmpty()
+        add(aiMarkdownView("**${check.status.label}** · ${comment.author} on `$location`\n\n> ${reviewExcerpt(comment.body)}\n\n${check.explanation}" +
             check.evidence?.let { "\n\nSee `$it`" }.orEmpty()))
-        check.finding.thread?.let { thread ->
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-                isOpaque = false
-                add(ActionLink(if (check.status == FindingStatus.ADDRESSED) "Open conversation to resolve" else "Open conversation") { openThread(thread.id) })
-            })
-        }
+        add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
+            isOpaque = false
+            add(ActionLink(if (check.status == CommentStatus.ADDRESSED) "Open conversation to resolve" else "Open conversation") { openThread(check.thread.id) })
+        })
     }
 }

@@ -101,7 +101,7 @@ internal fun reanchor(service: WorkspaceService, draft: ReviewDraft) {
         runCatching {
             val file = files.selectedItem as ChangedFile
             val anchor = LineAnchor(snapshot.pr.headSha, file.path, side.selectedItem as DiffSide, start.value as Int, end.value as Int)
-            DiffAnchors.validate(anchor, file); service.save(draft.copy(anchor = anchor, state = DraftState.DRAFT, error = null, addressed = false))
+            DiffAnchors.validate(anchor, file); service.save(draft.copy(anchor = anchor, state = DraftState.DRAFT, error = null))
         }.onFailure { service.message(it.message.orEmpty()) }
     }
 }

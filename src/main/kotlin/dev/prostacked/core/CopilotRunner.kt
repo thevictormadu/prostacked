@@ -21,8 +21,7 @@ class CopilotRunner internal constructor(private val root: Path, private val run
     private val git = GitWorkspace(root, runner)
     var reviewSummary: String = ""; private set
     var reviewCoverage: String = ""; private set
-    internal var uninspected: List<String> = emptyList(); private set
-    internal var findingChecks: List<FindingCheck> = emptyList(); private set
+    internal var commentChecks: List<CommentCheck> = emptyList(); private set
     fun available() = runCatching { runner.executable(provider.executable) }.isSuccess
     private val enabledInstructions by lazy { instructionFiles(root, preferences) }
     private var limitedContextRetry = false
@@ -168,24 +167,22 @@ class CopilotRunner internal constructor(private val root: Path, private val run
             PublishedReviewFile(file.path, null, revision, "binary or larger than 2 MB")
         else PublishedReviewFile(file.path, content, revision)
     }
-    fun review(snapshot: ReviewSnapshot, account: String, repo: Repository, cancel: Cancellation, progress: (String) -> Unit) =
-        review(snapshot, account, repo, cancel, null, progress)
-    /** A follow-up checks the earlier findings, then reviews only the files whose changes are new. */
-    internal fun review(snapshot: ReviewSnapshot, account: String, repo: Repository, cancel: Cancellation, followUp: ReviewFollowUp?,
-                        progress: (String) -> Unit): List<ReviewDraft> {
+    /** Checks the PR's unresolved comments, then reviews every file without repeating them or the user's [pending] drafts. */
+    fun review(snapshot: ReviewSnapshot, account: String, repo: Repository, cancel: Cancellation, pending: List<ReviewDraft> = emptyList(),
+               progress: (String) -> Unit): List<ReviewDraft> {
         git.requirePublishedCheckout(snapshot.pr); options.validate(); limitedContextRetry = false
         val head = git.head()
         val localChanges = git.git("diff", "HEAD")
-        val files = followUp?.files(snapshot) ?: snapshot.files
-        val batches = files.chunked(options.maxFiles.coerceAtMost(10))
-        findingChecks = followUp?.toCheck.orEmpty().chunked(8).let { groups ->
+        val batches = snapshot.files.chunked(options.maxFiles.coerceAtMost(10))
+        val checks = snapshot.threads.filter { !it.resolved && it.comments.isNotEmpty() }.chunked(8).let { groups ->
             groups.flatMapIndexed { index, group ->
                 cancel.check(); git.requirePublishedCheckout(snapshot.pr)
-                val label = "Checking earlier findings" + if (groups.size > 1) " · batch ${index + 1}/${groups.size}" else ""
+                val label = "Checking open comments" + if (groups.size > 1) " · batch ${index + 1}/${groups.size}" else ""
                 progress(label)
-                findingChecks(git, snapshot, group, call(instructions + findingCheckPrompt(snapshot, group), cancel) { progress("$label · $it") }, cancel)
+                commentChecks(git, snapshot, account, group, call(instructions + commentCheckPrompt(snapshot, group), cancel) { progress("$label · $it") }, cancel)
             }
         }
+        val stillPresent = linkedMapOf<String, CommentCheck>()
         val drafts = mutableListOf<ReviewDraft>()
         val summaries = linkedSetOf<String>()
         reviewSummary = ""
@@ -195,6 +192,7 @@ class CopilotRunner internal constructor(private val root: Path, private val run
             cancel.check(); git.requirePublishedCheckout(snapshot.pr)
             attempts++
             progress(prefix)
+            val known = ReviewedPoints(snapshot, pending, batch)
             val prompt = "$instructions\n" + reviewScopeInstruction(strictScope, additionalContext, attachments.isNotEmpty()) +
                 "\nReview this PR for concrete bugs and regressions. Work in repository $root. " +
                 "Inspect published code at head ${snapshot.pr.headSha} against base ${snapshot.pr.baseSha}. " +
@@ -207,8 +205,7 @@ class CopilotRunner internal constructor(private val root: Path, private val run
                 "Also provide a concise summary of what the assigned changes do, based on the code you inspected. Do not claim coverage outside the assigned files. " +
                 "Return {\"summary\":\"What these changes do\",\"inspectedFiles\":[\"path\"],\"findings\":[{\"path\":\"...\",\"side\":\"RIGHT\",\"startLine\":1,\"endLine\":1,\"body\":\"...\"}]}. " +
                 "Return only valid JSON, with no introductory prose or Markdown escapes inside JSON strings. " +
-                "If a revision or file cannot be read, do not claim it was inspected.\n" +
-                followUp?.let { followUpReviewPrompt(it, snapshot, batch) }.orEmpty() +
+                "If a revision or file cannot be read, do not claim it was inspected.\n" + known.prompt() +
                 json.toJson(objectOf("title" to snapshot.pr.title, "description" to snapshot.pr.body,
                     "assignedFiles" to batch.map { it.copy(patch = null) }))
             val result = call(prompt, cancel) { progress("$prefix · $it") }
@@ -217,6 +214,7 @@ class CopilotRunner internal constructor(private val root: Path, private val run
             val reported = result.getAsJsonArray("inspectedFiles").map { it.asString }
             inspected.addAll(assignedReviewCoverage(root, batch.map { it.path }, reported))
             require(result.get("findings")?.isJsonArray == true) { "AI review returned an invalid result. Retry the review; this does not mean no issues were found." }
+            known.stillPresent(git, result, cancel).forEach { stillPresent.putIfAbsent(it.thread.id, it) }
             result.items("findings").take(options.maxFindings).forEach { finding ->
                 require(batch.any { it.path == finding.str("path") }) { "AI returned a finding outside the current review batch." }
                 val anchor = LineAnchor(snapshot.pr.headSha, finding.str("path"), DiffSide.valueOf(finding.str("side")), finding.int("startLine"), finding.int("endLine"))
@@ -232,21 +230,19 @@ class CopilotRunner internal constructor(private val root: Path, private val run
         }
         // A successful CLI response is not necessarily a complete review. Give each skipped
         // file one fresh, focused attempt, without growing the previous session's context.
-        val skipped = files.filterNot { it.path in inspected }
+        val skipped = snapshot.files.filterNot { it.path in inspected }
         skipped.forEachIndexed { index, file ->
             inspectBatch(listOf(file), "Reviewing skipped file ${index + 1}/${skipped.size} · ${file.path}")
         }
         cancel.check(); git.requirePublishedCheckout(snapshot.pr)
         check(git.head() == head && git.git("diff", "HEAD") == localChanges) { "The checkout changed during review. Retry against the current checkout." }
-        check(inspected.isNotEmpty() || files.isEmpty()) { "AI could not inspect any assigned files. Check that the published Git revisions are available locally." }
-        val missing = files.map { it.path }.filterNot { it in inspected }
-        uninspected = missing
-        reviewCoverage = if (files.isEmpty() && followUp != null) "This PR's own changes are the same as in the last AI review, so only the earlier findings were checked."
-            else "AI reports inspecting ${inspected.size}/${files.size} ${if (followUp?.changed == null) "changed files" else "files changed since the last AI review"} across $attempts review ${if (attempts == 1) "request" else "requests"}."
+        check(inspected.isNotEmpty() || snapshot.files.isEmpty()) { "AI could not inspect any assigned files. Check that the published Git revisions are available locally." }
+        val missing = snapshot.files.map { it.path }.filterNot { it in inspected }
+        reviewCoverage = "AI reports inspecting ${inspected.size}/${snapshot.files.size} changed files across $attempts review ${if (attempts == 1) "request" else "requests"}."
         if (missing.isNotEmpty()) reviewCoverage += " Not inspected: ${missing.joinToString()}."
         if (limitedContextRetry) reviewCoverage += " Retried with targeted reads after reaching the context limit."
-        if (followUp?.changed == null && followUp != null) reviewCoverage += " The last reviewed commit is no longer available, so the whole PR was reviewed."
-        if (files.isNotEmpty() && files.size < snapshot.files.size) reviewCoverage += (snapshot.files.size - files.size).let { if (it == 1) " 1 unchanged file was skipped." else " $it unchanged files were skipped." }
+        if (checks.isNotEmpty()) reviewCoverage += " Checked ${checks.size} unresolved ${if (checks.size == 1) "comment" else "comments"} already on the PR."
+        commentChecks = checks + stillPresent.values
         reviewSummary = summaries.joinToString("\n\n").ifEmpty { "No AI overview was provided. PR title: ${snapshot.pr.title}" }
         progress(reviewCoverage)
         return drafts
