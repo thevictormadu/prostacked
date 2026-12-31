@@ -31,8 +31,7 @@ internal class PublishedReviewCommentCard(
     private var active = true
     private var error: String? = null
     private var removed = false
-    private val editor = JBTextArea(editablePublishedBody(comment.body), 5, 40).apply {
-        lineWrap = true; wrapStyleWord = true
+    private val editor = CommentTextArea(editablePublishedBody(comment.body), 5) { revalidate(); resized() }.apply {
         font = JBUI.Fonts.label()
         border = JBUI.Borders.empty(10, 12)
         accessibleContext.accessibleName = "Edit published comment"
@@ -90,10 +89,14 @@ internal class PublishedReviewCommentCard(
             avatar = githubAvatar(comment.author, comment.avatarUrl), severity = comment.copilotSeverity.takeIf { comment.isCopilotReview }), BorderLayout.NORTH)
         if (editing) {
             editor.isEnabled = enabled
-            add(JBScrollPane(editor).apply { border = JBUI.Borders.empty() })
+            add(editor)
         } else add(inlineCommentBody(comment.body, original, anchor))
         val footer = column().apply { isOpaque = false }
-        val actionRow = JPanel(FilterWrapLayout()).apply { isOpaque = false }
+        val actionRow = JPanel(FilterWrapLayout(gap = ACTION_GAP, rowGap = JBUI.scale(4))).apply {
+            isOpaque = false
+            // FlowLayout also puts its gap before the first action; cancel it so the row lines up with the text.
+            border = BorderFactory.createEmptyBorder(JBUI.scale(2), -ACTION_GAP, 0, 0)
+        }
         val commit = commitSuggestion
         if (!editing && commit != null && original != null && anchor?.side == DiffSide.RIGHT) {
             val document = commentMarkdownDocument(comment.body)

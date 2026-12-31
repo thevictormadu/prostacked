@@ -6,6 +6,7 @@ import com.intellij.util.ui.JBUI
 import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.Color
+import javax.swing.BorderFactory
 import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -138,7 +139,7 @@ internal class PublishedReviewThreadCard(
                             result.layer?.let { finding ->
                                 add(ActionLink(layerActionText(finding)) { openLayer() }.apply {
                                     autoHideOnDisable = false; isEnabled = !presentation.busy
-                                    border = JBUI.Borders.emptyLeft(12)
+                                    border = BorderFactory.createEmptyBorder(0, ACTION_GAP, 0, 0)
                                 })
                             }
                         }, BorderLayout.SOUTH)

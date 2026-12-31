@@ -87,7 +87,7 @@ internal open class ReviewCommentCard(
         return JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
             isOpaque = false
             add(identity)
-            if (actions.isNotEmpty()) add(JPanel(com.intellij.ui.components.panels.HorizontalLayout(JBUI.scale(8))).apply {
+            if (actions.isNotEmpty()) add(JPanel(com.intellij.ui.components.panels.HorizontalLayout(JBUI.scale(14))).apply {
                 isOpaque = false; actions.forEach(::add)
             }, BorderLayout.EAST)
         }
@@ -138,6 +138,9 @@ internal fun copilotSeverityBadge(severity: CopilotSeverity) = JBLabel(severity.
 internal fun hasKnownAiOrigin(comment: ReviewComment, drafts: List<ReviewDraft>): Boolean = drafts.any {
     it.aiGenerated && it.account == comment.author && it.marker in comment.body
 }
+
+/** Wide enough that neighbouring links read as separate actions without hovering. */
+internal val ACTION_GAP get() = JBUI.scale(18)
 
 /** Replies stay within their conversation surface rather than appearing as separate top-level comments. */
 internal fun nestedReplyRow(content: JComponent) = JPanel(BorderLayout()).apply {
