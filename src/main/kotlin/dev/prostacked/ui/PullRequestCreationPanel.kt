@@ -374,9 +374,11 @@ internal class PullRequestCreationPanel(
         val aiOptions = tools.options(provider).copy()
         val preferences = ProStackedReviewSettings.get(service.project).state.copy()
         val heading = title.text
+        val excluded = dev.prostacked.settings.RepositoryReviewSettings.get().excluded(repo.slug)
         service.aiTask("Generating PR description", { token ->
             if (service.demo) "## Summary\n- Update ${comparison.head.name} based on ${comparison.commits.size} commits.\n\n## Testing\n- Not verified (demo)."
-            else service.pullCreation(repo).description(comparison, heading, provider, aiOptions, preferences, token)
+            else service.pullCreation(repo).description(comparison, heading, provider, aiOptions, preferences, token,
+                RepositoryGuidance(excluded = excluded))
         }) { generated -> if (current(repo) && preview == comparison) { description.text = generated; refreshControls() } }
     }
     private fun showCommits() {

@@ -104,8 +104,8 @@ class AiReviewConfigurable : ReviewPreferencesConfigurable() {
         }
         group("Guidance Files") {
             row {
-                cell(projectInstructions).comment("AGENTS.md, AGENTS.override.md, CLAUDE.md, GEMINI.md, .github/copilot-instructions.md " +
-                    "and .github/instructions/*.instructions.md in the repository.")
+                cell(projectInstructions).comment("AGENTS.md, CLAUDE.md, GEMINI.md, Copilot instructions, and Cursor and Claude rules, from the PR's base branch. " +
+                    "Rules for a folder or file type only apply to matching files. Leave single files out in the AI dialogs.")
             }
             row {
                 cell(homeInstructions).comment("Instruction files in ~/.codex (or CODEX_HOME), ~/.copilot, ~/.claude and ~/.gemini. Your home folder is not scanned.")

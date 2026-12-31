@@ -118,8 +118,9 @@ class PullRequestCreation(private val repo: Repository, private val runner: Proc
     }
 
     fun description(preview: PullCreationPreview, title: String, provider: AiProvider, options: CopilotOptions,
-                    preferences: ReviewPreferences, token: Cancellation): String {
-        val files = instructionFiles(repo.root, preferences)
+                    preferences: ReviewPreferences, token: Cancellation, guidance: RepositoryGuidance = RepositoryGuidance()): String {
+        val files = instructionFiles(GitWorkspace(repo.root, runner), preview.baseSha, preferences, preview.files.map { it.path })
+            .filterNot { it.path in guidance.excluded }.forFiles(emptyList())
         val prompt = """
             Write a concise GitHub PR description in Markdown with Summary and Testing sections.
             Return only JSON with a string field "description". Do not modify files, run tests, or publish anything.
@@ -131,9 +132,8 @@ class PullRequestCreation(private val repo: Repository, private val runner: Proc
             Title: $title
             Base branch: ${preview.base.name}; head branch: ${preview.head.name}
             ${preferences.prompt()}
-            ${instructionReferencePrompt(files)}
-        """.trimIndent()
-        return AiCli(provider, runner, repo.root, options, null, files.map { java.nio.file.Path.of(it.path) })
+        """.trimIndent() + instructionFilePrompt(files)
+        return AiCli(provider, runner, repo.root, options, null)
             .call(prompt, token) {}.str("description")
             .also { require(it.isNotBlank()) { "AI returned an empty description. Try again." } }
     }

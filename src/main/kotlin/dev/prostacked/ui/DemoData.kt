@@ -53,6 +53,11 @@ public sealed class AuthService
     fun layerDetails(layer: StackLayer, index: Int, pr: PullRequest?) = StackLayerDetails(layer, pr?.draft, 12 + index * 9, index,
         pr?.checksStatus.orEmpty(), index == 0, StackLayerCounts(index + 2, index + 1),
         mergeState = pr?.mergeable.orEmpty(), reviewDecision = pr?.reviewDecision.orEmpty())
+    /** Resolve the sample conversation and review again to see the "marked resolved" result. */
+    fun commentChecks(snapshot: ReviewSnapshot): List<CommentCheck> = snapshot.threads.map { thread ->
+        CommentCheck(thread, if (thread.resolved) CommentStatus.STILL_THERE else CommentStatus.PARTLY,
+            "The request is checked for null, but a null `Email` still reaches the normalization.", "${thread.path}:${thread.line}")
+    }
     fun snapshot(pr: PullRequest) = ReviewSnapshot(pr,
         listOf(ChangedFile("src/AuthService.cs", null, "modified", 3, 1, patch),
             ChangedFile("tests/AuthServiceTests.cs", null, "added", 3, 0, "@@ -0,0 +1,3 @@\n+// Registration regression coverage\n+// Reject null requests before normalization.\n+// Add additional cases here."),

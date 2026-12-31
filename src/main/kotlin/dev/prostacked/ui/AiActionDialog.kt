@@ -7,7 +7,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.ValidationInfo
-import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.components.*
 import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.util.ui.JBFont
@@ -21,7 +20,6 @@ import java.awt.FlowLayout
 import java.awt.FileDialog
 import java.nio.file.Path
 import javax.swing.*
-import javax.swing.event.DocumentEvent
 
 internal enum class AiAction(val label: String, val start: String, val description: String, val placeholder: String) {
     REVIEW("Review with AI", "Start review", "Review the published changes and generate private draft findings.",
@@ -37,13 +35,24 @@ internal data class AiActionOptions(
     val attachments: List<String> = emptyList(), val strictScope: Boolean = false,
     /** Read the PR's other stack layers before deciding on a fix. */
     val checkStack: Boolean = false,
+    val stackInstructions: String = "", val repositoryInstructions: String = "",
+    val excludedInstructionFiles: Set<String> = emptySet(),
+    /** The branch whose instruction files apply: the PR's base, or the base of its whole stack. */
+    val trunk: String? = null,
+)
+
+/** What earlier runs left behind. [layers] is the number of PRs that share [stackInstructions]. */
+internal data class AiActionContext(
+    val instructions: String = "", val files: List<String> = emptyList(), val strictScope: Boolean = false,
+    val stackInstructions: String = "", val layers: Int = 0,
+    val repositoryInstructions: String = "", val excludedInstructionFiles: Set<String> = emptySet(),
+    val noInstructionFiles: String = "", val instructionFiles: () -> List<String> = { emptyList() },
 )
 
 internal class AiActionDialog(
     private val project: Project, private val root: Path, private val runner: ProcessRunner, private val demo: Boolean, pr: Int,
     private val action: AiAction, private val threads: List<ReviewThread>, initialProvider: AiProvider,
-    initialInstructions: String = "", initialFiles: List<String> = emptyList(), initialStrictScope: Boolean = false,
-    otherLayers: Int = 0,
+    saved: AiActionContext, otherLayers: Int = 0,
 ) : DialogWrapper(project) {
     private val tools = ProStackedToolSettings.get().state
     private var provider = initialProvider
@@ -52,21 +61,26 @@ internal class AiActionDialog(
         ReviewModelPicker(it, runner, discoverEnabled = !demo).apply { text = tools.options(it).model }
     }
     fun selection() = AiActionOptions(provider, models.getValue(provider).text, instructions,
-        files.toList(), action == AiAction.REVIEW && strictScope, checkStack.isVisible && checkStack.isSelected)
+        files.toList(), action == AiAction.REVIEW && strictScope, checkStack.isVisible && checkStack.isSelected,
+        tabs.text(InstructionScope.STACK), tabs.text(InstructionScope.REPOSITORY), guidance.excluded())
     private val checkStack = JBCheckBox("Also check other layers in this stack", true).apply {
         isVisible = this@AiActionDialog.action != AiAction.REVIEW && otherLayers > 0
         toolTipText = "Read ${if (otherLayers == 1) "the other layer" else "the $otherLayers other layers"} to see whether the change was already made there. Takes a little longer."
     }
-    private val files = initialFiles.toMutableList()
-    private val context = JBTextArea(initialInstructions, 4, 42).apply {
-        lineWrap = true
-        wrapStyleWord = true
-        border = JBUI.Borders.empty(8)
-        emptyText.text = action.placeholder
-        accessibleContext.accessibleName = "Additional instructions"
-    }
-    private val instructions get() = context.text.trim()
-    private val strict = StrictScopeOption(initialStrictScope)
+    private val files = saved.files.toMutableList()
+    private val tabs = ReviewInstructionTabs(
+        listOfNotNull(InstructionScope.RUN to if (action == AiAction.REVIEW) "This PR" else "This run",
+            (InstructionScope.STACK to "This stack").takeIf { action == AiAction.REVIEW && saved.layers > 1 },
+            InstructionScope.REPOSITORY to "Every PR in this repo").toMap(),
+        mapOf(InstructionScope.RUN to saved.instructions, InstructionScope.STACK to saved.stackInstructions, InstructionScope.REPOSITORY to saved.repositoryInstructions),
+        mapOf(InstructionScope.RUN to action.placeholder, InstructionScope.STACK to "Shared by all ${saved.layers} PRs in this stack, such as the ticket…",
+            InstructionScope.REPOSITORY to "Conventions the AI should always follow in this repository…")) { updateContext() }
+    private val context get() = tabs.area
+    private val instructions get() = tabs.text(InstructionScope.RUN)
+    /** Repository conventions aren't a scope, so they don't count for strict mode. */
+    private val scopeText get() = instructions + tabs.text(InstructionScope.STACK)
+    private val guidance = InstructionFilesSummary(saved.excludedInstructionFiles, saved.noInstructionFiles)
+    private val strict = StrictScopeOption(saved.strictScope)
     private val strictScope get() = strict.isEnabled && strict.isSelected
     private val chips = AttachmentChips()
     private val attachments = object : JBScrollPane(chips) {
@@ -141,11 +155,16 @@ internal class AiActionDialog(
         setOKButtonText(action.start)
         selectProvider(provider)
         updateFiles()
-        context.document.addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(e: DocumentEvent) = updateContext()
-        })
         init()
         updateAvailability()
+        object : SwingWorker<List<String>, Unit>() {
+            override fun doInBackground() = saved.instructionFiles()
+            override fun done() {
+                if (isDisposed) return
+                guidance.show(runCatching { get() }.getOrDefault(emptyList()))
+                if (options.isVisible) window?.pack()
+            }
+        }.execute()
     }
     private fun expand(show: Boolean) {
         options.isVisible = show
@@ -155,11 +174,12 @@ internal class AiActionDialog(
         if (show) context.requestFocusInWindow()
     }
     private fun updateContext() {
-        strict.updateContext(context.text, files.firstOrNull())
+        strict.updateContext(scopeText, files.firstOrNull())
+        guidance.ownInstructions(tabs.text(InstructionScope.REPOSITORY).isNotEmpty())
         toggle.icon = if (options.isVisible) AllIcons.General.ArrowDown else AllIcons.General.ArrowRight
         toggle.text = when {
             options.isVisible -> "Hide options"
-            instructions.isEmpty() && files.isEmpty() -> "Context and options (optional)"
+            scopeText.isEmpty() && files.isEmpty() -> "Context and options (optional)"
             else -> "Options · context included" + if (strictScope) " · strict mode" else ""
         }
     }
@@ -327,15 +347,22 @@ internal class AiActionDialog(
         add(JBLabel(action.description))
         if (threads.isNotEmpty()) add(aiFeedbackPreview(threads))
         add(checkStack)
+        add(guidance.label)
         add(JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { add(toggle) })
         val composer = JPanel(BorderLayout()).apply {
             border = JBUI.Borders.customLine(JBUI.CurrentTheme.CustomFrameDecorations.separatorForeground())
             background = context.background
             add(attachments, BorderLayout.NORTH)
-            add(JBScrollPane(context).apply { border = JBUI.Borders.empty() })
+            add(tabs)
             add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2))).apply { isOpaque = false; add(plus) }, BorderLayout.SOUTH)
         }
         options.add(composer)
+        options.add(object : JBScrollPane(guidance.choices) {
+            override fun getPreferredSize() = Dimension(JBUI.scale(540), guidance.choices.preferredSize.height.coerceAtMost(JBUI.scale(130)))
+        }.apply {
+            border = JBUI.Borders.empty()
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+        })
         options.add(controls)
         if (action == AiAction.REVIEW) options.add(dialogParagraph("Strict mode flags changes outside your instructions or attached requirements. Supporting changes are allowed.").apply {
             font = JBUI.Fonts.smallFont()
@@ -352,9 +379,9 @@ internal class AiActionDialog(
         super.doOKAction()
     }
     override fun doValidate(): ValidationInfo? {
-        if (instructions.length > 20_000) {
+        if (tabs.totalLength > 20_000) {
             if (!options.isVisible) expand(true)
-            return ValidationInfo("Keep additional context under 20,000 characters.", context)
+            return ValidationInfo("Keep all instructions together under 20,000 characters.", context)
         }
         return null
     }

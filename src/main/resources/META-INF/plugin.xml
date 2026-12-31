@@ -39,6 +39,12 @@
     <p><a href="https://github.com/thevictormadu/prostacked/blob/main/docs/user-guide.md">User guide</a> · <a href="https://github.com/thevictormadu/prostacked/issues">Report an issue</a></p>
   ]]></description>
   <change-notes><![CDATA[
+    <p><b>0.4.0</b></p>
+    <ul>
+      <li><b>Review with AI</b> now reads the comments already on the PR. It checks whether each unresolved one has been addressed, points out problems that were marked resolved but are still in the code, and doesn't repeat what was already said. Nothing is published or resolved for you.</li>
+      <li>Write review instructions once: the AI dialogs now have tabs for <b>This PR</b>, <b>This stack</b> and <b>Every PR in this repo</b>.</li>
+      <li>AI features follow the repository's instruction files by default, including <code>AGENTS.md</code> in subfolders and Copilot, Claude and Cursor rules. They are read from the base branch, so a PR can't change how it is reviewed, and you can leave single files out.</li>
+    </ul>
     <p><b>0.3.3</b></p>
     <ul>
       <li><b>Merge entire stack…</b> under <b>More stack actions</b> merges every remaining PR in one step. When it isn't available, it names the first layer in the way and why. Merging part of a stack now shows where it stops, such as <b>Merge up to #142…</b>.</li>

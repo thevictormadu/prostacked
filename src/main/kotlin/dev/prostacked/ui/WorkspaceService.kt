@@ -138,8 +138,9 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         return CopilotRunner(repo.root, runner, dataDir.resolve("fixes/${key(repo.root)}.json"),
             dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy(),
             options.copy(model = selection?.model ?: options.model), provider = provider,
-            additionalContext = selection?.instructions.orEmpty(), strictScope = selection?.strictScope == true,
-            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) }, stack = stack)
+            additionalContext = listOfNotNull(selection?.stackInstructions, selection?.instructions).filter(String::isNotBlank).joinToString("\n\n"), strictScope = selection?.strictScope == true,
+            attachments = selection?.attachments.orEmpty().map { ReviewAttachment.read(Path.of(it)) }, stack = stack,
+            guidance = RepositoryGuidance(repo.remote, selection?.trunk, selection?.excludedInstructionFiles.orEmpty(), selection?.repositoryInstructions.orEmpty()))
     }
     /** The stack the open PR belongs to, when it has other layers worth checking. */
     private fun reviewedStack(pr: PullRequest): PrStack? = (state.stacks + listOfNotNull(state.stackOrigin))
@@ -1324,9 +1325,20 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val pr = state.snapshot?.pr ?: return
         val account = state.account
         val saved = dev.prostacked.settings.ReviewContextSettings.get(project).takeIf { action == AiAction.REVIEW }
-        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider,
-            saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(),
-            saved?.strictScope(repo.slug, pr.number) == true, reviewedStack(pr)?.let { it.layers.size - 1 } ?: 0)
+        val repository = dev.prostacked.settings.RepositoryReviewSettings.get()
+        val preferences = dev.prostacked.settings.ProStackedReviewSettings.get(project).state.copy()
+        val stack = reviewedStack(pr)
+        val trunk = stack?.base ?: pr.base
+        val stackPulls = stack?.layers.orEmpty().mapNotNull { it.pr }
+        val changed = state.snapshot?.files.orEmpty().flatMap { listOfNotNull(it.path, it.previousPath) }
+        val dialog = AiActionDialog(project, repo.root, runner, demo, pr.number, action, threads, provider, AiActionContext(
+            saved?.instructions(repo.slug, pr.number).orEmpty(), saved?.paths(repo.slug, pr.number).orEmpty(), saved?.strictScope(repo.slug, pr.number) == true,
+            saved?.stackInstructions(repo.slug, pr.number, stackPulls).orEmpty(), stackPulls.size,
+            repository.instructions(repo.slug), repository.excluded(repo.slug),
+            if (preferences.includeProjectInstructions) "No instruction files found in this repository" else "Repository instruction files are turned off in the AI Review settings") {
+            if (demo) listOf("AGENTS.md", ".github/instructions/tests.instructions.md").filter { preferences.includeProjectInstructions }
+            else git(repo).let { git -> instructionFiles(git, instructionBase(git, RepositoryGuidance(repo.remote, trunk), pr), preferences, changed).map { it.path }.distinct() }
+        }, stack?.let { it.layers.size - 1 } ?: 0)
         if (!dialog.showAndGet()) return
         val current = state.snapshot
         if (state.repository != repo || state.account != account || current == null || current.pr.number != pr.number ||
@@ -1334,7 +1346,10 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
             message("The active PR or feedback changed. Open ${action.label} again.")
             return
         }
-        val selection = dialog.selection()
+        val selection = dialog.selection().copy(trunk = trunk)
+        repository.setInstructions(repo.slug, selection.repositoryInstructions)
+        repository.setExcluded(repo.slug, selection.excludedInstructionFiles)
+        if (stackPulls.size > 1) saved?.setStackInstructions(repo.slug, stackPulls, selection.stackInstructions)
         saved?.setInstructions(repo.slug, pr.number, selection.instructions)
         saved?.setPaths(repo.slug, pr.number, selection.attachments)
         saved?.setStrictScope(repo.slug, pr.number, selection.strictScope)
@@ -1347,6 +1362,7 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
         val reviewProvider = selection.provider
         val repo = state.repository ?: return; val snapshot = state.snapshot ?: return
         val account = state.account
+        val pending = store.list(account, repo.slug, snapshot.pr.number).filter { it.kind == DraftKind.INLINE && it.state != DraftState.PUBLISHED }
         runTask("Reviewing PR with AI", OperationKind.AI_REVIEW, { token ->
             if (demo) {
                 // Simulate a short review so the preview demonstrates the running state and cancellation.
@@ -1357,15 +1373,22 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     ReviewDraft(account = account, repo = repo.slug, pr = snapshot.pr.number, kind = DraftKind.INLINE,
                         body = "Demo AI review of ${file.path}: verify this change against the PR requirements and regression tests.", aiGenerated = true,
                         anchor = LineAnchor(snapshot.pr.headSha, file.path, DiffSide.RIGHT, line, line))
-                }.let { Triple(it, "Demo review covered ${snapshot.files.size} sample files.", "Demo overview: ${snapshot.pr.title}") }
-            } else aiRunner(repo, selection).let { ai -> Triple(ai.review(snapshot, account, repo, token, ::message), ai.reviewCoverage, ai.reviewSummary) }
-        }, aiProvider = reviewProvider) { (drafts, coverage, overview) ->
+                }.filter { draft -> pending.none { it.anchor == draft.anchor } }
+                    .let { AiReviewOutcome(it, "Demo review covered ${snapshot.files.size} sample files.", "Demo overview: ${snapshot.pr.title}", DemoData.commentChecks(snapshot)) }
+            } else aiRunner(repo, selection).let { ai ->
+                message("Reading the PR's comments from GitHub…")
+                val latest = snapshot.copy(threads = GitHubGateway(repo.root, runner).threads(repo, snapshot.pr.number))
+                AiReviewOutcome(ai.review(latest, account, repo, token, pending, ::message), ai.reviewCoverage, ai.reviewSummary, ai.commentChecks)
+            }
+        }, aiProvider = reviewProvider) { (drafts, coverage, overview, checks) ->
             drafts.forEach(::save)
+            applyCommentChecks(repo, account, snapshot, checks)
             val incomplete = coverage.contains("Not inspected")
             val completion = aiReviewCompletion(repo.slug, snapshot.pr.number, drafts.size, incomplete)
             val detail = "$coverage\n${completion.detail}"
             message(detail)
-            val title = if (incomplete) "AI review incomplete — ${drafts.size} findings" else completion.title
+            val title = (if (incomplete) "AI review incomplete — ${drafts.size} findings" else completion.title) +
+                if (checks.isEmpty()) "" else ", ${checks.count { !it.status.open }} of ${checks.size} comments settled"
             val openDrafts: () -> Unit = {
                 if (state.repository == repo && state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) {
                     showDrafts()
@@ -1374,7 +1397,10 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                 } else message("Open ${repo.slug} as $account to view drafts for PR #${snapshot.pr.number}.")
             }
             val showSummary: () -> Unit = {
-                if (!project.isDisposed) AiReviewSummaryDialog(project, repo.slug, snapshot.pr.number, overview, coverage, drafts, openDrafts, reviewProvider).show()
+                if (!project.isDisposed) AiReviewSummaryDialog(project, repo.slug, snapshot.pr.number, overview, coverage, drafts, openDrafts, reviewProvider, checks, pending.size) { id ->
+                    if (state.repository == repo && state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) openConversation(id)
+                    else message("Open ${repo.slug} as $account to see the conversations on PR #${snapshot.pr.number}.")
+                }.show()
             }
             notify(if (demo) "Demo: $title" else title, detail, if (incomplete) NotificationType.WARNING else NotificationType.INFORMATION,
                 actionTitle = "View review summary", action = showSummary)
@@ -1383,6 +1409,30 @@ internal class WorkspaceService(val project: Project, private val home: Workspac
                     state.account == account && state.snapshot?.pr?.number == snapshot.pr.number) showSummary()
             }
         }
+    }
+
+    private data class AiReviewOutcome(val drafts: List<ReviewDraft>, val coverage: String, val overview: String, val checks: List<CommentCheck>)
+
+    /** Results stay local: conversations get an assessment and, where it's the user's to answer, a private reply. */
+    private fun applyCommentChecks(repo: Repository, account: String, snapshot: ReviewSnapshot, checks: List<CommentCheck>) {
+        if (checks.isEmpty()) return
+        val saved = store.list(account, repo.slug, snapshot.pr.number)
+        checks.forEach { feedbackReplyDraft(account, repo.slug, snapshot.pr.number, it.thread, it.assessment(), saved)?.let(::save) }
+        change { current ->
+            val shown = current.snapshot
+            if (current.repository != repo || current.account != account || shown?.pr?.number != snapshot.pr.number || shown.pr.headSha != snapshot.pr.headSha) return@change current
+            // The review may have read conversations that were added since the PR was loaded.
+            val added = checks.map { it.thread }.filter { thread -> shown.threads.none { it.id == thread.id } }
+            current.copy(snapshot = if (added.isEmpty()) shown else shown.copy(threads = shown.threads + added),
+                assessments = current.assessments + checks.associate { it.thread.id to it.assessment() })
+        }
+    }
+    private fun openConversation(threadId: String) {
+        val snapshot = state.snapshot ?: return
+        val thread = snapshot.threads.firstOrNull { it.id == threadId } ?: return message("This conversation is no longer on the PR.")
+        val target = reviewCommentTarget(snapshot, thread)
+        val file = target?.let { snapshot.files.firstOrNull { file -> file.path == it.path } }
+        if (file != null) openDiff(file, focus = true, target = target) else ThreadDialog(this, thread).show()
     }
 
     private class FixSessionView(val tab: FixTerminalTab, var outcome: String? = null, var showSummary: (() -> Unit)? = null)

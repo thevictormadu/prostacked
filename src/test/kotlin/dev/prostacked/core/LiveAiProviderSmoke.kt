@@ -27,7 +27,7 @@ object LiveAiProviderSmoke {
         val snapshot = ReviewSnapshot(pr, listOf(file), emptyList(), emptyList(), emptyList(), head)
         println("Live ${provider.label} review: temporary fixture $root")
         val engine = CopilotRunner(root, runner, root.resolve(".git/fix-receipt.json"), options = settings.options(provider), provider = provider)
-        val drafts = engine.review(snapshot, "reviewer", Repository(root, "fixture", "local"), Cancellation(), ::println)
+        val drafts = engine.review(snapshot, "reviewer", Repository(root, "fixture", "local"), Cancellation(), progress = ::println)
         git.ensureClean(); check(git.head() == head)
         check(drafts.all { it.state == DraftState.DRAFT && it.aiGenerated && it.anchor?.path == file.path })
         println("SUCCESS: provider=${provider.label}; draft comments=${drafts.size}; working tree unchanged; no GitHub writes")
