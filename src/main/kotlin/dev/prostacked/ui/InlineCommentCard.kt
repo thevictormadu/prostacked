@@ -1,6 +1,5 @@
 package dev.prostacked.ui
 
-import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.AnimatedIcon
 import com.intellij.icons.AllIcons
 import com.intellij.ui.JBColor
@@ -11,7 +10,6 @@ import dev.prostacked.core.*
 import java.awt.BorderLayout
 import java.awt.Color
 import javax.swing.*
-import javax.swing.event.DocumentEvent
 
 /** An interactive component embedded below its anchor, never an editor-dialog launcher. */
 internal class InlineCommentCard(
@@ -28,8 +26,8 @@ internal class InlineCommentCard(
     private var publishEnabled = true
     private var notice: String? = null
     private var renderedCode: String? = null
-    private val editor = JBTextArea(initial.body, 3, 0).apply {
-        lineWrap = true; wrapStyleWord = true; font = JBFont.label()
+    private val editor = CommentTextArea(initial.body, 3, ::textChanged).apply {
+        font = JBFont.label()
         emptyText.text = when (initial.kind) {
             DraftKind.GENERAL -> "Write a comment on this pull request…"
             DraftKind.REPLY -> "Write a reply…"
@@ -43,19 +41,16 @@ internal class InlineCommentCard(
     private var saveButton: JButton? = null
     var resized: () -> Unit = {}
     init {
-        editor.document.addDocumentListener(object : DocumentAdapter() {
-            override fun textChanged(e: DocumentEvent) {
-                editor.rows = editor.text.lines().size.coerceIn(3, 10)
-                saveButton?.isEnabled = active && editor.text.isNotBlank()
-                revalidate(); resized()
-            }
-        })
         editor.inputMap.put(KeyStroke.getKeyStroke("meta ENTER"), "saveComment")
         editor.inputMap.put(KeyStroke.getKeyStroke("ctrl ENTER"), "saveComment")
         editor.actionMap.put("saveComment", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) { saveButton?.takeIf { it.isEnabled }?.doClick() } })
         editor.inputMap.put(KeyStroke.getKeyStroke("ESCAPE"), "cancelComment")
         editor.actionMap.put("cancelComment", object : AbstractAction() { override fun actionPerformed(e: java.awt.event.ActionEvent) { cancelEditing() } })
         render()
+    }
+    private fun textChanged() {
+        saveButton?.isEnabled = active && editor.text.isNotBlank()
+        revalidate(); resized()
     }
     private fun cancelEditing() {
         if (!saved) cancelNew() else { editing = false; editor.text = draft.body; render() }
@@ -109,7 +104,7 @@ internal class InlineCommentCard(
                 })
                 add(close, BorderLayout.EAST)
             }, BorderLayout.NORTH)
-            add(JBScrollPane(editor).apply { border = JBUI.Borders.empty(); isOpaque = false; viewport.isOpaque = false })
+            add(editor)
             val primary = commentCardButton(if (saved) "Save" else "Save draft", primary = true).apply {
                 saveButton = this; isEnabled = active && editor.text.isNotBlank()
                 toolTipText = "Saved comments stay Pending until you publish."

@@ -38,7 +38,8 @@ class ReviewDiffExtension : DiffExtension() {
 
 private data class CommentTarget(val anchor: LineAnchor, val code: String)
 private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewer, private val review: DiffReviewContext) : Disposable {
-    private data class Mount(val panel: InlineCommentCard, var anchor: LineAnchor, var inlay: Inlay<*>? = null)
+    private data class Mount(val panel: InlineCommentCard, var anchor: LineAnchor, var inlay: Inlay<*>? = null,
+                             var outline: Pair<EditorEx, RangeHighlighter>? = null)
     private val cards = linkedMapOf<String, Mount>()
     private val unsaved = mutableSetOf<String>()
     private val threads = mutableListOf<Inlay<*>>()
@@ -75,16 +76,25 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             e.foldingModel.allFoldRegions.filter { !it.isExpanded && offset >= it.startOffset && offset < it.endOffset }
                 .forEach { it.isExpanded = true }
         }
-        val spaced = JPanel(java.awt.BorderLayout()).apply {
-            isOpaque = false
-            border = com.intellij.util.ui.JBUI.Borders.emptyBottom(4)
-            add(panel)
-        }
-        return e.insertComponentAfter(line, spaced, 1)
+        return e.insertComponentAfter(line, DiffCommentHost(panel), 1)
+    }
+    private fun clearOutline(mount: Mount) {
+        val (e, highlighter) = mount.outline ?: return
+        mount.outline = null
+        if (!e.isDisposed && highlighter.isValid) e.markupModel.removeHighlighter(highlighter)
+    }
+    /** Shows which lines a comment covers for as long as it is being written. */
+    private fun updateOutline(mount: Mount) {
+        if (!mount.panel.isEditing) { clearOutline(mount); return }
+        if (mount.outline?.second?.isValid == true) return
+        val e = editor(mount.anchor.side) as? EditorEx ?: return
+        val first = displayLine(mount.anchor.side, mount.anchor.startLine); val last = displayLine(mount.anchor.side, mount.anchor.endLine)
+        if (e.isDisposed || first < 0 || last < first || last >= e.document.lineCount) return
+        mount.outline = e to addCommentOutline(e, first, last)
     }
     fun reinstall() {
         if (disposed) return
-        cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose); it.inlay = null }
+        cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose); it.inlay = null; clearOutline(it) }
         threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear(); threadPanels.clear(); shownThreads = null
         gutters.keys.toList().forEach(::clearGutter)
         synchronize()
@@ -159,7 +169,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             } ?: return@forEach
             if (cards[draft.id] == null) createCard(draft, anchor, false)
             val mount = cards[draft.id] ?: return@forEach
-            if (mount.anchor != anchor) { mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose); mount.inlay = null; mount.anchor = anchor }
+            if (mount.anchor != anchor) { mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose); mount.inlay = null; clearOutline(mount); mount.anchor = anchor }
             mount.panel.update(draft, active() && !service.state.busy && draft.state !in setOf(DraftState.PUBLISHING, DraftState.PUBLISHED),
                 active() && !service.state.busy && !service.state.offline)
         }
@@ -214,6 +224,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
             if (!disposed) {
                 mount.inlay?.takeIf { it.isValid }?.update()
                 panel.draft.threadId?.let { threadPanels[it]?.replyResized() }
+                if (cards[draft.id] === mount) withEditorAccess { updateOutline(mount) }
             }
         } }
         mountCards()
@@ -221,7 +232,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     }
     private fun removeCard(id: String) {
         unsaved.remove(id)
-        cards.remove(id)?.inlay?.takeIf { it.isValid }?.let(Disposer::dispose)
+        cards.remove(id)?.let { mount -> clearOutline(mount); mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose) }
         mountCards()
     }
     private fun mountCards() {
@@ -236,6 +247,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
                 mount.inlay?.takeIf { it.isValid }?.let(Disposer::dispose)
                 mount.inlay = null
             } else if (mount.inlay?.isValid != true) mount.inlay = attach(mount.anchor, mount.panel)
+            updateOutline(mount)
         }
     }
     private fun compose(target: CommentTarget, suggestion: Boolean = false) {
@@ -316,7 +328,7 @@ private class InlineReviewController(private val viewer: FrameDiffTool.DiffViewe
     override fun dispose() {
         disposed = true; unsubscribe()
         gutters.keys.toList().forEach(::clearGutter)
-        cards.values.forEach { it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose) }; cards.clear()
+        cards.values.forEach { clearOutline(it); it.inlay?.takeIf { inlay -> inlay.isValid }?.let(Disposer::dispose) }; cards.clear()
         threads.forEach { if (it.isValid) Disposer.dispose(it) }; threads.clear()
         threadPanels.clear()
     }

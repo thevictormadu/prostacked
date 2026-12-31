@@ -611,7 +611,7 @@ private fun listScrollPane(list: JList<*>) = JBScrollPane(list).apply {
 }
 private fun muted(): Color = ProStackedColors.mutedText
 /** Keep all filters accessible when the user narrows the tool window. */
-internal class FilterWrapLayout(private val initialWidth: Int = Int.MAX_VALUE) : FlowLayout(LEFT, JBUI.scale(6), JBUI.scale(2)) {
+internal class FilterWrapLayout(private val initialWidth: Int = Int.MAX_VALUE, gap: Int = JBUI.scale(6), rowGap: Int = JBUI.scale(2)) : FlowLayout(LEFT, gap, rowGap) {
     override fun preferredLayoutSize(target: Container): Dimension {
         val available = (target.width - target.insets.left - target.insets.right - hgap * 2).takeIf { it > 0 } ?: initialWidth - hgap * 2
         var rowWidth = 0; var rowHeight = 0; var height = vgap; var width = 0

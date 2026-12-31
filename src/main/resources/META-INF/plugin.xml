@@ -46,6 +46,9 @@
       <li>After part of a stack merges, GitHub rebases the layers above it. <b>Update from GitHub…</b> now moves your local branches to the new versions and keeps commits you haven't pushed.</li>
       <li>Checking out a PR that was rewritten on GitHub offers that update instead of a fast-forward error, and <b>Repair</b> no longer mistakes merged commits for unsaved work.</li>
       <li>Merging a stack no longer needs one of its branches checked out. The confirmation warns about commits you haven't pushed.</li>
+      <li>Paste, Backspace, Delete and other editing keys now work in comment boxes inside a diff.</li>
+      <li>Comment boxes grow with their text, and the lines you are commenting on are outlined in the diff.</li>
+      <li>Actions under review comments have more space between them, and AI icons dim when the action is unavailable.</li>
     </ul>
     <p><b>0.3.2</b></p>
     <ul>

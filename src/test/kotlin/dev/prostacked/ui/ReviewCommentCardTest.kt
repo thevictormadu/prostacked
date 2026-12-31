@@ -73,6 +73,7 @@ class ReviewCommentCardTest {
             assertEquals(4, calls.size)
             view.update(null, false, true, false, false, null, demo = true)
             assertTrue(actions().all { !it.isEnabled })
+            actions().take(2).forEach { assertNotSame(it.icon, it.disabledIcon) }
             val assessment = Assessment(thread.id, "Already addressed", "Fixed in published code", listOf("Auth.cs:6"))
             view.update(assessment, false, false, false, false, null)
             val generate = descendants(view).filterIsInstance<AiActionButton>().single { it.text == "Generate reply" }
