@@ -1,8 +1,8 @@
 # Publishing a ProStacked update
 
-## 0.4.0 — Unreleased
+## 0.4.0
 
-The display name is now **ProStacked - GitHub PRs, Stacks & AI Review**. The plugin ID and tool window name stay unchanged. Add upcoming features and fixes to the change notes in `plugin.xml` as they land. Version 0.3.2 is the latest release. 0.3.3 was never released; its changes are part of 0.4.0.
+The display name is now **ProStacked - GitHub PRs, Stacks & AI Review**. The plugin ID and tool window name stay unchanged. Add upcoming features and fixes to the change notes in `plugin.xml` as they land. 0.3.3 was never released; its changes are part of 0.4.0.
 
 ## GitHub Actions
 
